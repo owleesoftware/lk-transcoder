@@ -32,6 +32,16 @@ pub enum CodeError {
     NotSecure,
 }
 
+/// `https`, or `http` only for `localhost` and `127.0.0.1`: the rule for the
+/// pairing code's address and for a signed address alike.
+pub(crate) fn is_secure(url: &Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => matches!(url.host_str(), Some("localhost" | "127.0.0.1")),
+        _ => false,
+    }
+}
+
 /// Splits at the first '#'. The address must be an origin: http or https, a host,
 /// no path but "/", no query, no user name. http only for localhost and 127.0.0.1.
 pub fn parse_code(text: &str) -> Result<PairingCode, CodeError> {
@@ -54,7 +64,7 @@ pub fn parse_code(text: &str) -> Result<PairingCode, CodeError> {
     if !is_origin {
         return Err(CodeError::BadAddress);
     }
-    if server.scheme() == "http" && !matches!(server.host_str(), Some("localhost" | "127.0.0.1")) {
+    if !is_secure(&server) {
         return Err(CodeError::NotSecure);
     }
     Ok(PairingCode {

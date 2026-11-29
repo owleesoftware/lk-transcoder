@@ -95,13 +95,21 @@ async fn world() -> World {
 impl World {
     /// `source` answers with the bucket's own address, which holds a secret.
     async fn source_ok(&self, size: u64) {
+        self.source_at(
+            &format!("{}/bucket/original?sig=SECRET_SIG", self.server.uri()),
+            size,
+        )
+        .await;
+    }
+
+    async fn source_at(&self, url: &str, size: u64) {
         Mock::given(method("POST"))
             .and(path(format!(
                 "/library/transcoder/jobs/{}/source",
                 Uuid::from_u128(100)
             )))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "url": format!("{}/bucket/original?sig=SECRET_SIG", self.server.uri()),
+                "url": url,
                 "objectId": Uuid::from_u128(300),
                 "size": size,
             })))
@@ -417,44 +425,6 @@ async fn an_unreachable_server_is_tried_three_times() {
 }
 
 #[tokio::test]
-async fn a_cancel_during_the_transfer_leaves_no_part() {
-    let w = world().await;
-    w.source_ok(1024).await;
-    Mock::given(method("GET"))
-        .and(path("/bucket/original"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_bytes(body(1024))
-                .set_delay(Duration::from_secs(30)),
-        )
-        .mount(&w.server)
-        .await;
-    let cancel = CancellationToken::new();
-    let trigger = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        trigger.cancel();
-    });
-    let slow = Pacing {
-        retry_unit: Duration::from_millis(5),
-        idle_limit: Duration::from_secs(60),
-    };
-    let err = fetch_original_with(
-        &w.client,
-        &w.cache,
-        &FakeHost::with_free(1 << 30),
-        &job(1024),
-        &|_| {},
-        &cancel,
-        &slow,
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(err, JobError::Cancelled), "{err:?}");
-    assert_eq!(w.parts_left(), 0);
-}
-
-#[tokio::test]
 async fn a_cancel_before_anything_is_cancelled() {
     let w = world().await;
     let cancel = CancellationToken::new();
@@ -472,6 +442,107 @@ async fn a_cancel_before_anything_is_cancelled() {
     .unwrap_err();
     assert!(matches!(err, JobError::Cancelled));
     assert!(w.server.received_requests().await.unwrap().is_empty());
+}
+
+/// A bucket that sends the headers and the first half of the body, then holds the socket open.
+/// Answers its address and the count of connections it took.
+async fn stalling_bucket(size: usize) -> (String, std::sync::Arc<AtomicUsize>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!(
+        "http://{}/original?sig=SECRET_SIG",
+        listener.local_addr().unwrap()
+    );
+    let connections = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = connections.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            count.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut seen = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match socket.read(&mut buffer).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => seen.extend_from_slice(&buffer[..n]),
+                    }
+                }
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n");
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body(size / 2)).await;
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            });
+        }
+    });
+    (address, connections)
+}
+
+#[tokio::test]
+async fn a_cancel_during_the_transfer_leaves_nothing() {
+    let w = world().await;
+    let (address, connections) = stalling_bucket(1024).await;
+    w.source_at(&address, 1024).await;
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    let slow = Pacing {
+        retry_unit: Duration::from_millis(5),
+        idle_limit: Duration::from_secs(60),
+    };
+    // The cancel comes from the first progress above zero: bytes are written.
+    let progressed = Mutex::new(false);
+    let err = fetch_original_with(
+        &w.client,
+        &w.cache,
+        &FakeHost::with_free(1 << 30),
+        &job(1024),
+        &|p| {
+            if p > 0.0 {
+                *progressed.lock().unwrap() = true;
+                trigger.cancel();
+            }
+        },
+        &cancel,
+        &slow,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, JobError::Cancelled), "{err:?}");
+    assert!(
+        *progressed.lock().unwrap(),
+        "the cancel came during the body"
+    );
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+    assert_eq!(w.parts_left(), 0);
+    assert_eq!(w.cache.bytes(), 0);
+    assert!(
+        !w.data
+            .join("originals")
+            .join(Uuid::from_u128(300).to_string())
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn a_stalled_body_is_given_up() {
+    let w = world().await;
+    let (address, connections) = stalling_bucket(1024).await;
+    w.source_at(&address, 1024).await;
+    let err = w
+        .fetch(&FakeHost::with_free(1 << 30), 1024)
+        .await
+        .unwrap_err();
+    let JobError::Download(detail) = err else {
+        panic!("expected Download, got {err:?}")
+    };
+    assert!(detail.contains("no byte"), "{detail}");
+    assert!(!detail.contains("SECRET_SIG"));
+    assert_eq!(connections.load(Ordering::SeqCst), 3);
+    assert_eq!(w.calls("/source").await, 3);
+    assert_eq!(w.parts_left(), 0);
+    assert_eq!(w.cache.bytes(), 0);
 }
 
 #[tokio::test]
@@ -495,5 +566,94 @@ async fn a_silent_bucket_is_given_up() {
         panic!("expected Download")
     };
     assert!(detail.contains("no byte"), "{detail}");
+    assert_eq!(w.parts_left(), 0);
+}
+
+#[tokio::test]
+async fn a_cancel_inside_source_calls_no_bucket() {
+    let w = world().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+        .mount(&w.server)
+        .await;
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        trigger.cancel();
+    });
+    let slow = Pacing {
+        retry_unit: Duration::from_millis(5),
+        idle_limit: Duration::from_secs(60),
+    };
+    let err = fetch_original_with(
+        &w.client,
+        &w.cache,
+        &FakeHost::with_free(1 << 30),
+        &job(10),
+        &|_| {},
+        &cancel,
+        &slow,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, JobError::Cancelled), "{err:?}");
+    assert_eq!(w.calls("/source").await, 1);
+    assert_eq!(w.calls("/bucket/original").await, 0);
+}
+
+#[tokio::test]
+async fn a_cancel_between_tries_stops_the_wait() {
+    let w = world().await;
+    w.source_ok(10).await;
+    Mock::given(method("GET"))
+        .and(path("/bucket/original"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&w.server)
+        .await;
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        trigger.cancel();
+    });
+    // The first try fails at once; the wait that follows is half a minute long.
+    let long = Pacing {
+        retry_unit: Duration::from_secs(30),
+        idle_limit: Duration::from_secs(60),
+    };
+    let started = std::time::Instant::now();
+    let err = fetch_original_with(
+        &w.client,
+        &w.cache,
+        &FakeHost::with_free(1 << 30),
+        &job(10),
+        &|_| {},
+        &cancel,
+        &long,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, JobError::Cancelled), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(w.calls("/source").await, 1);
+    assert_eq!(w.calls("/bucket/original").await, 1);
+    assert_eq!(w.parts_left(), 0);
+}
+
+#[tokio::test]
+async fn a_plain_http_address_is_never_requested() {
+    let w = world().await;
+    w.source_at("http://198.51.100.7/original?sig=SECRET_SIG", 10)
+        .await;
+    let err = w
+        .fetch(&FakeHost::with_free(1 << 30), 10)
+        .await
+        .unwrap_err();
+    let JobError::Download(detail) = err else {
+        panic!("expected Download, got {err:?}")
+    };
+    assert_eq!(detail, "The storage's address is not secure");
+    assert_eq!(w.calls("/source").await, 3);
     assert_eq!(w.parts_left(), 0);
 }

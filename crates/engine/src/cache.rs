@@ -106,6 +106,8 @@ impl Cache {
     /// part; never what is of `in_use`. Answers the bytes freed, parts included.
     /// A name that is not an object's is left alone and not counted.
     pub fn sweep(&self, now: SystemTime, in_use: Option<Uuid>) -> io::Result<u64> {
+        // A file whose time is in the future (a clock that moved back) is not
+        // older than now, so it stays until the clock catches up.
         self.remove(in_use, |modified| {
             now.duration_since(modified).is_ok_and(|age| age > KEPT_FOR)
         })

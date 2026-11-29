@@ -156,10 +156,18 @@ async fn try_once(
         return Err(failed("The server's answers about the original disagree"));
     }
 
+    // The address is signed and secret: it goes over https only (http for the machine itself).
+    let address = url::Url::parse(&source.url)
+        .ok()
+        .filter(crate::code::is_secure);
+    let Some(address) = address else {
+        return Err(failed("The storage's address is not secure"));
+    };
+
     let idle = pacing.idle_limit;
     let response = tokio::select! {
         () = cancel.cancelled() => return Err(cancelled()),
-        r = tokio::time::timeout(idle, http.get(&source.url).send()) => r,
+        r = tokio::time::timeout(idle, http.get(address).send()) => r,
     };
     let mut response = match response {
         Err(_) => return Err(failed(idle_detail())),
@@ -204,6 +212,10 @@ async fn try_once(
         }
     }
     file.flush()
+        .await
+        .map_err(|_| failed("The file cannot be written"))?;
+    // All of it on the disk before the rename gives the part its name.
+    file.sync_all()
         .await
         .map_err(|_| failed("The file cannot be written"))?;
     drop(file);
