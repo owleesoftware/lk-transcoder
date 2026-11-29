@@ -173,14 +173,35 @@ impl Progress {
 pub enum Outcome {
     Done,
     /// `reason` is a `Reason`'s wire name, or the server's own code.
+    /// `reported`: the server took the `fail`, or failed the job itself; not
+    /// when it refused the `fail` or answered it in a way that cannot be read.
     Failed {
         reason: String,
         detail: String,
+        reported: bool,
     },
-    /// Cancelled, or no longer the app's. This includes a `done` that got no
-    /// answer and then a 404: the variant may well be stored.
+    /// Cancelled: by the server's check-in, or because the loop stopped.
     Cancelled,
+    /// No longer the app's: a job route answered 404. The server was told
+    /// nothing. This includes a `done` that got no answer and then a 404: the
+    /// variant may well be stored.
+    Gone,
     Unauthorized,
+}
+
+impl Outcome {
+    /// The job ended and the server may not know it: it may hand the job out
+    /// again at once.
+    pub fn unreported(&self) -> bool {
+        matches!(
+            self,
+            Outcome::Gone
+                | Outcome::Failed {
+                    reported: false,
+                    ..
+                }
+        )
+    }
 }
 
 pub struct JobContext {
@@ -289,25 +310,67 @@ async fn finish(
             return Outcome::Failed {
                 reason: code,
                 detail: String::new(),
+                reported: true,
             };
         }
-        Err(JobError::Cancelled | JobError::Gone) => return Outcome::Cancelled,
+        Err(JobError::Cancelled) => return Outcome::Cancelled,
+        Err(JobError::Gone) => return Outcome::Gone,
         Err(JobError::Unauthorized) => return Outcome::Unauthorized,
     };
+    report(ctx, job, reason, detail, cancel, waits).await
+}
+
+/// Sends `fail`, patiently, and answers the outcome.
+async fn report(
+    ctx: &JobContext,
+    job: &Job,
+    reason: Reason,
+    detail: String,
+    cancel: &CancellationToken,
+    waits: &Waits,
+) -> Outcome {
     let reported = patiently(cancel, waits.server_unit, || {
         ctx.client.fail(job.id, reason, &detail)
     })
     .await;
+    let failed = |reported| Outcome::Failed {
+        reason: wire_name(reason).into(),
+        detail: detail.clone(),
+        reported,
+    };
     match reported {
+        Ok(()) => failed(true),
         // A refusal of the report (a reason or detail it does not take), or an
-        // answer to it that cannot be read, still ends the job as failed.
-        Ok(()) | Err(Stopped::Refused { .. } | Stopped::Unreadable) => Outcome::Failed {
-            reason: wire_name(reason).into(),
-            detail,
-        },
-        Err(Stopped::Cancelled | Stopped::Gone) => Outcome::Cancelled,
+        // answer to it that cannot be read, still ends the job as failed; the
+        // server does not know it.
+        Err(Stopped::Refused { .. } | Stopped::Unreadable) => failed(false),
+        Err(Stopped::Cancelled) => Outcome::Cancelled,
+        Err(Stopped::Gone) => Outcome::Gone,
         Err(Stopped::Unauthorized) => Outcome::Unauthorized,
     }
+}
+
+/// The detail of a job whose run ended without an outcome (it panicked).
+pub(crate) const LOST_JOB: &str = "The job stopped unexpectedly";
+
+/// A job whose run was lost: its work directory removed and `encoder_error`
+/// reported, so the server does not hand it out again as if it still ran.
+pub(crate) async fn report_lost(
+    ctx: &JobContext,
+    job: &Job,
+    cancel: &CancellationToken,
+    waits: &Waits,
+) -> Outcome {
+    let _ = std::fs::remove_dir_all(ctx.work_dir.join(job.id.to_string()));
+    report(
+        ctx,
+        job,
+        Reason::EncoderError,
+        LOST_JOB.to_owned(),
+        cancel,
+        waits,
+    )
+    .await
 }
 
 fn wire_name(reason: Reason) -> &'static str {

@@ -10,12 +10,14 @@ use engine::api::{ApiError, CheckIn, CheckInAnswer, Credentials};
 use engine::api::{Asset, Job, Kind};
 use engine::download::Pacing;
 use engine::engine::{
-    CheckInCall, CheckInFuture, Config, Connection, Engine, Handle, Status, Tuning,
+    CheckInCall, CheckInFuture, Config, Connection, Engine, Handle, JobCall, JobFuture, Status,
+    Tuning,
 };
 use engine::host::Host;
-use engine::job::{Stage, Waits};
+use engine::job::{JobContext, Progress, Stage, Waits};
 use serde_json::{Value, json};
 use support::Pictures;
+use tokio_util::sync::CancellationToken;
 use url::Url;
 use uuid::Uuid;
 use wiremock::matchers::{method, path, path_regex};
@@ -204,6 +206,7 @@ impl World {
             Tuning {
                 waits: waits(),
                 check_in,
+                job: None,
             },
         )
         .expect("the engine starts")
@@ -707,6 +710,7 @@ async fn server_away_waits_double_to_a_minute() {
         Tuning {
             waits: Waits::default(),
             check_in: Some(fake),
+            job: None,
         },
     )
     .expect("the engine starts");
@@ -1071,6 +1075,7 @@ async fn the_hourly_sweep_keeps_the_original_in_use() {
         Tuning {
             waits: Waits::default(),
             check_in: Some(fake),
+            job: None,
         },
     )
     .expect("the engine starts");
@@ -1102,4 +1107,180 @@ async fn the_hourly_sweep_keeps_the_original_in_use() {
     assert_eq!(s.cache_bytes, 2000);
     assert!(s.job.is_some(), "the job in hand ended");
     h.stop().await;
+}
+
+/// A check-in that tells the time of each call and offers what `offer` says
+/// for its number, from 0.
+struct Offers {
+    calls: AtomicUsize,
+    seen: tokio::sync::mpsc::UnboundedSender<tokio::time::Instant>,
+    offer: Box<dyn Fn(usize) -> Option<Job> + Send + Sync>,
+}
+
+impl CheckInCall for Offers {
+    fn check_in<'a>(&'a self, _body: &'a CheckIn) -> CheckInFuture<'a> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        let _ = self.seen.send(tokio::time::Instant::now());
+        let job = (self.offer)(n);
+        Box::pin(async move {
+            Ok(CheckInAnswer {
+                name: NAME.into(),
+                cancelled: false,
+                job,
+            })
+        })
+    }
+}
+
+/// A job that ends at once with `outcome`, or, with none, panics as a fault
+/// of the app's would, after leaving a file in its work directory.
+struct Ends(Option<engine::job::Outcome>);
+
+impl JobCall for Ends {
+    fn run<'a>(
+        &'a self,
+        ctx: &'a JobContext,
+        job: &'a Job,
+        _progress: &'a Progress,
+        _cancel: &'a CancellationToken,
+        _waits: &'a Waits,
+    ) -> JobFuture<'a> {
+        Box::pin(async move {
+            match &self.0 {
+                Some(outcome) => outcome.clone(),
+                None => {
+                    let work = ctx.work_dir.join(job.id.to_string());
+                    std::fs::create_dir_all(&work).unwrap();
+                    std::fs::write(work.join("next.webp"), b"half").unwrap();
+                    // Unwinds without the panic hook, so the test's output stays clean.
+                    std::panic::resume_unwind(Box::new("a fault of the app"))
+                }
+            }
+        })
+    }
+}
+
+fn a_job(id: u128) -> Job {
+    serde_json::from_value(job_json(id, 10, small_webp())).unwrap()
+}
+
+/// `source` answering 404 while the job is still the app's (an original that
+/// is not stored) ends the job with no word to the server, which then hands
+/// it out again at once. Each time it comes back the loop waits longer before
+/// the next check-in, as for a server that is away; another job resets it.
+#[tokio::test(start_paused = true)]
+async fn a_job_that_ended_unreported_is_taken_again_more_slowly() {
+    let dir = tempfile::tempdir().unwrap();
+    let (seen, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let fake = Arc::new(Offers {
+        calls: AtomicUsize::new(0),
+        seen,
+        offer: Box::new(|n| Some(a_job(if n == 7 { 2 } else { 1 }))),
+    });
+    let h = Engine::start_with(
+        config_at("http://127.0.0.1:9/", dir.path()),
+        Arc::new(FakeHost::default()),
+        Tuning {
+            waits: Waits::default(),
+            check_in: Some(fake),
+            job: Some(Arc::new(Ends(Some(engine::job::Outcome::Gone)))),
+        },
+    )
+    .expect("the engine starts");
+    let mut at = Vec::new();
+    for _ in 0..11 {
+        let call = tokio::time::timeout(Duration::from_secs(600), calls.recv());
+        at.push(call.await.expect("a check-in").unwrap());
+    }
+    let gaps: Vec<u64> = at.windows(2).map(|p| (p[1] - p[0]).as_secs()).collect();
+    // Job 1's first end is not yet known to come back: the next check-in goes
+    // at once. Job 2 (the eighth offer) resets the waits, and job 1 after it
+    // starts over.
+    assert_eq!(gaps, [0, 5, 10, 20, 40, 60, 60, 0, 0, 5]);
+    let s = h.status().borrow().clone();
+    assert!(s.recent.iter().all(|f| f.result == "cancelled"), "{s:?}");
+    h.stop().await;
+
+    // A job that ends reported, offered again, is taken again at once.
+    let dir = tempfile::tempdir().unwrap();
+    let (seen, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let fake = Arc::new(Offers {
+        calls: AtomicUsize::new(0),
+        seen,
+        offer: Box::new(|_| Some(a_job(1))),
+    });
+    let failed = engine::job::Outcome::Failed {
+        reason: "encoder_error".into(),
+        detail: "vips said no".into(),
+        reported: true,
+    };
+    let h = Engine::start_with(
+        config_at("http://127.0.0.1:9/", dir.path()),
+        Arc::new(FakeHost::default()),
+        Tuning {
+            waits: Waits::default(),
+            check_in: Some(fake),
+            job: Some(Arc::new(Ends(Some(failed)))),
+        },
+    )
+    .expect("the engine starts");
+    let mut at = Vec::new();
+    for _ in 0..4 {
+        let call = tokio::time::timeout(Duration::from_secs(600), calls.recv());
+        at.push(call.await.expect("a check-in").unwrap());
+    }
+    let gaps: Vec<u64> = at.windows(2).map(|p| (p[1] - p[0]).as_secs()).collect();
+    assert_eq!(gaps, [0, 0, 0]);
+    h.stop().await;
+}
+
+/// A job whose task panics is reported with one `fail`, its work directory
+/// removed, and the screens say it failed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_job_is_reported() {
+    let w = world().await;
+    w.job_route("fail", ResponseTemplate::new(204)).await;
+    w.check_ins(|n, _| {
+        if n == 0 {
+            answer(Some(job_json(1, 10, small_webp())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let h = Engine::start_with(
+        w.config(),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            check_in: None,
+            job: Some(Arc::new(Ends(None))),
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "the job failed", |s| {
+        !s.recent.is_empty()
+    })
+    .await;
+    assert_eq!(last_result(&s), Some("failed"), "{:?}", s.recent);
+    assert_eq!(s.recent[0].reason.as_deref(), Some("encoder_error"));
+    assert_eq!(
+        s.recent[0].detail.as_deref(),
+        Some("The job stopped unexpectedly")
+    );
+    // Check-ins go on after it; still one `fail`.
+    let after = w.check_in_bodies().await.len();
+    while w.check_in_bodies().await.len() < after + 2 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    h.stop().await;
+    let fails = w.job_requests("fail").await;
+    assert_eq!(fails.len(), 1);
+    assert_eq!(job_of(&fails[0]), Uuid::from_u128(1));
+    assert_eq!(
+        body_of(&fails[0]),
+        json!({ "reason": "encoder_error", "detail": "The job stopped unexpectedly" })
+    );
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+    assert_eq!(w.host.awake(), [true, false]);
 }

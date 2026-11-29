@@ -22,7 +22,10 @@ use uuid::Uuid;
 use crate::api::{ApiError, CheckIn, CheckInAnswer, Client, Credentials, Job, JobInHand};
 use crate::cache::Cache;
 use crate::host::Host;
-use crate::job::{JobContext, Outcome, Progress, SERVER_WAIT_CAP, Stage, Waits, run_job_with};
+use crate::job::{
+    JobContext, LOST_JOB, Outcome, Progress, SERVER_WAIT_CAP, Stage, Waits, report_lost,
+    run_job_with,
+};
 use crate::tools::Tools;
 
 /// How often the cache is swept after the sweep at start.
@@ -31,8 +34,6 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 /// How many finished jobs the status keeps.
 const RECENT: usize = 20;
-/// The detail of a job whose task ended without an outcome.
-const LOST_JOB: &str = "The job stopped unexpectedly";
 
 /// The time of `Finished::at` and of the sweeps: the one place the clock is read.
 fn now() -> SystemTime {
@@ -118,7 +119,42 @@ impl CheckInCall for Client {
     }
 }
 
-/// What tests change: the waits of the job and of the loop, and the check-in.
+/// What a job's run answers, boxed.
+#[doc(hidden)]
+pub type JobFuture<'a> = Pin<Box<dyn Future<Output = Outcome> + Send + 'a>>;
+
+/// The run of one job, which a test replaces to end a job as it likes (or to
+/// make it panic) without a server.
+#[doc(hidden)]
+pub trait JobCall: Send + Sync {
+    fn run<'a>(
+        &'a self,
+        ctx: &'a JobContext,
+        job: &'a Job,
+        progress: &'a Progress,
+        cancel: &'a CancellationToken,
+        waits: &'a Waits,
+    ) -> JobFuture<'a>;
+}
+
+/// The app's run of a job.
+struct RunJob;
+
+impl JobCall for RunJob {
+    fn run<'a>(
+        &'a self,
+        ctx: &'a JobContext,
+        job: &'a Job,
+        progress: &'a Progress,
+        cancel: &'a CancellationToken,
+        waits: &'a Waits,
+    ) -> JobFuture<'a> {
+        Box::pin(run_job_with(ctx, job, progress, cancel, waits))
+    }
+}
+
+/// What tests change: the waits of the job and of the loop, the check-in and
+/// the run of a job.
 #[doc(hidden)]
 #[derive(Default)]
 pub struct Tuning {
@@ -127,6 +163,8 @@ pub struct Tuning {
     pub waits: Waits,
     /// `None`: the server's, through a `Client`.
     pub check_in: Option<Arc<dyn CheckInCall>>,
+    /// `None`: `run_job_with`.
+    pub job: Option<Arc<dyn JobCall>>,
 }
 
 /// Why the engine cannot start. It carries the system's reason, never a path.
@@ -227,9 +265,11 @@ impl Engine {
             host,
             work_dir,
         });
+        let run = tuning.job.unwrap_or_else(|| Arc::new(RunJob));
         let state = Loop {
             ctx,
             check_in,
+            run,
             waits: tuning.waits,
             every: config.check_in_every,
             app_version: config.app_version,
@@ -314,6 +354,23 @@ impl Drop for InHand {
     }
 }
 
+/// A job that ended without the server learning of it (`Outcome::unreported`),
+/// and how many times in a row it did.
+struct Unreported {
+    job: Uuid,
+    ends: u32,
+}
+
+/// Aborts a task when dropped, so that a task holding it never leaves the
+/// task it started running.
+struct AbortOnDrop<T>(JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// A check-in sent and not yet answered, with the job it named.
 struct InFlight {
     named: Option<Uuid>,
@@ -333,9 +390,12 @@ async fn job_end(in_hand: &mut Option<InHand>) -> Outcome {
     match in_hand {
         Some(h) => match (&mut h.task).await {
             Ok(outcome) => outcome,
+            // The job's task catches a panic of its run and reports it; only
+            // an abort of the task itself (the loop dropped) ends here.
             Err(_) => Outcome::Failed {
                 reason: "encoder_error".into(),
                 detail: LOST_JOB.into(),
+                reported: false,
             },
         },
         None => std::future::pending().await,
@@ -364,6 +424,7 @@ fn empty_dir(dir: &Path) -> std::io::Result<()> {
 struct Loop {
     ctx: Arc<JobContext>,
     check_in: Arc<dyn CheckInCall>,
+    run: Arc<dyn JobCall>,
     waits: Waits,
     every: Duration,
     app_version: String,
@@ -385,8 +446,13 @@ impl Loop {
         let mut in_flight: Option<InFlight> = None;
         let mut next_at = Instant::now();
         let mut failures = 0u32;
-        // A job ended while a check-in was out: the next one goes at once.
-        let mut at_once = false;
+        // A job ended while a check-in was out: when the next one goes (at
+        // once, or at the end of `held`).
+        let mut after_end: Option<Instant> = None;
+        // The last job that ended unreported, and the time before which no
+        // check-in follows its next end, set when it is offered again.
+        let mut unreported: Option<Unreported> = None;
+        let mut held: Option<Instant> = None;
         let mut sweeps = interval_at(Instant::now() + SWEEP_EVERY, SWEEP_EVERY);
         sweeps.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut refresh = interval(PROGRESS_EVERY);
@@ -402,15 +468,28 @@ impl Loop {
                 outcome = job_end(&mut in_hand) => {
                     let ended = in_hand.take().expect("the job that ended is in hand");
                     let unauthorized = outcome == Outcome::Unauthorized;
+                    unreported = outcome.unreported().then(|| Unreported {
+                        job: ended.job.id,
+                        ends: match &unreported {
+                            Some(u) if u.job == ended.job.id => u.ends + 1,
+                            _ => 1,
+                        },
+                    });
                     self.finished(&ended, outcome);
                     if unauthorized {
                         break;
                     }
-                    // The next job starts without waiting.
+                    // The next job starts without waiting, unless this one
+                    // came back after ending unreported.
+                    let now = Instant::now();
+                    let at = match held.take() {
+                        Some(until) if unreported.is_some() => until.max(now),
+                        _ => now,
+                    };
                     if in_flight.is_some() {
-                        at_once = true;
+                        after_end = Some(at);
                     } else {
-                        next_at = Instant::now();
+                        next_at = at;
                     }
                 }
                 answer = answer_of(&mut in_flight) => {
@@ -418,7 +497,24 @@ impl Loop {
                     match answer {
                         Ok(answer) => {
                             failures = 0;
-                            next_at = Instant::now() + if at_once { Duration::ZERO } else { self.every };
+                            next_at = after_end.unwrap_or_else(|| Instant::now() + self.every);
+                            // A job offered again after it ended unreported
+                            // is started, but the check-in after its next end
+                            // waits as for a server that is away, so that the
+                            // server's handing it out again at once is not a
+                            // loop of requests. Another job, or none, resets it.
+                            if in_hand.is_none() {
+                                match (&answer.job, &unreported) {
+                                    (Some(job), Some(u)) if job.id == u.job => {
+                                        let wait = away_wait(self.waits.server_unit, u.ends);
+                                        held = Some(Instant::now() + wait);
+                                    }
+                                    _ => {
+                                        unreported = None;
+                                        held = None;
+                                    }
+                                }
+                            }
                             self.answered(answer, named, &mut in_hand);
                         }
                         Err(ApiError::Unauthorized) => break,
@@ -439,7 +535,7 @@ impl Loop {
                             self.publish(|s| s.connection = Connection::Unreachable);
                         }
                     }
-                    at_once = false;
+                    after_end = None;
                 }
                 () = sleep_until(next_at), if in_flight.is_none() => {
                     in_flight = Some(self.send_check_in(in_hand.as_ref()));
@@ -516,14 +612,27 @@ impl Loop {
         let cancel = CancellationToken::new();
         self.ctx.host.keep_awake(true);
         let task = tokio::spawn({
-            let (ctx, job, progress, cancel, waits) = (
+            let (ctx, run, job, progress, cancel, waits) = (
                 self.ctx.clone(),
+                self.run.clone(),
                 job.clone(),
                 progress.clone(),
                 cancel.clone(),
                 self.waits,
             );
-            async move { run_job_with(&ctx, &job, &progress, &cancel, &waits).await }
+            async move {
+                // The run on a task of its own, so that a panic in it is
+                // caught here and the job still reported.
+                let mut inner = AbortOnDrop(tokio::spawn({
+                    let (ctx, job, progress, cancel) =
+                        (ctx.clone(), job.clone(), progress.clone(), cancel.clone());
+                    async move { run.run(&ctx, &job, &progress, &cancel, &waits).await }
+                }));
+                match (&mut inner.0).await {
+                    Ok(outcome) => outcome,
+                    Err(_) => report_lost(&ctx, &job, &cancel, &waits).await,
+                }
+            }
         });
         self.publish(|s| {
             s.job = Some(JobStatus {
@@ -569,12 +678,12 @@ impl Loop {
         self.ctx.host.keep_awake(false);
         let (result, reason, detail) = match outcome {
             Outcome::Done => ("done", None, None),
-            Outcome::Failed { reason, detail } => (
+            Outcome::Failed { reason, detail, .. } => (
                 "failed",
                 Some(reason),
                 (!detail.is_empty()).then_some(detail),
             ),
-            Outcome::Cancelled | Outcome::Unauthorized => ("cancelled", None, None),
+            Outcome::Cancelled | Outcome::Gone | Outcome::Unauthorized => ("cancelled", None, None),
         };
         let finished = Finished {
             file: ended.job.asset.name.clone(),

@@ -257,6 +257,7 @@ async fn job_failures_are_reported() {
     let failed = |reason: &str, detail: &str| Outcome::Failed {
         reason: reason.into(),
         detail: detail.into(),
+        reported: true,
     };
     let fail_body = |reason: &str, detail: &str| json!({ "reason": reason, "detail": detail });
 
@@ -340,19 +341,35 @@ async fn job_failures_are_reported() {
     w.answer("source", 404, json!({ "error": "not_found" }))
         .await;
     w.answer("fail", 204, json!({})).await;
-    assert_eq!(
-        w.run(&job(Kind::Image, 10, webp(100_000))).await,
-        Outcome::Cancelled
-    );
+    let outcome = w.run(&job(Kind::Image, 10, webp(100_000))).await;
+    assert_eq!(outcome, Outcome::Gone);
+    assert!(outcome.unreported());
     assert!(w.requests("POST", &route("fail")).await.is_empty());
 
     // `fail` itself answering 404.
     let w = world().await;
     w.answer("fail", 404, json!({ "error": "not_found" })).await;
-    assert_eq!(
-        w.run(&job(Kind::Video, 10, json!({}))).await,
-        Outcome::Cancelled
-    );
+    assert_eq!(w.run(&job(Kind::Video, 10, json!({}))).await, Outcome::Gone);
+
+    // `fail` refused: the job ends failed, and the server does not know it.
+    for (status, body) in [
+        (400, json!({ "error": "invalid_detail" })),
+        (409, json!({ "error": "job_not_running" })),
+    ] {
+        let w = world().await;
+        w.answer("fail", status, body).await;
+        let outcome = w.run(&job(Kind::Video, 10, json!({}))).await;
+        assert_eq!(
+            outcome,
+            Outcome::Failed {
+                reason: "unsupported_input".into(),
+                detail: VIDEO_DETAIL.into(),
+                reported: false,
+            },
+            "{status}"
+        );
+        assert!(outcome.unreported());
+    }
 
     // The key no longer accepted.
     let w = world().await;
@@ -430,7 +447,7 @@ async fn a_done_whose_answer_was_lost_is_not_reported() {
         &waits(),
     )
     .await;
-    assert_eq!(outcome, Outcome::Cancelled);
+    assert_eq!(outcome, Outcome::Gone);
     assert_eq!(w.requests("POST", &route("done")).await.len(), 2);
     assert!(w.requests("POST", &route("fail")).await.is_empty());
     assert!(progress.percent() < 100);
@@ -554,6 +571,7 @@ async fn a_refused_source_is_reported() {
         Outcome::Failed {
             reason: "download_failed".into(),
             detail: "location_disabled".into(),
+            reported: true,
         }
     );
     let fails = w.requests("POST", &route("fail")).await;
@@ -578,6 +596,7 @@ async fn an_answer_that_cannot_be_read_fails_the_job() {
         Outcome::Failed {
             reason: "upload_failed".into(),
             detail: unreadable.into(),
+            reported: true,
         }
     );
     assert_eq!(w.requests("POST", &route("output")).await.len(), 1);
@@ -597,6 +616,7 @@ async fn an_answer_that_cannot_be_read_fails_the_job() {
         Outcome::Failed {
             reason: "download_failed".into(),
             detail: unreadable.into(),
+            reported: true,
         }
     );
     assert_eq!(w.requests("POST", &route("source")).await.len(), 1);
