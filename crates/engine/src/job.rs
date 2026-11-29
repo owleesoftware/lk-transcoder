@@ -52,22 +52,31 @@ pub(crate) enum Stopped {
     Unauthorized,
     Gone,
     Refused { status: u16, code: String },
+    Unreadable,
 }
 
-impl From<Stopped> for JobError {
-    fn from(stopped: Stopped) -> JobError {
-        match stopped {
+/// The detail of a job failed by an answer of the server that cannot be read.
+const UNREADABLE_ANSWER: &str = "The server's answer cannot be read";
+
+impl Stopped {
+    /// What the job ends with. A refusal and an answer that cannot be read fail
+    /// the step that made the call: `failed` makes its error from the detail.
+    pub(crate) fn into_error(self, failed: fn(String) -> JobError) -> JobError {
+        match self {
             Stopped::Cancelled => JobError::Cancelled,
             Stopped::Unauthorized => JobError::Unauthorized,
             Stopped::Gone => JobError::Gone,
-            Stopped::Refused { code, .. } => JobError::Refused(code),
+            Stopped::Refused { code, .. } if !code.is_empty() => failed(code),
+            Stopped::Refused { status, .. } => failed(format!("The server answered {status}")),
+            Stopped::Unreadable => failed(UNREADABLE_ANSWER.into()),
         }
     }
 }
 
 /// Makes a call to the server until it answers or `cancel` fires. No answer,
 /// a timeout, a 5xx, a 408 and a 429 are waited out: the first wait is `unit`,
-/// each next one twice the last, up to `SERVER_WAIT_CAP` units.
+/// each next one twice the last, up to `SERVER_WAIT_CAP` units. An answer that
+/// cannot be read is not asked again.
 pub(crate) async fn patiently<T, F, Fut>(
     cancel: &CancellationToken,
     unit: Duration,
@@ -91,6 +100,7 @@ where
             Err(ApiError::Refused { status, code }) if !matches!(status, 408 | 429) => {
                 return Err(Stopped::Refused { status, code });
             }
+            Err(ApiError::Unreadable) => return Err(Stopped::Unreadable),
             Err(ApiError::Refused { .. } | ApiError::Unreachable(_)) => {}
         }
         tokio::select! {
@@ -165,7 +175,8 @@ pub enum Outcome {
         reason: String,
         detail: String,
     },
-    /// Cancelled, or no longer the app's.
+    /// Cancelled, or no longer the app's. This includes a `done` that got no
+    /// answer and then a 404: the variant may well be stored.
     Cancelled,
     Unauthorized,
 }
@@ -271,7 +282,7 @@ async fn finish(
         Err(JobError::Download(detail)) => (Reason::DownloadFailed, detail),
         Err(JobError::Upload(detail)) => (Reason::UploadFailed, detail),
         Err(JobError::NoSpace(detail)) => (Reason::NoSpace, detail),
-        // The server failed the job itself.
+        // The server failed the job itself (`output`, for one of its four codes).
         Err(JobError::Refused(code)) => {
             return Outcome::Failed {
                 reason: code,
@@ -286,8 +297,9 @@ async fn finish(
     })
     .await;
     match reported {
-        // A refusal of the report (a reason or detail it does not take) still ends the job as failed.
-        Ok(()) | Err(Stopped::Refused { .. }) => Outcome::Failed {
+        // A refusal of the report (a reason or detail it does not take), or an
+        // answer to it that cannot be read, still ends the job as failed.
+        Ok(()) | Err(Stopped::Refused { .. } | Stopped::Unreadable) => Outcome::Failed {
             reason: wire_name(reason).into(),
             detail,
         },

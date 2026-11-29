@@ -14,7 +14,8 @@ pub enum JobError {
     Upload(String),
     #[error("no space: {0}")]
     NoSpace(String),
-    /// The server failed the job itself and said why: its code.
+    /// The server failed the job itself and said why: its code. Only `output`
+    /// gives it, for the four codes with which the server fails the job.
     #[error("the server refused the job: {0}")]
     Refused(String),
     #[error("the job was cancelled")]

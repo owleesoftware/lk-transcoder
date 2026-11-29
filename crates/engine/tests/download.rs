@@ -401,7 +401,8 @@ async fn download_follows_the_servers_answers() {
             .unwrap_err();
         match (expect, err) {
             ("gone", JobError::Gone) | ("unauthorized", JobError::Unauthorized) => {}
-            ("refused", JobError::Refused(code)) => assert_eq!(code, "job_not_ready"),
+            // A refusal of `source` does not fail the job on the server: the app reports it.
+            ("refused", JobError::Download(code)) => assert_eq!(code, "job_not_ready"),
             (_, other) => panic!("{status} gave {other:?}"),
         }
         // None of them is tried again.

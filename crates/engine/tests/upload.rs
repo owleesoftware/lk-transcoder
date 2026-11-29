@@ -1,5 +1,7 @@
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use engine::api::{Client, Credentials};
 use engine::download::Pacing;
@@ -410,4 +412,175 @@ async fn the_server_away_is_waited_for() {
     assert_eq!(w.requests("POST", &route("parts")).await.len(), 3);
     assert_eq!(w.requests("POST", &route("done")).await.len(), 3);
     assert_eq!(w.requests("PUT", "/bucket").await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_refusal_of_output_with_no_code_says_its_status() {
+    let w = world().await;
+    w.answer("output", 409, json!({})).await;
+    let err = w.send(&w.made(10)).await.unwrap_err();
+    assert!(
+        matches!(&err, JobError::Upload(detail) if detail == "The server answered 409"),
+        "{err:?}"
+    );
+}
+
+/// How the stand-in bucket below treats a `PUT`.
+#[derive(Clone, Copy)]
+enum Bucket {
+    /// Accepts the connection and reads nothing.
+    ReadsNothing,
+    /// Reads the whole body and never answers.
+    NeverAnswers,
+    /// Reads `bytes` every `every`, then answers 200.
+    Slow { bytes: usize, every: Duration },
+}
+
+/// A bucket on a raw socket, where wiremock cannot stall. Answers its address
+/// and the count of connections it took.
+async fn bucket(kind: Bucket) -> (String, Arc<AtomicUsize>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    // A small window, so that the sender's stream waits on the reader.
+    socket.set_recv_buffer_size(16 * 1024).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(16).unwrap();
+    let address = format!(
+        "http://{}/result?sig=SECRET_SIG",
+        listener.local_addr().unwrap()
+    );
+    let connections = Arc::new(AtomicUsize::new(0));
+    let count = connections.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            count.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                if let Bucket::ReadsNothing = kind {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    return;
+                }
+                let step = match kind {
+                    Bucket::Slow { bytes, .. } => bytes,
+                    _ => 64 * 1024,
+                };
+                let mut buffer = vec![0u8; step];
+                let mut seen = Vec::new();
+                let head_end = loop {
+                    if let Some(at) = seen.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break at + 4;
+                    }
+                    match socket.read(&mut buffer).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => seen.extend_from_slice(&buffer[..n]),
+                    }
+                };
+                let head = String::from_utf8_lossy(&seen[..head_end]).to_lowercase();
+                let length: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .map(|v| v.trim().parse().unwrap())
+                    .unwrap();
+                let mut read = seen.len() - head_end;
+                while read < length {
+                    if let Bucket::Slow { every, .. } = kind {
+                        tokio::time::sleep(every).await;
+                    }
+                    match socket.read(&mut buffer).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => read += n,
+                    }
+                }
+                if let Bucket::NeverAnswers = kind {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    return;
+                }
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            });
+        }
+    });
+    (address, connections)
+}
+
+impl World {
+    async fn single_plan_to(&self, url: &str) {
+        self.answer(
+            "output",
+            200,
+            json!({ "upload": { "url": url, "headers": {}, "partBytes": 0, "parts": 0 } }),
+        )
+        .await;
+        self.answer("done", 200, json!({ "variant": {} })).await;
+    }
+
+    async fn send_with(&self, made: &Made, waits: &Waits) -> Result<(), JobError> {
+        send_result_with(
+            &self.client,
+            Uuid::from_u128(JOB),
+            made,
+            &|_| {},
+            &CancellationToken::new(),
+            waits,
+        )
+        .await
+    }
+}
+
+fn idle(limit: Duration) -> Waits {
+    Waits {
+        server_unit: Duration::from_millis(5),
+        transfer: Pacing {
+            retry_unit: Duration::from_millis(5),
+            idle_limit: limit,
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_stalled_bucket_fails_the_try_at_the_idle_limit() {
+    for kind in [Bucket::ReadsNothing, Bucket::NeverAnswers] {
+        let w = world().await;
+        let (address, connections) = bucket(kind).await;
+        w.single_plan_to(&address).await;
+        let made = w.made(256 * 1024);
+        let started = Instant::now();
+        let waits = idle(Duration::from_millis(200));
+        let call = w.send_with(&made, &waits);
+        let err = tokio::time::timeout(Duration::from_secs(5), call)
+            .await
+            .expect("the idle limit ends each try")
+            .unwrap_err();
+        let JobError::Upload(detail) = err else {
+            panic!("expected Upload, got {err:?}")
+        };
+        assert_eq!(detail, "The storage did not answer in time");
+        assert_eq!(connections.load(Ordering::SeqCst), 3);
+        assert!(started.elapsed() >= Duration::from_millis(600));
+        assert!(w.requests("POST", &route("done")).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_slow_but_moving_bucket_is_never_cut() {
+    let w = world().await;
+    let (address, connections) = bucket(Bucket::Slow {
+        bytes: 32 * 1024,
+        every: Duration::from_millis(10),
+    })
+    .await;
+    w.single_plan_to(&address).await;
+    let made = w.made(4 * 1024 * 1024);
+    let limit = Duration::from_millis(500);
+    let started = Instant::now();
+    w.send_with(&made, &idle(limit)).await.unwrap();
+    assert!(
+        started.elapsed() > limit,
+        "the whole upload took longer than the idle limit"
+    );
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+    assert_eq!(w.requests("POST", &route("done")).await.len(), 1);
 }

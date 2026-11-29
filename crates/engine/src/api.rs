@@ -22,10 +22,13 @@ pub enum ApiError {
     /// 401: the key is wrong, revoked, or its owner's standing is too low.
     #[error("the server does not accept the key")]
     Unauthorized,
-    /// The answer 404. On a job route the job is no longer this app's (this includes a `done`
-    /// whose earlier answer was lost, and a `done` the server refuses because the
-    /// upload is not there). On `pair` and `check_in` the server never answers 404,
-    /// so there it means a wrong address or something in between.
+    /// The answer 404. On a job route the job is no longer running for this app:
+    /// cancelled, put back, removed or finished. Finished includes a `done` made
+    /// again after its first answer was lost, since that first one stored the
+    /// variant. On `source` it can also mean that the original is not stored. A
+    /// `done` whose bytes are not there is not this: it is 409 `not_uploaded`, a
+    /// `Refused`. On `pair` and `check_in` the server never answers 404, so there
+    /// it means a wrong address or something in between.
     #[error("the job is no longer this app's")]
     Gone,
     /// Any other 4xx (408 and 429 land here too: this type does not retry them) and
@@ -33,10 +36,15 @@ pub enum ApiError {
     /// at most 64 characters of `[a-z0-9_]`, otherwise empty.
     #[error("the server refused the request ({status}, {code})")]
     Refused { status: u16, code: String },
-    /// No answer, a timeout, a 5xx or an answer that cannot be read. The text says
+    /// No answer, a timeout, a 5xx, or an answer cut short. The text says
     /// what happened and never holds the key or an address.
     #[error("the server cannot be reached: {0}")]
     Unreachable(String),
+    /// A 2xx whose body is not the answer the route gives. Never asked again:
+    /// the server did what was asked, and asking again (`output` reserves an
+    /// object each time) would not mend it. The text holds nothing of the body.
+    #[error("the server's answer cannot be read")]
+    Unreadable,
 }
 
 /// What the app keeps after pairing. `Debug` writes the key as `***`.
@@ -366,7 +374,9 @@ async fn send<B: Serialize>(
 async fn decode<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
 ) -> Result<T, ApiError> {
-    response.json().await.map_err(unreachable)
+    // A body cut short is no answer; a whole body that is not the answer is unreadable.
+    let body = response.bytes().await.map_err(unreachable)?;
+    serde_json::from_slice(&body).map_err(|_| ApiError::Unreadable)
 }
 
 /// Redeems the code's token for an API key.

@@ -173,14 +173,12 @@ impl World {
 
     async fn run(&self, job: &Job) -> Outcome {
         let progress = Progress::default();
-        run_job_with(
-            &self.ctx,
-            job,
-            &progress,
-            &CancellationToken::new(),
-            &waits(),
-        )
-        .await
+        let cancel = CancellationToken::new();
+        let waits = waits();
+        let call = run_job_with(&self.ctx, job, &progress, &cancel, &waits);
+        tokio::time::timeout(Duration::from_secs(10), call)
+            .await
+            .expect("the job ends")
     }
 
     fn work_files(&self) -> Vec<PathBuf> {
@@ -533,10 +531,75 @@ async fn a_dropped_job_leaves_no_work_directory() {
     let the_job = job(Kind::Image, 10, webp(100_000));
     let long = long_waits();
     let cancel = CancellationToken::new();
-    tokio::select! {
-        _ = run_job_with(&w.ctx, &the_job, &progress, &cancel, &long) => panic!("the job cannot end"),
-        () = seen.notified() => {}
-    }
+    let dropped = async {
+        tokio::select! {
+            _ = run_job_with(&w.ctx, &the_job, &progress, &cancel, &long) => panic!("the job cannot end"),
+            () = seen.notified() => {}
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), dropped)
+        .await
+        .expect("the bucket is reached");
     assert!(there.load(Ordering::SeqCst), "the work directory was made");
     assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_source_is_reported() {
+    let w = world().await;
+    w.answer("source", 409, json!({ "error": "location_disabled" }))
+        .await;
+    w.answer("fail", 204, json!({})).await;
+    assert_eq!(
+        w.run(&job(Kind::Image, 10, webp(100_000))).await,
+        Outcome::Failed {
+            reason: "download_failed".into(),
+            detail: "location_disabled".into(),
+        }
+    );
+    let fails = w.requests("POST", &route("fail")).await;
+    assert_eq!(fails.len(), 1);
+    assert_eq!(
+        body_of(&fails[0]),
+        json!({ "reason": "download_failed", "detail": "location_disabled" })
+    );
+    assert_eq!(w.requests("POST", &route("source")).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_cannot_be_read_fails_the_job() {
+    let unreadable = "The server's answer cannot be read";
+    // `output`: asked once (each call would reserve an object), then reported.
+    let w = world().await;
+    let the_job = w.original(&w.pics.flat(64, 48), webp(100_000)).await;
+    w.answer("output", 200, json!({ "upload": 5 })).await;
+    w.answer("fail", 204, json!({})).await;
+    assert_eq!(
+        w.run(&the_job).await,
+        Outcome::Failed {
+            reason: "upload_failed".into(),
+            detail: unreadable.into(),
+        }
+    );
+    assert_eq!(w.requests("POST", &route("output")).await.len(), 1);
+    let fails = w.requests("POST", &route("fail")).await;
+    assert_eq!(fails.len(), 1);
+    assert_eq!(
+        body_of(&fails[0]),
+        json!({ "reason": "upload_failed", "detail": unreadable })
+    );
+
+    // `source`: `download_failed`.
+    let w = world().await;
+    w.answer("source", 200, json!({ "url": 5 })).await;
+    w.answer("fail", 204, json!({})).await;
+    assert_eq!(
+        w.run(&job(Kind::Image, 10, webp(100_000))).await,
+        Outcome::Failed {
+            reason: "download_failed".into(),
+            detail: unreadable.into(),
+        }
+    );
+    assert_eq!(w.requests("POST", &route("source")).await.len(), 1);
+    assert_eq!(w.requests("POST", &route("fail")).await.len(), 1);
 }

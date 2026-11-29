@@ -15,6 +15,7 @@ use crate::api::{ApiError, Client, Job};
 use crate::cache::Cache;
 use crate::error::JobError;
 use crate::host::Host;
+use crate::job::{Stopped, patiently};
 
 const TRIES: u32 = 3;
 
@@ -210,13 +211,20 @@ async fn try_once(
             source.map_err(|error| match error {
                 ApiError::Unauthorized => Failed::End(JobError::Unauthorized),
                 ApiError::Gone => Failed::End(JobError::Gone),
-                ApiError::Refused { code, .. } => Failed::End(JobError::Refused(code)),
+                ApiError::Refused { status, code } => {
+                    Failed::End(Stopped::Refused { status, code }.into_error(JobError::Download))
+                }
+                ApiError::Unreadable => {
+                    Failed::End(Stopped::Unreadable.into_error(JobError::Download))
+                }
                 ApiError::Unreachable(_) => failed("The server could not be reached"),
             })?
         }
-        Some(unit) => crate::job::patiently(cancel, unit, || client.source(job.id))
+        // A refusal of `source` does not fail the job on the server: it is a
+        // download that failed, which the job reports.
+        Some(unit) => patiently(cancel, unit, || client.source(job.id))
             .await
-            .map_err(|stopped| Failed::End(stopped.into()))?,
+            .map_err(|stopped| Failed::End(stopped.into_error(JobError::Download)))?,
     };
     // The job's asset is what the cache is keyed on and the space was checked
     // for: when the server's answer names another object or size, nothing is

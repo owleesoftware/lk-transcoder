@@ -4,15 +4,20 @@
 //! As for the download, an address is a secret of a bucket, not of the server:
 //! each `PUT` goes through the plain storage client, without the API key, and
 //! no error, detail or log line ever holds an address or its host. The file is
-//! streamed from the disk, each part read from its offset.
+//! streamed from the disk, each part read from its offset. A try is given up
+//! when nothing moves for the download's idle limit.
 
 use std::collections::HashMap;
 use std::io::SeekFrom;
 use std::path::Path;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_LENGTH, ETAG};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, ReadBuf};
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 use url::Url;
@@ -228,17 +233,23 @@ impl Sender<'_> {
         file.seek(SeekFrom::Start(start))
             .await
             .map_err(|_| "The result cannot be read".to_owned())?;
-        let body = reqwest::Body::wrap_stream(ReaderStream::new(file.take(len)));
+        let moved = Arc::new(Mutex::new(Instant::now()));
+        let watched = Watched {
+            inner: file.take(len),
+            moved: moved.clone(),
+        };
+        let body = reqwest::Body::wrap_stream(ReaderStream::new(watched));
         let mut request = self.http.put(address);
         for (name, value) in headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        let response = request
-            .header(CONTENT_LENGTH, len)
-            .body(body)
-            .send()
-            .await
-            .map_err(transport)?;
+        let send = request.header(CONTENT_LENGTH, len).body(body).send();
+        let response = tokio::select! {
+            response = send => response.map_err(transport)?,
+            () = stalled(&moved, self.waits.transfer.idle_limit) => {
+                return Err(NO_ANSWER_IN_TIME.into());
+            }
+        };
         let status = response.status();
         let sent = matches!(status, StatusCode::OK | StatusCode::CREATED)
             || (matches!(answer, Answer::Whole) && status == StatusCode::PRECONDITION_FAILED);
@@ -255,26 +266,58 @@ impl Sender<'_> {
     }
 }
 
+const NO_ANSWER_IN_TIME: &str = "The storage did not answer in time";
+
+/// The file's bytes of one try, which mark the time each time the body's stream
+/// takes some: a bucket that reads keeps the try alive.
+struct Watched<R> {
+    inner: R,
+    moved: Arc<Mutex<Instant>>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Watched<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            *self.moved.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        }
+        polled
+    }
+}
+
+/// Ends once nothing moved for `idle`: no chunk taken by the body's stream since
+/// the last one (or since the request started), and no answer. There is no
+/// limit on the whole request, so an upload that keeps moving is never cut.
+async fn stalled(moved: &Mutex<Instant>, idle: Duration) {
+    loop {
+        let deadline = *moved.lock().unwrap_or_else(|e| e.into_inner()) + idle;
+        if Instant::now() >= deadline {
+            return;
+        }
+        tokio::time::sleep_until(deadline.into()).await;
+    }
+}
+
 /// What a failure to send says, with no address, no host and no cause's text.
 fn transport(error: reqwest::Error) -> String {
     let error = error.without_url();
     if error.is_connect() {
         "The storage could not be reached"
     } else if error.is_timeout() {
-        "The storage did not answer in time"
+        NO_ANSWER_IN_TIME
     } else {
         "The upload stopped"
     }
     .into()
 }
 
-/// A refusal of `parts` or `done` is an upload that failed: its code says why.
+/// A refusal of `parts` or `done`, or of `output` for a reason the server did
+/// not fail the job with, is an upload that failed: its code says why.
 fn upload_error(stopped: Stopped) -> JobError {
-    match stopped {
-        Stopped::Refused { code, .. } if !code.is_empty() => JobError::Upload(code),
-        Stopped::Refused { status, .. } => {
-            JobError::Upload(format!("The server answered {status}"))
-        }
-        other => other.into(),
-    }
+    stopped.into_error(JobError::Upload)
 }

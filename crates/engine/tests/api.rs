@@ -565,3 +565,38 @@ async fn refusal_code_filter_edges() {
         other => panic!("unexpected {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_is_unreadable() {
+    let job = Uuid::from_u128(7);
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!("not json {KEY}")))
+        .mount(&server)
+        .await;
+    let client = client(&server);
+    let errors = [
+        client.check_in(&check()).await.unwrap_err(),
+        client.source(job).await.unwrap_err(),
+        client
+            .output(
+                job,
+                &Output {
+                    size: 1,
+                    content_type: "image/jpeg".into(),
+                    width: 1,
+                    height: 1,
+                },
+            )
+            .await
+            .unwrap_err(),
+        client.parts(job, &[1]).await.unwrap_err(),
+    ];
+    for e in &errors {
+        assert!(matches!(e, ApiError::Unreadable), "{e:?}");
+        assert!(!all_text(e).contains(KEY));
+        assert!(!all_text(e).contains("not json"));
+    }
+    let code = ok(&format!("{}#{TOKEN}", server.uri()));
+    assert!(matches!(pair(&code).await, Err(ApiError::Unreadable)));
+}
