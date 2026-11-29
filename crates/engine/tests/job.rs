@@ -1,0 +1,542 @@
+mod support;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use engine::api::{Asset, Client, Credentials, Job, Kind};
+use engine::cache::Cache;
+use engine::download::Pacing;
+use engine::host::Host;
+use engine::job::{JobContext, Outcome, Progress, Waits, run_job_with};
+use engine::tools::Tools;
+use serde_json::{Value, json};
+use support::Pictures;
+use tokio_util::sync::CancellationToken;
+use url::Url;
+use uuid::Uuid;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+const KEY: &str = "lk_secret_key_value";
+const JOB: u128 = 100;
+const VIDEO_DETAIL: &str = "This version of the app makes no videos";
+
+struct FakeHost(u64);
+
+impl Host for FakeHost {
+    fn free_space(&self, _dir: &Path) -> std::io::Result<u64> {
+        Ok(self.0)
+    }
+    fn keep_awake(&self, _on: bool) {}
+}
+
+fn waits() -> Waits {
+    Waits {
+        server_unit: Duration::from_millis(5),
+        transfer: Pacing {
+            retry_unit: Duration::from_millis(5),
+            idle_limit: Duration::from_millis(500),
+        },
+    }
+}
+
+fn long_waits() -> Waits {
+    Waits {
+        server_unit: Duration::from_secs(30),
+        transfer: Pacing {
+            retry_unit: Duration::from_secs(30),
+            idle_limit: Duration::from_secs(60),
+        },
+    }
+}
+
+fn route(action: &str) -> String {
+    format!("/library/transcoder/jobs/{}/{action}", Uuid::from_u128(JOB))
+}
+
+fn job(kind: Kind, size: u64, settings: Value) -> Job {
+    Job {
+        id: Uuid::from_u128(JOB),
+        kind,
+        recipe_name: "web".into(),
+        settings,
+        asset: Asset {
+            id: Uuid::from_u128(200),
+            name: "a.jpg".into(),
+            size,
+            content_type: "image/jpeg".into(),
+            object_id: Uuid::from_u128(300),
+        },
+    }
+}
+
+fn webp(max_bytes: u64) -> Value {
+    json!({ "maxWidth": 800, "maxHeight": 800, "maxBytes": max_bytes, "format": "WEBP" })
+}
+
+struct World {
+    server: MockServer,
+    ctx: JobContext,
+    _dir: tempfile::TempDir,
+    pics: Pictures,
+}
+
+async fn world_with(free: u64, limit: Duration) -> World {
+    let server = MockServer::start().await;
+    let client = Client::with_timeout(
+        Credentials {
+            server: Url::parse(&server.uri()).unwrap(),
+            key: KEY.into(),
+            account: "ana".into(),
+        },
+        limit,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = JobContext {
+        client,
+        cache: Cache::open(dir.path()).unwrap(),
+        tools: Tools::on_path(),
+        host: Arc::new(FakeHost(free)),
+        work_dir: dir.path().join("work"),
+    };
+    World {
+        server,
+        ctx,
+        _dir: dir,
+        pics: Pictures::new(),
+    }
+}
+
+async fn world() -> World {
+    world_with(1 << 40, Duration::from_secs(2)).await
+}
+
+impl World {
+    async fn answer(&self, action: &str, status: u16, body: Value) {
+        Mock::given(method("POST"))
+            .and(path(route(action)))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// The source is served by the bucket; answers the job for it.
+    async fn original(&self, file: &Path, settings: Value) -> Job {
+        let bytes = std::fs::read(file).unwrap();
+        self.answer(
+            "source",
+            200,
+            json!({
+                "url": format!("{}/bucket/original?sig=SECRET_SIG", self.server.uri()),
+                "objectId": Uuid::from_u128(300),
+                "size": bytes.len(),
+            }),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/bucket/original"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
+            .mount(&self.server)
+            .await;
+        job(Kind::Image, bytes.len() as u64, settings)
+    }
+
+    async fn single_plan(&self) {
+        self.answer(
+            "output",
+            200,
+            json!({ "upload": {
+                "url": format!("{}/bucket/result?sig=SECRET_SIG", self.server.uri()),
+                "headers": { "Content-Type": "image/webp", "If-None-Match": "*" },
+                "partBytes": 0, "parts": 0,
+            }}),
+        )
+        .await;
+        Mock::given(method("PUT"))
+            .and(path("/bucket/result"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&self.server)
+            .await;
+    }
+
+    async fn requests(&self, verb: &str, route: &str) -> Vec<Request> {
+        self.server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.method.as_str() == verb && r.url.path() == route)
+            .collect()
+    }
+
+    async fn run(&self, job: &Job) -> Outcome {
+        let progress = Progress::default();
+        run_job_with(
+            &self.ctx,
+            job,
+            &progress,
+            &CancellationToken::new(),
+            &waits(),
+        )
+        .await
+    }
+
+    fn work_files(&self) -> Vec<PathBuf> {
+        match std::fs::read_dir(&self.ctx.work_dir) {
+            Ok(entries) => entries.map(|e| e.unwrap().path()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+fn body_of(request: &Request) -> Value {
+    serde_json::from_slice(&request.body).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn image_job_from_source_to_done() {
+    let w = world().await;
+    let photo = w.pics.photo(1600, 1200);
+    let the_job = w.original(&photo, webp(1_000_000)).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+
+    let progress = Arc::new(Progress::default());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let sampler = {
+        let (progress, seen, stop) = (progress.clone(), seen.clone(), stop.clone());
+        tokio::spawn(async move {
+            while !stop.load(Ordering::SeqCst) {
+                seen.lock().unwrap().push(progress.percent());
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+    };
+    let outcome = run_job_with(
+        &w.ctx,
+        &the_job,
+        &progress,
+        &CancellationToken::new(),
+        &waits(),
+    )
+    .await;
+    stop.store(true, Ordering::SeqCst);
+    sampler.await.unwrap();
+    assert_eq!(outcome, Outcome::Done);
+
+    assert_eq!(w.requests("POST", &route("source")).await.len(), 1);
+    assert_eq!(w.requests("GET", "/bucket/original").await.len(), 1);
+    let output = w.requests("POST", &route("output")).await;
+    assert_eq!(output.len(), 1);
+    let output = body_of(&output[0]);
+    assert_eq!(output["contentType"], "image/webp");
+    assert_eq!(output["width"], 800);
+    assert_eq!(output["height"], 600);
+    let puts = w.requests("PUT", "/bucket/result").await;
+    assert_eq!(puts.len(), 1);
+    let sent = &puts[0].body;
+    assert_eq!(&sent[..4], b"RIFF");
+    assert_eq!(&sent[8..12], b"WEBP");
+    assert!(sent.len() <= 1_000_000, "{} bytes", sent.len());
+    assert_eq!(output["size"], sent.len());
+    assert_eq!(w.requests("POST", &route("done")).await.len(), 1);
+    assert!(w.requests("POST", &route("fail")).await.is_empty());
+
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen.windows(2).all(|p| p[0] <= p[1]),
+        "progress fell: {seen:?}"
+    );
+    assert!(seen.iter().all(|p| *p <= 100));
+    assert_eq!(progress.percent(), 100);
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn job_failures_are_reported() {
+    let failed = |reason: &str, detail: &str| Outcome::Failed {
+        reason: reason.into(),
+        detail: detail.into(),
+    };
+    let fail_body = |reason: &str, detail: &str| json!({ "reason": reason, "detail": detail });
+
+    // A GIF: `unsupported_input`, with the loader said.
+    let w = world().await;
+    let gif_detail = "Not a JPEG, PNG, WebP, TIFF or AVIF image (gifload)";
+    let the_job = w.original(&w.pics.gif(40, 30), webp(100_000)).await;
+    w.answer("fail", 204, json!({})).await;
+    assert_eq!(
+        w.run(&the_job).await,
+        failed("unsupported_input", gif_detail)
+    );
+    let fails = w.requests("POST", &route("fail")).await;
+    assert_eq!(fails.len(), 1);
+    assert_eq!(
+        body_of(&fails[0]),
+        fail_body("unsupported_input", gif_detail)
+    );
+    assert!(w.requests("POST", &route("output")).await.is_empty());
+    assert!(w.work_files().is_empty());
+
+    // No space for the original.
+    let w = world_with(0, Duration::from_secs(2)).await;
+    let the_job = w.original(&w.pics.flat(64, 48), webp(100_000)).await;
+    w.answer("fail", 204, json!({})).await;
+    let Outcome::Failed { reason, .. } = w.run(&the_job).await else {
+        panic!("expected Failed")
+    };
+    assert_eq!(reason, "no_space");
+    let fails = w.requests("POST", &route("fail")).await;
+    assert_eq!(body_of(&fails[0])["reason"], "no_space");
+    assert!(w.requests("GET", "/bucket/original").await.is_empty());
+
+    // A video: failed at once, nothing fetched.
+    let w = world().await;
+    w.answer("fail", 204, json!({})).await;
+    let video = job(Kind::Video, 10, json!({}));
+    assert_eq!(
+        w.run(&video).await,
+        failed("unsupported_input", VIDEO_DETAIL)
+    );
+    let fails = w.requests("POST", &route("fail")).await;
+    assert_eq!(
+        body_of(&fails[0]),
+        fail_body("unsupported_input", VIDEO_DETAIL)
+    );
+    assert!(w.requests("POST", &route("source")).await.is_empty());
+
+    // A kind this version does not know.
+    let w = world().await;
+    w.answer("fail", 204, json!({})).await;
+    let other = "This version of the app cannot do this kind of job";
+    assert_eq!(
+        w.run(&job(Kind::Other, 10, json!({}))).await,
+        failed("unsupported_input", other)
+    );
+    assert!(w.requests("POST", &route("source")).await.is_empty());
+
+    // Settings the app cannot read: `encoder_error`, nothing fetched.
+    let w = world().await;
+    w.answer("fail", 204, json!({})).await;
+    let odd = job(Kind::Image, 10, json!({ "maxWidth": "wide" }));
+    assert_eq!(
+        w.run(&odd).await,
+        failed("encoder_error", "Settings the app cannot read")
+    );
+    assert!(w.requests("POST", &route("source")).await.is_empty());
+
+    // `output` refused for a reason the server failed the job with: no `fail`.
+    let w = world().await;
+    let the_job = w.original(&w.pics.flat(64, 48), webp(100_000)).await;
+    w.answer("output", 409, json!({ "error": "location_disabled" }))
+        .await;
+    w.answer("fail", 204, json!({})).await;
+    assert_eq!(w.run(&the_job).await, failed("location_disabled", ""));
+    assert!(w.requests("POST", &route("fail")).await.is_empty());
+    assert!(w.work_files().is_empty());
+
+    // `source` answering 404: the job is no longer the app's.
+    let w = world().await;
+    w.answer("source", 404, json!({ "error": "not_found" }))
+        .await;
+    w.answer("fail", 204, json!({})).await;
+    assert_eq!(
+        w.run(&job(Kind::Image, 10, webp(100_000))).await,
+        Outcome::Cancelled
+    );
+    assert!(w.requests("POST", &route("fail")).await.is_empty());
+
+    // `fail` itself answering 404.
+    let w = world().await;
+    w.answer("fail", 404, json!({ "error": "not_found" })).await;
+    assert_eq!(
+        w.run(&job(Kind::Video, 10, json!({}))).await,
+        Outcome::Cancelled
+    );
+
+    // The key no longer accepted.
+    let w = world().await;
+    w.answer("source", 401, json!({ "error": "unauthorized" }))
+        .await;
+    assert_eq!(
+        w.run(&job(Kind::Image, 10, webp(100_000))).await,
+        Outcome::Unauthorized
+    );
+    assert!(w.requests("POST", &route("fail")).await.is_empty());
+}
+
+/// Fails each of the routes a few times with no answer (a 503, a timeout's 408, a 429).
+async fn away(w: &World, action: &str, statuses: &[u16]) {
+    for status in statuses {
+        Mock::given(method("POST"))
+            .and(path(route(action)))
+            .respond_with(ResponseTemplate::new(*status))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&w.server)
+            .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_away_then_back_ends_in_done() {
+    let w = world().await;
+    away(&w, "source", &[503, 503, 429]).await;
+    away(&w, "output", &[502, 408]).await;
+    away(&w, "done", &[503, 503, 503, 503]).await;
+    let the_job = w.original(&w.pics.flat(64, 48), webp(100_000)).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    let progress = Progress::default();
+    let outcome = run_job_with(
+        &w.ctx,
+        &the_job,
+        &progress,
+        &CancellationToken::new(),
+        &waits(),
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(progress.percent(), 100);
+    assert_eq!(w.requests("POST", &route("source")).await.len(), 4);
+    assert_eq!(w.requests("POST", &route("output")).await.len(), 3);
+    assert_eq!(w.requests("PUT", "/bucket/result").await.len(), 1);
+    // Four that got no answer, and exactly one that succeeded.
+    assert_eq!(w.requests("POST", &route("done")).await.len(), 5);
+    assert!(w.requests("POST", &route("fail")).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_done_whose_answer_was_lost_is_not_reported() {
+    // The first `done` is answered after the client's limit; the second finds the job DONE.
+    let w = world_with(1 << 40, Duration::from_millis(300)).await;
+    Mock::given(method("POST"))
+        .and(path(route("done")))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_millis(600)))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&w.server)
+        .await;
+    w.answer("done", 404, json!({ "error": "not_found" })).await;
+    w.answer("fail", 204, json!({})).await;
+    let the_job = w.original(&w.pics.flat(64, 48), webp(100_000)).await;
+    w.single_plan().await;
+    let progress = Progress::default();
+    let outcome = run_job_with(
+        &w.ctx,
+        &the_job,
+        &progress,
+        &CancellationToken::new(),
+        &waits(),
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Cancelled);
+    assert_eq!(w.requests("POST", &route("done")).await.len(), 2);
+    assert!(w.requests("POST", &route("fail")).await.is_empty());
+    assert!(progress.percent() < 100);
+    assert!(w.work_files().is_empty());
+}
+
+/// Answers `status` (after `delay`) once it has said that the request came and
+/// whether the job's work directory was there then.
+struct Signals {
+    status: u16,
+    delay: Duration,
+    work: PathBuf,
+    work_was_there: Arc<AtomicBool>,
+    seen: Arc<tokio::sync::Notify>,
+}
+
+impl Respond for Signals {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        self.work_was_there
+            .store(self.work.is_dir(), Ordering::SeqCst);
+        self.seen.notify_one();
+        ResponseTemplate::new(self.status).set_delay(self.delay)
+    }
+}
+
+fn signals(
+    w: &World,
+    status: u16,
+    delay: Duration,
+) -> (Signals, Arc<AtomicBool>, Arc<tokio::sync::Notify>) {
+    let there = Arc::new(AtomicBool::new(false));
+    let seen = Arc::new(tokio::sync::Notify::new());
+    (
+        Signals {
+            status,
+            delay,
+            work: w.ctx.work_dir.join(Uuid::from_u128(JOB).to_string()),
+            work_was_there: there.clone(),
+            seen: seen.clone(),
+        },
+        there,
+        seen,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_while_the_server_is_away_ends_the_job() {
+    let w = world().await;
+    let (responder, there, seen) = signals(&w, 503, Duration::ZERO);
+    Mock::given(method("POST"))
+        .and(path(route("source")))
+        .respond_with(responder)
+        .mount(&w.server)
+        .await;
+    w.answer("fail", 204, json!({})).await;
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    tokio::spawn(async move {
+        seen.notified().await;
+        trigger.cancel();
+    });
+    let progress = Progress::default();
+    let the_job = job(Kind::Image, 10, webp(100_000));
+    let long = long_waits();
+    let started = Instant::now();
+    let call = run_job_with(&w.ctx, &the_job, &progress, &cancel, &long);
+    let outcome = tokio::time::timeout(Duration::from_secs(3), call)
+        .await
+        .expect("the cancel ends the wait at once");
+    assert_eq!(outcome, Outcome::Cancelled);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(there.load(Ordering::SeqCst), "the work directory was made");
+    assert!(w.work_files().is_empty());
+    assert!(w.requests("POST", &route("fail")).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_job_leaves_no_work_directory() {
+    let w = world().await;
+    w.answer(
+        "source",
+        200,
+        json!({
+            "url": format!("{}/bucket/original?sig=SECRET_SIG", w.server.uri()),
+            "objectId": Uuid::from_u128(300),
+            "size": 10,
+        }),
+    )
+    .await;
+    let (responder, there, seen) = signals(&w, 200, Duration::from_secs(60));
+    Mock::given(method("GET"))
+        .and(path("/bucket/original"))
+        .respond_with(responder)
+        .mount(&w.server)
+        .await;
+    let progress = Progress::default();
+    let the_job = job(Kind::Image, 10, webp(100_000));
+    let long = long_waits();
+    let cancel = CancellationToken::new();
+    tokio::select! {
+        _ = run_job_with(&w.ctx, &the_job, &progress, &cancel, &long) => panic!("the job cannot end"),
+        () = seen.notified() => {}
+    }
+    assert!(there.load(Ordering::SeqCst), "the work directory was made");
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}

@@ -8,8 +8,10 @@ pub mod download;
 pub mod error;
 pub mod host;
 pub mod image;
+pub mod job;
 pub mod size;
 pub mod tools;
+pub mod upload;
 
 /// The version of the app, the package version of this workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

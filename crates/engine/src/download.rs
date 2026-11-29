@@ -78,6 +78,58 @@ pub async fn fetch_original_with(
     cancel: &CancellationToken,
     pacing: &Pacing,
 ) -> Result<PathBuf, JobError> {
+    fetch(client, cache, host, job, progress, cancel, pacing, None).await
+}
+
+/// `fetch_original_with` for a job: a `source` the server does not answer is
+/// asked again, the wait starting at `server_unit`, until it answers or the job
+/// is cancelled (see `job::patiently`), instead of failing the try.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn fetch_original_patiently(
+    client: &Client,
+    cache: &Cache,
+    host: &dyn Host,
+    job: &Job,
+    progress: &(dyn Fn(f32) + Sync),
+    cancel: &CancellationToken,
+    pacing: &Pacing,
+    server_unit: Duration,
+) -> Result<PathBuf, JobError> {
+    fetch(
+        client,
+        cache,
+        host,
+        job,
+        progress,
+        cancel,
+        pacing,
+        Some(server_unit),
+    )
+    .await
+}
+
+/// The plain client of the buckets: no API key, no redirect followed, the app's
+/// `User-Agent`. A signed address is a secret of its own, so nothing of the
+/// server's client goes with it.
+pub(crate) fn storage_client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .redirect(Policy::none())
+        .user_agent(format!("lk-transcoder/{}", crate::VERSION))
+        .build()
+        .ok()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch(
+    client: &Client,
+    cache: &Cache,
+    host: &dyn Host,
+    job: &Job,
+    progress: &(dyn Fn(f32) + Sync),
+    cancel: &CancellationToken,
+    pacing: &Pacing,
+    server_unit: Option<Duration>,
+) -> Result<PathBuf, JobError> {
     if cancel.is_cancelled() {
         return Err(JobError::Cancelled);
     }
@@ -96,11 +148,8 @@ pub async fn fetch_original_with(
             "Needs {needed} bytes free, has {free}"
         )));
     }
-    let http = reqwest::Client::builder()
-        .redirect(Policy::none())
-        .user_agent(format!("lk-transcoder/{}", crate::VERSION))
-        .build()
-        .map_err(|_| JobError::Download("The download cannot start".into()))?;
+    let http =
+        storage_client().ok_or_else(|| JobError::Download("The download cannot start".into()))?;
 
     let mut last = String::new();
     for attempt in 0..TRIES {
@@ -111,7 +160,18 @@ pub async fn fetch_original_with(
                 () = tokio::time::sleep(wait) => {}
             }
         }
-        match try_once(&http, client, cache, job, progress, cancel, pacing).await {
+        match try_once(
+            &http,
+            client,
+            cache,
+            job,
+            progress,
+            cancel,
+            pacing,
+            server_unit,
+        )
+        .await
+        {
             Ok(path) => return Ok(path),
             Err(Failed::End(error)) => {
                 let _ = std::fs::remove_file(cache.part_path(object));
@@ -126,6 +186,7 @@ pub async fn fetch_original_with(
     Err(JobError::Download(last))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn try_once(
     http: &reqwest::Client,
     client: &Client,
@@ -134,21 +195,29 @@ async fn try_once(
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
     pacing: &Pacing,
+    server_unit: Option<Duration>,
 ) -> Result<PathBuf, Failed> {
     let object = job.asset.object_id;
     let size = job.asset.size;
     let cancelled = || Failed::End(JobError::Cancelled);
 
-    let source = tokio::select! {
-        () = cancel.cancelled() => return Err(cancelled()),
-        source = client.source(job.id) => source,
+    let source = match server_unit {
+        None => {
+            let source = tokio::select! {
+                () = cancel.cancelled() => return Err(cancelled()),
+                source = client.source(job.id) => source,
+            };
+            source.map_err(|error| match error {
+                ApiError::Unauthorized => Failed::End(JobError::Unauthorized),
+                ApiError::Gone => Failed::End(JobError::Gone),
+                ApiError::Refused { code, .. } => Failed::End(JobError::Refused(code)),
+                ApiError::Unreachable(_) => failed("The server could not be reached"),
+            })?
+        }
+        Some(unit) => crate::job::patiently(cancel, unit, || client.source(job.id))
+            .await
+            .map_err(|stopped| Failed::End(stopped.into()))?,
     };
-    let source = source.map_err(|error| match error {
-        ApiError::Unauthorized => Failed::End(JobError::Unauthorized),
-        ApiError::Gone => Failed::End(JobError::Gone),
-        ApiError::Refused { code, .. } => Failed::End(JobError::Refused(code)),
-        ApiError::Unreachable(_) => failed("The server could not be reached"),
-    })?;
     // The job's asset is what the cache is keyed on and the space was checked
     // for: when the server's answer names another object or size, nothing is
     // fetched and the try fails.

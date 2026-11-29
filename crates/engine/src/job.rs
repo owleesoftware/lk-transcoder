@@ -1,0 +1,327 @@
+//! One job from its start to its end: fetch the original, make the image, send
+//! it, report.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::Duration;
+
+use tokio_util::sync::CancellationToken;
+
+use crate::api::{ApiError, Client, ImageSettings, Job, Kind, Reason};
+use crate::cache::Cache;
+use crate::download::{Pacing, fetch_original_patiently};
+use crate::error::JobError;
+use crate::host::Host;
+use crate::image::make_image;
+use crate::tools::Tools;
+use crate::upload::send_result_with;
+
+const VIDEO: &str = "This version of the app makes no videos";
+const OTHER_KIND: &str = "This version of the app cannot do this kind of job";
+const UNREADABLE_SETTINGS: &str = "Settings the app cannot read";
+/// The first wait for a server that does not answer.
+const SERVER_WAIT: Duration = Duration::from_secs(5);
+/// The longest wait is this many first waits: 60 seconds.
+const SERVER_WAIT_CAP: u32 = 12;
+
+/// The waits of a job, which tests shorten.
+#[derive(Debug, Clone, Copy)]
+pub struct Waits {
+    /// The first wait before a call to the server that got no answer is made
+    /// again; each next wait is twice the last, up to twelve of these.
+    pub server_unit: Duration,
+    /// The waits of the transfers from and to a bucket.
+    pub transfer: Pacing,
+}
+
+impl Default for Waits {
+    fn default() -> Waits {
+        Waits {
+            server_unit: SERVER_WAIT,
+            transfer: Pacing::default(),
+        }
+    }
+}
+
+/// How a call to the server ended when it did not give its answer, once
+/// `patiently` has waited out every time it got none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Stopped {
+    Cancelled,
+    Unauthorized,
+    Gone,
+    Refused { status: u16, code: String },
+}
+
+impl From<Stopped> for JobError {
+    fn from(stopped: Stopped) -> JobError {
+        match stopped {
+            Stopped::Cancelled => JobError::Cancelled,
+            Stopped::Unauthorized => JobError::Unauthorized,
+            Stopped::Gone => JobError::Gone,
+            Stopped::Refused { code, .. } => JobError::Refused(code),
+        }
+    }
+}
+
+/// Makes a call to the server until it answers or `cancel` fires. No answer,
+/// a timeout, a 5xx, a 408 and a 429 are waited out: the first wait is `unit`,
+/// each next one twice the last, up to `SERVER_WAIT_CAP` units.
+pub(crate) async fn patiently<T, F, Fut>(
+    cancel: &CancellationToken,
+    unit: Duration,
+    mut call: F,
+) -> Result<T, Stopped>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, ApiError>>,
+{
+    let mut wait = unit;
+    loop {
+        let answer = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(Stopped::Cancelled),
+            answer = call() => answer,
+        };
+        match answer {
+            Ok(value) => return Ok(value),
+            Err(ApiError::Unauthorized) => return Err(Stopped::Unauthorized),
+            Err(ApiError::Gone) => return Err(Stopped::Gone),
+            Err(ApiError::Refused { status, code }) if !matches!(status, 408 | 429) => {
+                return Err(Stopped::Refused { status, code });
+            }
+            Err(ApiError::Refused { .. } | ApiError::Unreachable(_)) => {}
+        }
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(Stopped::Cancelled),
+            () = tokio::time::sleep(wait) => {}
+        }
+        wait = (wait * 2).min(unit * SERVER_WAIT_CAP);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Downloading,
+    Encoding,
+    Uploading,
+}
+
+impl Stage {
+    /// The percent the stage starts at, and how many it covers.
+    fn span(self) -> (u8, u8) {
+        match self {
+            Stage::Downloading => (0, 10),
+            Stage::Encoding => (10, 80),
+            Stage::Uploading => (90, 10),
+        }
+    }
+}
+
+/// What the check-in reports and the screen shows, written by the job as it goes.
+/// Within a job the percent only rises, and is 100 only once `done` succeeded.
+#[derive(Debug, Default)]
+pub struct Progress {
+    stage: AtomicU8,
+    percent: AtomicU8,
+}
+
+impl Progress {
+    pub fn percent(&self) -> u8 {
+        self.percent.load(Ordering::SeqCst)
+    }
+
+    pub fn stage(&self) -> Stage {
+        match self.stage.load(Ordering::SeqCst) {
+            0 => Stage::Downloading,
+            1 => Stage::Encoding,
+            _ => Stage::Uploading,
+        }
+    }
+
+    fn start(&self) {
+        self.stage.store(Stage::Downloading as u8, Ordering::SeqCst);
+        self.percent.store(0, Ordering::SeqCst);
+    }
+
+    /// `fraction` of `stage` is done, 0.0 to 1.0. A stage's own count may start
+    /// again (a download's new try): the highest percent is kept.
+    fn report(&self, stage: Stage, fraction: f32) {
+        let (start, span) = stage.span();
+        let within = (fraction.clamp(0.0, 1.0) * f32::from(span)).floor() as u8;
+        self.stage.fetch_max(stage as u8, Ordering::SeqCst);
+        self.percent
+            .fetch_max((start + within.min(span)).min(100), Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// `reason` is a `Reason`'s wire name, or the server's own code.
+    Failed {
+        reason: String,
+        detail: String,
+    },
+    /// Cancelled, or no longer the app's.
+    Cancelled,
+    Unauthorized,
+}
+
+pub struct JobContext {
+    pub client: Client,
+    pub cache: Cache,
+    pub tools: Tools,
+    pub host: Arc<dyn Host>,
+    pub work_dir: PathBuf,
+}
+
+/// `run_job_with` with the waits of the app.
+pub async fn run_job(
+    ctx: &JobContext,
+    job: &Job,
+    progress: &Progress,
+    cancel: &CancellationToken,
+) -> Outcome {
+    run_job_with(ctx, job, progress, cancel, &Waits::default()).await
+}
+
+/// Runs the job in `work_dir/<job id>`, which is removed however the job ends,
+/// and reports a failure with `fail`. A call the server does not answer is made
+/// again until it answers or the job is cancelled: a job never fails because
+/// the server was away.
+pub async fn run_job_with(
+    ctx: &JobContext,
+    job: &Job,
+    progress: &Progress,
+    cancel: &CancellationToken,
+    waits: &Waits,
+) -> Outcome {
+    progress.start();
+    // A `Uuid` written as text holds no separator: the job names no other directory.
+    let work = WorkDir::make(ctx.work_dir.join(job.id.to_string()));
+    let made = match &work {
+        Ok(work) => produce(ctx, job, &work.0, progress, cancel, waits).await,
+        Err(error) => Err(JobError::Encoder(error.clone())),
+    };
+    let outcome = finish(ctx, job, made, cancel, waits).await;
+    drop(work);
+    outcome
+}
+
+async fn produce(
+    ctx: &JobContext,
+    job: &Job,
+    work: &Path,
+    progress: &Progress,
+    cancel: &CancellationToken,
+    waits: &Waits,
+) -> Result<(), JobError> {
+    let settings: ImageSettings = match job.kind {
+        Kind::Image => serde_json::from_value(job.settings.clone())
+            .map_err(|_| JobError::Encoder(UNREADABLE_SETTINGS.into()))?,
+        Kind::Video => return Err(JobError::Unsupported(VIDEO.into())),
+        Kind::Other => return Err(JobError::Unsupported(OTHER_KIND.into())),
+    };
+    let source = fetch_original_patiently(
+        &ctx.client,
+        &ctx.cache,
+        ctx.host.as_ref(),
+        job,
+        &|f| progress.report(Stage::Downloading, f),
+        cancel,
+        &waits.transfer,
+        waits.server_unit,
+    )
+    .await?;
+    let made = make_image(
+        &ctx.tools,
+        &source,
+        &settings,
+        work,
+        &|f| progress.report(Stage::Encoding, f),
+        cancel,
+    )
+    .await?;
+    send_result_with(
+        &ctx.client,
+        job.id,
+        &made,
+        &|f| progress.report(Stage::Uploading, f),
+        cancel,
+        waits,
+    )
+    .await
+}
+
+/// The outcome of a job, with its failure reported when it is the app's to report.
+async fn finish(
+    ctx: &JobContext,
+    job: &Job,
+    made: Result<(), JobError>,
+    cancel: &CancellationToken,
+    waits: &Waits,
+) -> Outcome {
+    let (reason, detail) = match made {
+        Ok(()) => return Outcome::Done,
+        Err(JobError::Unsupported(detail)) => (Reason::UnsupportedInput, detail),
+        Err(JobError::Encoder(detail)) => (Reason::EncoderError, detail),
+        Err(JobError::Download(detail)) => (Reason::DownloadFailed, detail),
+        Err(JobError::Upload(detail)) => (Reason::UploadFailed, detail),
+        Err(JobError::NoSpace(detail)) => (Reason::NoSpace, detail),
+        // The server failed the job itself.
+        Err(JobError::Refused(code)) => {
+            return Outcome::Failed {
+                reason: code,
+                detail: String::new(),
+            };
+        }
+        Err(JobError::Cancelled | JobError::Gone) => return Outcome::Cancelled,
+        Err(JobError::Unauthorized) => return Outcome::Unauthorized,
+    };
+    let reported = patiently(cancel, waits.server_unit, || {
+        ctx.client.fail(job.id, reason, &detail)
+    })
+    .await;
+    match reported {
+        // A refusal of the report (a reason or detail it does not take) still ends the job as failed.
+        Ok(()) | Err(Stopped::Refused { .. }) => Outcome::Failed {
+            reason: wire_name(reason).into(),
+            detail,
+        },
+        Err(Stopped::Cancelled | Stopped::Gone) => Outcome::Cancelled,
+        Err(Stopped::Unauthorized) => Outcome::Unauthorized,
+    }
+}
+
+fn wire_name(reason: Reason) -> &'static str {
+    match reason {
+        Reason::UnsupportedInput => "unsupported_input",
+        Reason::EncoderError => "encoder_error",
+        Reason::DownloadFailed => "download_failed",
+        Reason::UploadFailed => "upload_failed",
+        Reason::NoSpace => "no_space",
+    }
+}
+
+/// The work directory of one job, removed when the job ends however it ends,
+/// the future dropped included.
+struct WorkDir(PathBuf);
+
+impl WorkDir {
+    /// Made empty: what a job before it left there (the app stopped) goes first.
+    fn make(path: PathBuf) -> Result<WorkDir, String> {
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path)
+            .map_err(|_| "The work directory cannot be made".to_owned())?;
+        Ok(WorkDir(path))
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
