@@ -6,8 +6,8 @@
 //! (the bundled ones, on Windows), else those on the path.
 //!
 //! The encoders are `libx264`, `libx265`, FFmpeg's own `aac`, `opus` and
-//! `mjpeg`; the filters `testsrc2`, `sine`, `setparams`, `format` and
-//! `concat`; the muxers `mp4`, `mov`, `matroska` and `image2`. Every one is
+//! `mjpeg`; the filters `testsrc2`, `sine`, `setparams`, `setfield`, `format`
+//! and `concat`; the muxers `mp4`, `mov`, `matroska` and `image2`. Every one is
 //! in the Homebrew build and in the bundled Windows "essentials" build. No
 //! filter or option is given a file's path.
 
@@ -371,6 +371,19 @@ impl Clips {
         args.extend(words(&X264));
         let out = self.make("mp4", args);
         check(&probe(&out), &out, "video", "sample_aspect_ratio", "4:3");
+        out
+    }
+
+    /// H.264 coded as interlaced fields, the top field first, no audio: the
+    /// frames are marked top field first (`setfield`) and x264 codes them as
+    /// fields (`-flags +ilme+ildct`). ffprobe reads `field_order` `tt`.
+    /// (FFmpeg 9.1 takes no `-top` as an output option.)
+    pub fn interlaced(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(words(&["-vf", "setfield=tff", "-flags", "+ilme+ildct"]));
+        args.extend(words(&X264));
+        let out = self.make("mp4", args);
+        check(&probe(&out), &out, "video", "field_order", "tt");
         out
     }
 

@@ -144,14 +144,15 @@ goes however the job ends. A job of a kind the app does not know is still
 - **What is taken.** `probe` (`crates/engine/src/video.rs`) runs
   `ffprobe -v error -print_format json -show_entries <ENTRIES>`, asking only
   for the fields it reads (`format=format_name,duration`, the streams'
-  `codec_type,codec_name,width,height,pix_fmt,sample_aspect_ratio,duration`
+  `codec_type,codec_name,width,height,pix_fmt,sample_aspect_ratio,field_order,duration`
   and their four colour fields, `stream_disposition=attached_pic`,
   `stream_tags=rotate`, `stream_side_data=side_data_type,rotation`), so that
   no tag of the file, which may be megabytes, makes the answer longer than
   `run` keeps. A cover picture (`attached_pic`) is never the video. Taken:
   an MP4 or MOV with one video stream in H.264 or HEVC, turned by a quarter,
   not Dolby Vision, neither PQ nor HLG, 8 bits in `yuv420p` or `yuvj420p`
-  with square pixels, and no audio or one AAC stream. The detail names the
+  with square pixels, progressive (a `field_order` of `progressive`,
+  `unknown` or none), and no audio or one AAC stream. The detail names the
   first rule broken, in this order:
   1. no answer, no format or no video stream: "Not a video the app can read";
   2. the container, named first: "Not an MP4 or MOV file (matroska,webm)"
@@ -165,11 +166,15 @@ goes however the job ends. A job of a kind the app does not know is still
   8. "10-bit video";
   9. "Pixel format yuv422p";
   10. pixels that are not square: "Pixels that are not square (4:3)";
-  11. "2 audio streams";
-  12. "Audio codec opus".
+  11. a `field_order` of `tt`, `bb`, `tb` or `bt`: "Interlaced video";
+  12. "2 audio streams";
+  13. "Audio codec opus".
 
   The file's own text in a detail keeps only `[A-Za-z0-9_,.-]`, at most 40
-  characters. Rows 2, 5 and 10 came after the plan.
+  characters. Rows 2, 5, 10 and 11 came after the plan. The tests' interlaced
+  clip is x264 with `-vf setfield=tff -flags +ilme+ildct`, which FFmpeg 9.1
+  probes as `field_order` `tt`; 9.1 takes no `-top` as an output option
+  ("Codec AVOption top ... is not a encoding option").
 - **The size.** The recipe's limits apply to the picture as displayed, after
   its rotation; each side is rounded down to an even number, at least 2
   (`video_target`). The constant rate factor is `round(51 − 0.4 × quality)`,

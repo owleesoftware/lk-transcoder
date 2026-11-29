@@ -267,6 +267,38 @@ fn read_probe_table() {
         refusal(read_probe(&with_opus)),
         "Pixels that are not square (4:3)"
     );
+
+    // Interlaced video: each field order of two fields is refused;
+    // progressive, unknown and an absent value are taken.
+    let fields = |order: &str| plain_with(|v| v["streams"][0]["field_order"] = order.into());
+    for order in ["tt", "bb", "tb", "bt"] {
+        assert_eq!(
+            refusal(read_probe(&fields(order))),
+            "Interlaced video",
+            "{order}"
+        );
+    }
+    for order in ["progressive", "unknown"] {
+        assert_eq!(read_probe(&fields(order)).unwrap().width, 640, "{order}");
+    }
+    assert_eq!(read_probe(PLAIN).unwrap().width, 640);
+    // After the pixels that are not square, before the audio.
+    let interlaced_and_wide = plain_with(|v| {
+        v["streams"][0]["field_order"] = "tt".into();
+        v["streams"][0]["sample_aspect_ratio"] = "4:3".into();
+    });
+    assert_eq!(
+        refusal(read_probe(&interlaced_and_wide)),
+        "Pixels that are not square (4:3)"
+    );
+    let interlaced_with_opus = plain_with(|v| {
+        v["streams"][0]["field_order"] = "bb".into();
+        v["streams"][1]["codec_name"] = "opus".into();
+    });
+    assert_eq!(
+        refusal(read_probe(&interlaced_with_opus)),
+        "Interlaced video"
+    );
 }
 
 #[test]
@@ -316,6 +348,7 @@ async fn refusals_name_what_was_found() {
         (clips.rotated(45), "Rotation 45 degrees"),
         (clips.jpeg(), "Not an MP4 or MOV file (jpeg_pipe)"),
         (clips.non_square(), "Pixels that are not square (4:3)"),
+        (clips.interlaced(), "Interlaced video"),
         (clips.file("empty.mp4", b""), UNREADABLE),
     ];
     for (file, detail) in refused {

@@ -1,7 +1,7 @@
 //! The video job: what ffprobe says of a video, the refusal of every file
 //! outside the input the app takes (an MP4 or MOV of one H.264 or HEVC
-//! stream, 8 bits and 4:2:0, neither PQ nor HLG nor Dolby Vision, with no
-//! audio or one AAC stream), the encode at the recipe's size and quality, and
+//! stream, 8 bits and 4:2:0, progressive, neither PQ nor HLG nor Dolby
+//! Vision, with no audio or one AAC stream), the encode at the recipe's size and quality, and
 //! the check of its result.
 
 use std::ffi::OsString;
@@ -81,6 +81,8 @@ struct Stream {
     pix_fmt: Option<String>,
     /// `<width>:<height>` of one pixel; `0:1` when unknown.
     sample_aspect_ratio: Option<String>,
+    /// `progressive`, `tt`, `bb`, `tb`, `bt` or `unknown`.
+    field_order: Option<String>,
     /// As the format's.
     duration: Option<String>,
     color_range: Option<String>,
@@ -292,6 +294,14 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
     if let Some(ratio) = video.sample_aspect_ratio.as_deref().and_then(not_square) {
         return refuse(format!("Pixels that are not square ({ratio})"));
     }
+    // Two fields to a frame: encoded as progressive, the combing would be
+    // baked into every frame, or the fields blended when scaled.
+    if matches!(
+        video.field_order.as_deref(),
+        Some("tt" | "bb" | "tb" | "bt")
+    ) {
+        return refuse("Interlaced video".to_owned());
+    }
     let audio: Vec<&Stream> = answer.streams.iter().filter(|s| s.is("audio")).collect();
     if audio.len() > 1 {
         return refuse(format!("{} audio streams", audio.len()));
@@ -333,8 +343,8 @@ fn input_arg(path: &Path) -> OsString {
 /// that no tag of the file (which may be megabytes) makes the answer longer
 /// than what `run` keeps.
 const ENTRIES: &str = "format=format_name,duration\
-    :stream=codec_type,codec_name,width,height,pix_fmt,sample_aspect_ratio,duration,\
-    color_range,color_primaries,color_transfer,color_space\
+    :stream=codec_type,codec_name,width,height,pix_fmt,sample_aspect_ratio,field_order,\
+    duration,color_range,color_primaries,color_transfer,color_space\
     :stream_disposition=attached_pic\
     :stream_tags=rotate\
     :stream_side_data=side_data_type,rotation";
