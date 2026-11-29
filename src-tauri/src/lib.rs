@@ -143,10 +143,8 @@ pub fn run() {
     run_with(Arc::new(Keyring::new()));
 }
 
-/// The app with the key kept in `store`: the system's in the app, another
-/// in a program that runs the window without touching that one.
-#[doc(hidden)]
-pub fn run_with(store: Arc<dyn CredentialStore>) {
+/// The app with the key kept in `store`.
+fn run_with(store: Arc<dyn CredentialStore>) {
     tauri::Builder::default()
         .manage(Quitting::default())
         .manage(Asked::default())

@@ -63,10 +63,12 @@ network.
   (the second connects, starts again without a code and disconnects through
   `App`). They pass on a Mac; the Windows Credential Manager is proven only by
   running them on Windows.
-- On a Mac, an entry made by another program (the `security` tool, say)
-  makes the Keychain ask the person before the app may read it, even with
-  `-A`, and the app waits for the answer. Entries the app wrote itself are
-  read without a question.
+- On a Mac, the Keychain ties an entry to the signature of the program that
+  wrote it. Another program reading it (the `security` tool's entries, even
+  with `-A`, or a rebuilt debug build reading what an earlier build wrote:
+  to the Keychain that is another program) makes it ask the person first,
+  and the app waits for the answer. A build reads its own entries without a
+  question. None of this applies to Windows.
 - The real `Host` (`src-tauri/src/host.rs`) keeps the system from idle sleep
   while a job runs (never the display) with a `keepawake` guard made and
   dropped on a thread of its own: on Windows the guard belongs to the thread
