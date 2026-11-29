@@ -156,7 +156,9 @@ async fn image_fits_every_limit() {
         check_made(&made, format, &work);
         assert_eq!((made.width, made.height), (1200, 800), "{format:?} photo");
         assert!(made.size <= 400_000, "{format:?}: {} bytes", made.size);
-        assert!(Outcome::encodes(&progress) <= 7, "{format:?}: {progress:?}");
+        // 90 did not fit, 60 did, and at least one search encode followed.
+        let encodes = Outcome::encodes(&progress);
+        assert!((3..=7).contains(&encodes), "{format:?}: {progress:?}");
         progress_is_regular(&progress);
 
         // The shrink: smaller sides, the same proportions.
@@ -281,8 +283,32 @@ async fn odd_images() {
     );
     assert!(!fields.contains_key("n-pages") || fields["n-pages"] == "1");
 
-    // Not images.
     std::fs::remove_file(&made.path).unwrap();
+
+    // An Ultra HDR JPEG is a JPEG.
+    let ultra = pics.ultra_hdr(600, 400);
+    assert_eq!(header(&ultra)["vips-loader"], "uhdrload");
+    for format in FORMATS {
+        let (made, _) = make(&ultra, &settings(300, 300, 5_000_000, format), &work)
+            .await
+            .made();
+        let read_as = &header(&made.path)["vips-loader"];
+        match format {
+            // The gain map is kept, so the result is Ultra HDR too.
+            ImageFormat::Jpeg => assert_eq!(read_as, "uhdrload"),
+            _ => assert_eq!(read_as, loader(format)),
+        }
+        assert_eq!(made.content_type, content_type(format));
+        assert_eq!(
+            (made.width, made.height),
+            (300, 200),
+            "{format:?} Ultra HDR"
+        );
+        assert_eq!(files_in(&work).len(), 1);
+        std::fs::remove_file(&made.path).unwrap();
+    }
+
+    // Not images.
     for file in [
         pics.file("empty.jpg", b""),
         pics.file("p.jpg", b"not a picture, only words\n"),
@@ -305,6 +331,47 @@ async fn odd_images() {
         other => panic!("a GIF: {other:?}"),
     }
     assert!(files_in(&work).is_empty());
+
+    // HEIF that is not AVIF: `heif-compression` is read.
+    match make(&pics.heic(64, 48), &jpeg, &work).await.result {
+        Err(JobError::Unsupported(detail)) => {
+            assert_eq!(
+                detail,
+                "Not a JPEG, PNG, WebP, TIFF or AVIF image (heifload)"
+            );
+        }
+        other => panic!("a HEIC: {other:?}"),
+    }
+    assert!(files_in(&work).is_empty());
+}
+
+#[tokio::test]
+async fn forged_header_lines_are_not_read() {
+    let pics = Pictures::new();
+    let forged = pics.forged(4000, 3000);
+    let work = pics.subdir("work");
+    let facts = read_facts(&Tools::on_path(), &forged, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            facts.loader.as_str(),
+            facts.width,
+            facts.height,
+            facts.orientation
+        ),
+        ("pngload", 4000, 3000, 1)
+    );
+    let (made, _) = make(
+        &forged,
+        &settings(100, 1000, 5_000_000, ImageFormat::Jpeg),
+        &work,
+    )
+    .await
+    .made();
+    check_made(&made, ImageFormat::Jpeg, &work);
+    assert!(made.width <= 100 && made.height <= 1000, "{made:?}");
+    assert_eq!((made.width, made.height), (100, 75));
 }
 
 #[tokio::test]
@@ -376,6 +443,20 @@ async fn cancel_kills_the_tool() {
         files_in(&work).is_empty(),
         "left behind: {:?}",
         files_in(&work)
+    );
+    // No tool of this test is left: each child it ran names its photograph.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let left = std::process::Command::new("pgrep")
+        .arg("-P")
+        .arg(std::process::id().to_string())
+        .arg("-f")
+        .arg(photo.to_str().unwrap())
+        .output()
+        .expect("pgrep");
+    assert!(
+        left.stdout.is_empty(),
+        "still running: {}",
+        String::from_utf8_lossy(&left.stdout)
     );
 }
 

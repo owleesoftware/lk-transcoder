@@ -60,9 +60,17 @@ network.
 - `make_image` writes each encode to `work/next.<ext>` and renames the one it
   keeps to `work/out.<ext>`, so the quality search keeps its best file while it
   tries others; only `out.<ext>` is left.
-- libvips 8.18.7 lists `uhdrload` for `.jpg` files, ahead of `jpegload`. A
-  JPEG it takes (one with an Ultra HDR gain map; not tried here) is not among
-  the accepted loaders, so it would be `unsupported_input`.
+- libvips 8.18.7 reads a JPEG with an Ultra HDR gain map (as recent phones
+  write) with `uhdrload`, ahead of `jpegload`. The app takes it as a JPEG.
+  `keep=all` keeps the gain map, scaled, in a JPEG result, which `vipsheader`
+  then reads as `uhdrload` too; a WebP or AVIF result does not carry it.
+- The facts of an image are read with `vipsheader -f <field>`, one field a
+  run, never from the listing of `vipsheader -a`: a metadata value (a PNG text
+  chunk, say) may hold newlines and forge a `name: value` line there. A field
+  the file does not have makes `-f` exit 1 with the last line
+  `vips_image_get: field "<name>" not found` (`orientation` on an AVIF,
+  `heif-compression` on anything but HEIF); a PNG or JPEG without the tag
+  still answers `orientation` 1.
 
 ## Guardrails
 

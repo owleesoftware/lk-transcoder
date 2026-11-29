@@ -1,7 +1,6 @@
 //! The image job: an original resized with libvips inside a recipe's two side
 //! limits and under its byte limit.
 
-use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +12,8 @@ use crate::size::fit;
 use crate::tools::{Tools, last_line, run};
 
 const UNREADABLE: &str = "Not an image the app can read";
-const ACCEPTED: [&str; 4] = ["jpegload", "pngload", "webpload", "tiffload"];
+/// `uhdrload` reads a JPEG with an Ultra HDR gain map: it is a JPEG.
+const ACCEPTED: [&str; 5] = ["jpegload", "uhdrload", "pngload", "webpload", "tiffload"];
 /// The first quality tried, and the floor of the search.
 const TOP_QUALITY: u8 = 90;
 const FLOOR_QUALITY: u8 = 60;
@@ -68,46 +68,77 @@ fn ends_in_bracket(path: &Path) -> bool {
     path.as_os_str().to_string_lossy().ends_with(']')
 }
 
+/// The facts come from `vipsheader -f <field>`, one field a run: a value is one
+/// line, so no metadata of the file (which may hold newlines) can pass for a
+/// field, as it could in the listing of `vipsheader -a`.
 pub async fn read_facts(
     tools: &Tools,
     file: &Path,
     cancel: &CancellationToken,
 ) -> Result<ImageFacts, JobError> {
-    let args = [OsString::from("-a"), vips_arg(file)];
-    let ran = run(&tools.vipsheader, &args, cancel).await?;
     let unreadable = || JobError::Unsupported(UNREADABLE.to_owned());
-    if !ran.ok {
-        return Err(unreadable());
-    }
-    let mut fields = HashMap::new();
-    for line in ran.stdout.lines() {
-        if let Some((name, value)) = line.split_once(": ") {
-            fields.entry(name).or_insert(value.trim());
-        }
-    }
-    let number = |name: &str| fields.get(name).and_then(|v| v.parse::<u32>().ok());
-    let (Some(width), Some(height), Some(loader)) =
-        (number("width"), number("height"), fields.get("vips-loader"))
-    else {
-        return Err(unreadable());
+    let number = |value: Option<String>| -> Result<Option<u32>, JobError> {
+        value
+            .map(|v| v.parse::<u32>().map_err(|_| unreadable()))
+            .transpose()
     };
-    let av1 = fields.get("heif-compression") == Some(&"av1");
-    if !(ACCEPTED.contains(loader) || (*loader == "heifload" && av1)) {
+
+    let loader = field(tools, file, "vips-loader", cancel)
+        .await?
+        .ok_or_else(unreadable)?;
+    let accepted = ACCEPTED.contains(&loader.as_str())
+        || (loader == "heifload"
+            && field(tools, file, "heif-compression", cancel)
+                .await?
+                .as_deref()
+                == Some("av1"));
+    if !accepted {
         return Err(JobError::Unsupported(format!(
             "Not a JPEG, PNG, WebP, TIFF or AVIF image ({})",
             loader.chars().take(64).collect::<String>()
         )));
     }
-    let orientation = number("orientation")
+    let width = number(field(tools, file, "width", cancel).await?)?.ok_or_else(unreadable)?;
+    let height = number(field(tools, file, "height", cancel).await?)?.ok_or_else(unreadable)?;
+    let orientation = number(field(tools, file, "orientation", cancel).await?)?
         .and_then(|o| u8::try_from(o).ok())
         .filter(|o| (1..=8).contains(o))
         .unwrap_or(1);
     Ok(ImageFacts {
-        loader: (*loader).to_owned(),
+        loader,
         width: width.max(1),
         height: height.max(1),
         orientation,
     })
+}
+
+/// One field of `vipsheader`: `None` when the file does not have it, which the
+/// tool says by failing with exactly `vips_image_get: field "<name>" not found`
+/// as its last line. Any other failure, and a value of more than one line or of
+/// none, is a file the app cannot read.
+async fn field(
+    tools: &Tools,
+    file: &Path,
+    name: &str,
+    cancel: &CancellationToken,
+) -> Result<Option<String>, JobError> {
+    let unreadable = || JobError::Unsupported(UNREADABLE.to_owned());
+    let args = [OsString::from("-f"), OsString::from(name), vips_arg(file)];
+    let ran = run(&tools.vipsheader, &args, cancel).await?;
+    if !ran.ok {
+        let absent = format!("vips_image_get: field \"{name}\" not found");
+        return if last_line(&ran.stderr) == absent {
+            Ok(None)
+        } else {
+            Err(unreadable())
+        };
+    }
+    let value = ran.stdout.strip_suffix('\n').unwrap_or(&ran.stdout);
+    let value = value.strip_suffix('\r').unwrap_or(value);
+    if value.is_empty() || value.contains(['\n', '\r']) {
+        return Err(unreadable());
+    }
+    Ok(Some(value.to_owned()))
 }
 
 /// progress is called with 0.0 to 1.0.
@@ -201,7 +232,13 @@ pub async fn make_image(
     }
     let _ = std::fs::remove_file(&next);
 
-    let made = read_facts(tools, &out, cancel).await?;
+    // The source was read; a result that cannot be is the encoder's fault.
+    let made = read_facts(tools, &out, cancel).await.map_err(|e| match e {
+        JobError::Unsupported(detail) => {
+            JobError::Encoder(format!("Cannot read the result: {detail}"))
+        }
+        other => other,
+    })?;
     let size = std::fs::metadata(&out)
         .map_err(|e| JobError::Encoder(format!("Cannot read the result: {e}")))?
         .len();

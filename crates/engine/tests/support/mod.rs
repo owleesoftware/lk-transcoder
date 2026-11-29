@@ -185,6 +185,45 @@ impl Pictures {
         out
     }
 
+    /// A PNG of one colour whose text chunk holds forged header lines: under
+    /// `vipsheader -a` they come before the real `orientation` and say 6.
+    pub fn forged(&self, w: u32, h: u32) -> PathBuf {
+        let png = std::fs::read(self.flat(w, h)).expect("the PNG");
+        // The signature (8) and IHDR (length, type, 13 bytes, CRC) come first.
+        let after_ihdr = 8 + 4 + 4 + 13 + 4;
+        assert_eq!(&png[12..16], b"IHDR");
+        let data = b"aaa\0x\norientation: 6\nwidth: 9\nvips-loader: jpegload";
+        let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+        let mut typed = b"tEXt".to_vec();
+        typed.extend_from_slice(data);
+        chunk.extend_from_slice(&typed);
+        chunk.extend_from_slice(&crc32(&typed).to_be_bytes());
+        let mut out = png[..after_ihdr].to_vec();
+        out.extend_from_slice(&chunk);
+        out.extend_from_slice(&png[after_ihdr..]);
+        let path = self.name("png");
+        std::fs::write(&path, out).expect("written");
+        path
+    }
+
+    /// An Ultra HDR JPEG (a JPEG with a gain map), saved by `uhdrsave` from scRGB.
+    pub fn ultra_hdr(&self, w: u32, h: u32) -> PathBuf {
+        let v = self.noise(w, h);
+        let linear = self.name("v");
+        vips(&["colourspace", s(&v), s(&linear), "scrgb"]);
+        let out = self.name("jpg");
+        vips(&["uhdrsave", s(&linear), s(&out)]);
+        out
+    }
+
+    /// A HEIF image compressed with HEVC, which is not AVIF.
+    pub fn heic(&self, w: u32, h: u32) -> PathBuf {
+        let v = self.noise(w, h);
+        let out = self.name("heic");
+        vips(&["copy", s(&v), &format!("{}[compression=hevc]", s(&out))]);
+        out
+    }
+
     /// A copy of the small animated WebP kept under `tests/fixtures/`.
     pub fn animated(&self) -> PathBuf {
         let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/animated.webp");
@@ -199,6 +238,22 @@ impl Pictures {
         std::fs::write(&path, bytes).expect("written");
         path
     }
+}
+
+/// The CRC of a PNG chunk (ISO 3309, as zlib computes it).
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
 }
 
 fn s(path: &Path) -> &str {
