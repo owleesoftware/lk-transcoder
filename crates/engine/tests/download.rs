@@ -486,34 +486,49 @@ async fn a_cancel_during_the_transfer_leaves_nothing() {
     let (address, connections) = stalling_bucket(1024).await;
     w.source_at(&address, 1024).await;
     let cancel = CancellationToken::new();
-    let trigger = cancel.clone();
-    let slow = Pacing {
-        retry_unit: Duration::from_millis(5),
+    // Every wait is long: only the cancel can end the call within the bound.
+    let long = Pacing {
+        retry_unit: Duration::from_secs(30),
         idle_limit: Duration::from_secs(60),
     };
-    // The cancel comes from the first progress above zero: bytes are written.
-    let progressed = Mutex::new(false);
-    let err = fetch_original_with(
+    // The cancel comes once the part holds bytes, which is observed.
+    let part = w.cache.part_path(Uuid::from_u128(300));
+    let trigger = cancel.clone();
+    let watcher = tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        loop {
+            let len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+            if len > 0 {
+                trigger.cancel();
+                return len;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "no byte written"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let host = FakeHost::with_free(1 << 30);
+    let the_job = job(1024);
+    let no_progress = |_: f32| {};
+    let started = std::time::Instant::now();
+    let call = fetch_original_with(
         &w.client,
         &w.cache,
-        &FakeHost::with_free(1 << 30),
-        &job(1024),
-        &|p| {
-            if p > 0.0 {
-                *progressed.lock().unwrap() = true;
-                trigger.cancel();
-            }
-        },
+        &host,
+        &the_job,
+        &no_progress,
         &cancel,
-        &slow,
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(err, JobError::Cancelled), "{err:?}");
-    assert!(
-        *progressed.lock().unwrap(),
-        "the cancel came during the body"
+        &long,
     );
+    let err = tokio::time::timeout(Duration::from_secs(3), call)
+        .await
+        .expect("the cancel ends the call at once")
+        .unwrap_err();
+    assert!(matches!(err, JobError::Cancelled), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(watcher.await.unwrap() > 0, "bytes were written first");
     assert_eq!(connections.load(Ordering::SeqCst), 1);
     assert_eq!(w.parts_left(), 0);
     assert_eq!(w.cache.bytes(), 0);
@@ -569,34 +584,69 @@ async fn a_silent_bucket_is_given_up() {
     assert_eq!(w.parts_left(), 0);
 }
 
+/// Answers `status` after telling that the request came.
+struct Signals {
+    status: u16,
+    seen: std::sync::Arc<tokio::sync::Notify>,
+}
+
+impl Respond for Signals {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        self.seen.notify_one();
+        ResponseTemplate::new(self.status).set_delay(if self.status == 200 {
+            Duration::from_secs(60)
+        } else {
+            Duration::ZERO
+        })
+    }
+}
+
 #[tokio::test]
 async fn a_cancel_inside_source_calls_no_bucket() {
     let w = world().await;
+    let seen = std::sync::Arc::new(tokio::sync::Notify::new());
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+        .respond_with(Signals {
+            status: 200,
+            seen: seen.clone(),
+        })
         .mount(&w.server)
         .await;
+    // The client's own limit and the waits are far longer than the bound.
+    let client = Client::with_timeout(
+        Credentials {
+            server: Url::parse(&w.server.uri()).unwrap(),
+            key: KEY.into(),
+            account: "ana".into(),
+        },
+        Duration::from_secs(60),
+    );
     let cancel = CancellationToken::new();
     let trigger = cancel.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        seen.notified().await;
         trigger.cancel();
     });
-    let slow = Pacing {
-        retry_unit: Duration::from_millis(5),
+    let long = Pacing {
+        retry_unit: Duration::from_secs(30),
         idle_limit: Duration::from_secs(60),
     };
-    let err = fetch_original_with(
-        &w.client,
+    let host = FakeHost::with_free(1 << 30);
+    let the_job = job(10);
+    let no_progress = |_: f32| {};
+    let call = fetch_original_with(
+        &client,
         &w.cache,
-        &FakeHost::with_free(1 << 30),
-        &job(10),
-        &|_| {},
+        &host,
+        &the_job,
+        &no_progress,
         &cancel,
-        &slow,
-    )
-    .await
-    .unwrap_err();
+        &long,
+    );
+    let err = tokio::time::timeout(Duration::from_secs(3), call)
+        .await
+        .expect("the cancel ends the call at once")
+        .unwrap_err();
     assert!(matches!(err, JobError::Cancelled), "{err:?}");
     assert_eq!(w.calls("/source").await, 1);
     assert_eq!(w.calls("/bucket/original").await, 0);
@@ -606,36 +656,44 @@ async fn a_cancel_inside_source_calls_no_bucket() {
 async fn a_cancel_between_tries_stops_the_wait() {
     let w = world().await;
     w.source_ok(10).await;
+    let seen = std::sync::Arc::new(tokio::sync::Notify::new());
     Mock::given(method("GET"))
         .and(path("/bucket/original"))
-        .respond_with(ResponseTemplate::new(500))
+        .respond_with(Signals {
+            status: 500,
+            seen: seen.clone(),
+        })
         .mount(&w.server)
         .await;
     let cancel = CancellationToken::new();
     let trigger = cancel.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The bucket has answered; a moment later the first try is over and the wait is on.
+        seen.notified().await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
         trigger.cancel();
     });
-    // The first try fails at once; the wait that follows is half a minute long.
     let long = Pacing {
         retry_unit: Duration::from_secs(30),
         idle_limit: Duration::from_secs(60),
     };
-    let started = std::time::Instant::now();
-    let err = fetch_original_with(
+    let host = FakeHost::with_free(1 << 30);
+    let the_job = job(10);
+    let no_progress = |_: f32| {};
+    let call = fetch_original_with(
         &w.client,
         &w.cache,
-        &FakeHost::with_free(1 << 30),
-        &job(10),
-        &|_| {},
+        &host,
+        &the_job,
+        &no_progress,
         &cancel,
         &long,
-    )
-    .await
-    .unwrap_err();
+    );
+    let err = tokio::time::timeout(Duration::from_secs(3), call)
+        .await
+        .expect("the cancel ends the wait at once")
+        .unwrap_err();
     assert!(matches!(err, JobError::Cancelled), "{err:?}");
-    assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(w.calls("/source").await, 1);
     assert_eq!(w.calls("/bucket/original").await, 1);
     assert_eq!(w.parts_left(), 0);
