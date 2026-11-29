@@ -127,8 +127,8 @@ Tests that run no encode take nothing.
   `cargo test -p lk-transcoder --lib keyring_round_trip -- --ignored` and
   `cargo test -p lk-transcoder --test app keyring_through_the_app -- --ignored`
   (the second connects, starts again without a code and disconnects through
-  `App`). They pass on a Mac; the Windows Credential Manager is proven only by
-  running them on Windows.
+  `App`). They pass on a Mac; the `check` workflow runs both on Windows, each
+  a step of its own, against the runner's Credential Manager.
 - On a Mac, the Keychain ties an entry to the signature of the program that
   wrote it. Another program reading it (the `security` tool's entries, even
   with `-A`, or a rebuilt debug build reading what an earlier build wrote:
@@ -465,7 +465,8 @@ goes however the job ends. A job of a kind the app does not know is still
   archive (listed with `unzip -l`). Update `THIRD-PARTY.md` (a test checks
   that it names each pin's address, SHA-256, version and licence). Run
   `node scripts/fetch-tools.mjs`, and open a pull request: the `check`
-  workflow runs `check-tools.mjs` and the tests against the new tools. New pins are a new lock id, so an
+  workflow runs `check-tools.mjs`, the tests against the new tools and the
+  app's own real download of them. New pins are a new lock id, so an
   installed app that updates downloads them once, and removes the earlier
   copies when the new ones are ready.
 - The tools are run with no console window on Windows
@@ -550,24 +551,43 @@ goes however the job ends. A job of a kind the app does not know is still
   another version than the one announced.
 - What runs where. On this Mac: the five checks, `scripts/e2e.sh`, and
   `node scripts/fetch-tools.mjs` (download and check only). Only Windows
-  runs the tools (the `check` workflow). On GitHub, on
+  runs the tools the app downloads, the Credential Manager tests and the
+  installed app (the `check` workflow). On GitHub, on
   `windows-latest`: `.github/workflows/check.yml` on every pull request and
   every push to `main` (read-only, no secret), with two jobs. `check`: the
   tools fetched into `target/tools` and checked, `cargo fmt --check`, clippy
   and `cargo test --workspace` with `--locked` and `LK_TRANSCODER_TOOLS` set
   to `target\tools`, the image tests once more with that path prefixed with
-  `\\?\`, `bun run check`, `bun run test` (these three run even when a
-  step before them failed, so one run shows both). `installer`: the NSIS
-  installer built as the release builds it, but with
-  `bundle.createUpdaterArtifacts` set to false on the command line (no
-  signing key, so the placeholder key does not matter), installed silently
-  on the runner (`/S` and `/D=`, which starts no app) to list the installed
-  `licences` folder's top two levels and fail when `LICENSE`,
-  `LICENSE-EXCEPTION.md`, `THIRD-PARTY.md` or `THIRD-PARTY-NOTICES.txt` is
-  missing or a `tools` folder is installed, uploaded as the workflow
-  artifact `installer`, kept 7 days. To install a pull request's build:
-  `gh run download <run id> --repo owleesoftware/lk-transcoder --name
-  installer`, then run the `-setup.exe` it holds. And
+  `\\?\`, then the tests ignored elsewhere, each a step of its own: the
+  app's real download of the pinned tools
+  (`cargo test -p lk-transcoder-engine --test toolbox -- --ignored
+  --exact fetches_the_pinned_tools_for_real`: downloaded from the makers, checked,
+  unpacked and run) and the two of the Credential Manager (above); then
+  `bun run check`, `bun run test` (all of these run even when a step before
+  them failed, so one run shows them all). `installer`: the NSIS installer
+  built as the release builds it, but with `bundle.createUpdaterArtifacts`
+  set to false on the command line (no signing key, so the placeholder key
+  does not matter), uploaded as the workflow artifact `installer`, kept 7
+  days; then the smoke test, `scripts/smoke.ps1` (PowerShell): it installs
+  the installer silently (`/S`) and finds where it went from the registry's
+  uninstall key, lists the install folder and the `licences` folder's top
+  two levels and fails when `LICENSE`, `LICENSE-EXCEPTION.md`,
+  `THIRD-PARTY.md` or `THIRD-PARTY-NOTICES.txt` is missing there or a
+  `tools` folder (or any of the four programs) is installed; starts the app
+  and waits up to 60 seconds for a window titled "Lightkeeper Transcoder",
+  12 more for the page, and saves a picture of the screen as
+  `screens/first-start.png` (a first start shows the Tools screen, "Two
+  tools to download"; a picture of one colour fails, as a runner with no
+  desktop would give); starts the app again and sees that second process
+  end while the first stays; closes the window, which ends the app; and
+  uninstalls silently. Each step that fails ends it with a sentence that
+  names it; however it ends, nothing of the app is left running and its
+  data folder is removed. `screens/` is uploaded as the artifact `screens`
+  (kept 7 days) even when the smoke test failed. The script is for a
+  runner, not a person's PC: it uninstalls the app and deletes its data
+  folder. To install a pull request's build: `gh run download <run id>
+  --repo owleesoftware/lk-transcoder --name installer`, then run the
+  `-setup.exe` it holds; `--name screens` gives the picture. And
   `.github/workflows/release.yml` on a version tag only. A pull request is
   merged only with the `check` workflow green.
 - A release: raise the version in `src-tauri/tauri.conf.json`, in the
