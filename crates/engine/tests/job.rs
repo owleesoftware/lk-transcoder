@@ -1,3 +1,5 @@
+#[path = "support/clips.rs"]
+mod clips;
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -20,7 +22,6 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const KEY: &str = "lk_secret_key_value";
 const JOB: u128 = 100;
-const VIDEO_DETAIL: &str = "This version of the app makes no videos";
 
 struct FakeHost(u64);
 
@@ -73,6 +74,18 @@ fn job(kind: Kind, size: u64, settings: Value) -> Job {
 
 fn webp(max_bytes: u64) -> Value {
     json!({ "maxWidth": 800, "maxHeight": 800, "maxBytes": max_bytes, "format": "WEBP" })
+}
+
+fn h264(max_side: u32, quality: u8) -> Value {
+    json!({ "maxWidth": max_side, "maxHeight": max_side, "codec": "H264", "quality": quality })
+}
+
+/// `job` as a video of `clip.mp4`.
+fn as_video(mut job: Job) -> Job {
+    job.kind = Kind::Video;
+    job.asset.name = "clip.mp4".into();
+    job.asset.content_type = "video/mp4".into();
+    job
 }
 
 struct World {
@@ -254,6 +267,66 @@ async fn image_job_from_source_to_done() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn video_job_from_source_to_done() {
+    let clips = clips::Clips::new();
+
+    // H.264 inside 320 by 320 at quality 60: the 640 by 360 clip becomes 320 by 180.
+    let w = world().await;
+    let the_job = as_video(w.original(&clips.base(), h264(320, 60)).await);
+    w.single_plan().await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    let progress = Progress::default();
+    let outcome = run_job_with(
+        &w.ctx,
+        &the_job,
+        &progress,
+        &CancellationToken::new(),
+        &waits(),
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(progress.percent(), 100);
+    let output = w.requests("POST", &route("output")).await;
+    assert_eq!(output.len(), 1);
+    let output = body_of(&output[0]);
+    assert_eq!(output["contentType"], "video/mp4");
+    assert_eq!(output["width"], 320);
+    assert_eq!(output["height"], 180);
+    let puts = w.requests("PUT", "/bucket/result").await;
+    assert_eq!(puts.len(), 1);
+    let sent = &puts[0].body;
+    // An MP4 begins with its `ftyp` box.
+    assert_eq!(&sent[4..8], b"ftyp");
+    assert_eq!(output["size"], sent.len());
+    assert_eq!(w.requests("POST", &route("done")).await.len(), 1);
+    assert!(w.requests("POST", &route("fail")).await.is_empty());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+
+    // An HDR clip: refused with what was found, nothing sent to the bucket.
+    let w = world().await;
+    let the_job = as_video(w.original(&clips.pq(), h264(320, 60)).await);
+    w.single_plan().await;
+    w.answer("fail", 204, json!({})).await;
+    assert_eq!(
+        w.run(&the_job).await,
+        Outcome::Failed {
+            reason: "unsupported_input".into(),
+            detail: "HDR video (PQ)".into(),
+            reported: true,
+        }
+    );
+    let fails = w.requests("POST", &route("fail")).await;
+    assert_eq!(fails.len(), 1);
+    assert_eq!(
+        body_of(&fails[0]),
+        json!({ "reason": "unsupported_input", "detail": "HDR video (PQ)" })
+    );
+    assert!(w.requests("POST", &route("output")).await.is_empty());
+    assert!(w.requests("PUT", "/bucket/result").await.is_empty());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn job_failures_are_reported() {
     let failed = |reason: &str, detail: &str| Outcome::Failed {
         reason: reason.into(),
@@ -292,18 +365,18 @@ async fn job_failures_are_reported() {
     assert_eq!(body_of(&fails[0])["reason"], "no_space");
     assert!(w.requests("GET", "/bucket/original").await.is_empty());
 
-    // A video: failed at once, nothing fetched.
+    // A video whose settings the app cannot read: `encoder_error`, nothing fetched.
     let w = world().await;
     w.answer("fail", 204, json!({})).await;
-    let video = job(Kind::Video, 10, json!({}));
+    let video = job(Kind::Video, 10, json!({ "maxWidth": 320, "codec": "VP9" }));
     assert_eq!(
         w.run(&video).await,
-        failed("unsupported_input", VIDEO_DETAIL)
+        failed("encoder_error", "Settings the app cannot read")
     );
     let fails = w.requests("POST", &route("fail")).await;
     assert_eq!(
         body_of(&fails[0]),
-        fail_body("unsupported_input", VIDEO_DETAIL)
+        fail_body("encoder_error", "Settings the app cannot read")
     );
     assert!(w.requests("POST", &route("source")).await.is_empty());
 
@@ -350,7 +423,7 @@ async fn job_failures_are_reported() {
     // `fail` itself answering 404.
     let w = world().await;
     w.answer("fail", 404, json!({ "error": "not_found" })).await;
-    assert_eq!(w.run(&job(Kind::Video, 10, json!({}))).await, Outcome::Gone);
+    assert_eq!(w.run(&job(Kind::Other, 10, json!({}))).await, Outcome::Gone);
 
     // `fail` refused: the job ends failed, and the server does not know it.
     for (status, body) in [
@@ -359,12 +432,12 @@ async fn job_failures_are_reported() {
     ] {
         let w = world().await;
         w.answer("fail", status, body).await;
-        let outcome = w.run(&job(Kind::Video, 10, json!({}))).await;
+        let outcome = w.run(&job(Kind::Other, 10, json!({}))).await;
         assert_eq!(
             outcome,
             Outcome::Failed {
                 reason: "unsupported_input".into(),
-                detail: VIDEO_DETAIL.into(),
+                detail: other.into(),
                 reported: false,
             },
             "{status}"

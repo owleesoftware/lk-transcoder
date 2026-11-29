@@ -64,8 +64,10 @@ jobs:
       - name: Check the tools' encoders
         run: node scripts/check-tools.mjs
 
-      # The engine's tests against the bundled libvips (tests/support reads
-      # the variable).
+      # The engine's tests against the bundled libvips and FFmpeg
+      # (tests/support and tests/support/clips.rs read the variable): every
+      # file under crates/engine/tests, the video ones too; the end-to-end
+      # test is ignored.
       - name: Test the engine with the bundled tools
         env:
           LK_TRANSCODER_TOOLS: ${{ github.workspace }}\src-tauri\tools

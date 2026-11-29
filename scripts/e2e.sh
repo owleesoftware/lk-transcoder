@@ -4,7 +4,8 @@
 # it, makes a database of its own and drops it on exit; the local `lk` database
 # is never touched.
 #
-# Needs: ../lk-services, Go, the `lk-postgres` container, `vips` on the path.
+# Needs: ../lk-services, Go, the `lk-postgres` container, and `vips` and
+# `ffmpeg` (built with x264 and x265) on the path.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 

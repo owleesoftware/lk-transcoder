@@ -48,6 +48,13 @@ children of the test process come from `ps` on Unix and from
 `crates/engine/tests/support/mod.rs`), and the test of a tool's large output
 writes it with `/bin/sh` or PowerShell.
 
+The video tests need `ffmpeg` and `ffprobe` built with x264 and x265, from
+`$LK_TRANSCODER_TOOLS` (`ffmpeg/` under it) when it is set, else from the
+path (`brew install ffmpeg`), and fail with that sentence without them. They
+make their own clips, two seconds of `testsrc2` and a tone, 640 by 360 unless
+a test says otherwise (`crates/engine/tests/support/clips.rs`); no video file
+is kept, only the small probe answers under `crates/engine/tests/fixtures/`.
+
 The tests of one binary run at once, and on a Windows runner (four cores)
 one test's encodes ate another's time bound. So a test that encodes holds
 a lock of the binary for its whole length (`support::heavy` and
@@ -123,6 +130,122 @@ those. Tests that run no encode take nothing.
   The typefaces are the same `@fontsource-variable` packages, bundled, so no
   request leaves the app for a font.
 
+## Video jobs
+
+A `VIDEO` job goes through the queue as an image does (`run_job` in
+`crates/engine/src/job.rs`): the original fetched (0 to 10 percent),
+`make_video` (10 to 90), the result sent (90 to 100, in parts when the
+server plans parts); settings that do not read as `VideoSettings` are
+`encoder_error` "Settings the app cannot read", a refusal is
+`unsupported_input` with its sentence as the detail, and the work directory
+goes however the job ends. A job of a kind the app does not know is still
+`unsupported_input`.
+
+- **What is taken.** `probe` (`crates/engine/src/video.rs`) runs
+  `ffprobe -v error -print_format json -show_entries <ENTRIES>`, asking only
+  for the fields it reads (`format=format_name,duration`, the streams'
+  `codec_type,codec_name,width,height,pix_fmt,sample_aspect_ratio,duration`
+  and their four colour fields, `stream_disposition=attached_pic`,
+  `stream_tags=rotate`, `stream_side_data=side_data_type,rotation`), so that
+  no tag of the file, which may be megabytes, makes the answer longer than
+  `run` keeps. A cover picture (`attached_pic`) is never the video. Taken:
+  an MP4 or MOV with one video stream in H.264 or HEVC, turned by a quarter,
+  not Dolby Vision, neither PQ nor HLG, 8 bits in `yuv420p` or `yuvj420p`
+  with square pixels, and no audio or one AAC stream. The detail names the
+  first rule broken, in this order:
+  1. no answer, no format or no video stream: "Not a video the app can read";
+  2. the container, named first: "Not an MP4 or MOV file (matroska,webm)"
+     (after it, a side outside 2 to 65535, no duration or a rotation that is
+     not a number is "Not a video the app can read" too);
+  3. "2 video streams";
+  4. "Video codec vp9";
+  5. a turn that is not a quarter: "Rotation 45 degrees";
+  6. "Dolby Vision video";
+  7. "HDR video (PQ)", "HDR video (HLG)";
+  8. "10-bit video";
+  9. "Pixel format yuv422p";
+  10. pixels that are not square: "Pixels that are not square (4:3)";
+  11. "2 audio streams";
+  12. "Audio codec opus".
+
+  The file's own text in a detail keeps only `[A-Za-z0-9_,.-]`, at most 40
+  characters. Rows 2, 5 and 10 came after the plan.
+- **The size.** The recipe's limits apply to the picture as displayed, after
+  its rotation; each side is rounded down to an even number, at least 2
+  (`video_target`). The constant rate factor is `round(51 − 0.4 × quality)`,
+  plus 4 for HEVC, held between 0 and 51; a GPU takes the same number as its
+  constant quality, held between 1 and 51.
+- **The arguments** (`encode_args`), each for a reason: `-noautorotate`
+  leaves the pixels as stored and copies the source's display matrix to the
+  result by itself, a mirrored one too, through a `scale` filter as well
+  (without it the pixels are turned and the matrix is gone); `-map 0:V:0`
+  takes the first video that is not a cover (`0:v:0`, as the plan wrote it,
+  counts a cover, and a cover listed first, its `udta` box ahead of the
+  tracks, is then mapped and the encode fails); `-map 0:a:0?` the audio when
+  there is some, copied (`-c:a copy`); `-dn -sn -map_chapters -1` drop data
+  streams, subtitles and chapters, and `-write_tmcd 0` writes no timecode;
+  `-vf scale=W:H:flags=lanczos` only when the size changes; software is
+  `-c:v libx264` or `libx265 -preset medium -crf <n>` with the source's pixel
+  format; the colour tags the source has (`-color_range`,
+  `-color_primaries`, `-color_trc`, `-colorspace`); `-fps_mode passthrough
+  -enc_time_base demux` keep every frame and its time; `-movflags
+  +faststart+use_metadata_tags` put the index first, so the variant plays
+  before it has fully arrived, and keep the container's tags;
+  `-map_metadata 0` copies them; `-progress pipe:1 -nostats` give the
+  percent. HEVC is tagged `hvc1`, as Apple's players want it. Only numbers
+  and fixed words of the recipe are used, never its text.
+- **What a variant keeps.** The phone's own tags, as the original has them
+  (`com.apple.quicktime.make`, and the place of filming,
+  `com.apple.quicktime.location.ISO6709`, among them: a plain MP4 drops
+  them), the streams' language, handler name and creation time. FFmpeg
+  writes the creation time twice, in the movie header and as a key of its
+  own, and ffprobe reads it back from a variant as `<time>;<time>`; no muxer
+  option writes one without the other, and clearing the key loses the time
+  altogether. A stream copy without `-map_metadata 0` drops the creation
+  time (the test clip `rotated` has none). Each displayed frame keeps its
+  time relative to the first frame, and the step between the video and the
+  audio stays; the muxer moves the start to zero, so the absolute start time
+  is not kept, and packets an edit list hides are not encoded (the tests
+  compare displayed frames, never packets). A colour tag given only as an
+  output option, on frames that carry none, is not written: the frame's own
+  tag wins; the decoded frames carry the source's tags, so the options
+  change nothing for a source that has them.
+- **The check of the result** (`check_result`), before anything is sent:
+  an MP4 (not a MOV, told by its brand) with one video stream in the codec
+  asked for, of the target size and the source's rotation, inside the
+  recipe's limits and no larger than the source, with audio when the source
+  had it, and lasting the source's video stream's own duration (else the
+  container's) within one second, or a tenth of it when that is less, never
+  under a tenth of a second. The plan said one second; it is tighter
+  because an encrypted MP4 probes as plain H.264 and encodes to half its
+  length, which on a 2-second clip is within a second. An MP4 cut off after
+  its index encodes with exit 0 to a shorter result too (ffprobe still
+  reads the whole duration from the index): only the check catches either.
+  Otherwise `encoder_error`, naming the first thing that differs.
+- **The GPU.** At its start the engine tries, in order, NVENC, Quick Sync and
+  AMF, each with ten frames of FFmpeg's `testsrc2` at 256 by 256 in H.264
+  thrown away (`find_gpu`), and takes the first whose run ends with 0 within
+  20 seconds (`TRIAL_LIMIT`); a stop ends the search at once. The one found
+  is shown in Settings and said in each check-in. The switch "Always encode
+  in software" (`settings.json` in the data directory) is the app's, never
+  the recipe's, and a job reads it once, as it starts. Its arguments: NVENC
+  `-preset p5 -rc vbr -cq <n> -b:v 0` with `yuv420p`, Quick Sync `-preset
+  medium -global_quality <n>` with `nv12`, AMF `-quality quality -rc cqp
+  -qp_i <n> -qp_p <n>`, plus `-qp_b <n>` for H.264 only (FFmpeg 9.1's
+  `hevc_amf` has no `qp_b`), with `nv12`. A full-range source (`yuvj420p`)
+  is always encoded in software, which keeps its range.
+- **The retry.** A GPU encode whose tool fails, whose result fails the check,
+  or that runs past the 12-hour `ENCODE_LIMIT` (a driver that hangs) has its
+  file removed and is made once more in software, with 12 hours of its
+  own; its progress starts from 0 again (the job's percent, which only
+  rises, holds until the second run passes it). A second failure is the
+  software run's: the tool's last line, or what the check found. A cancel is
+  never tried again. Only `work/out.mp4` is written, and left only on success.
+- The GPU arguments were checked against FFmpeg's source and as lists in the
+  tests; no machine of the tests has such a GPU (the Mac's FFmpeg has none
+  of the three encoders, the Windows runner's has them and no hardware), so
+  only a PC with such a GPU proves them.
+
 ## The bundled tools
 
 - The installer carries FFmpeg (a GPL build of `GyanD/codexffmpeg`) and
@@ -174,7 +297,7 @@ those. Tests that run no encode take nothing.
   the paths inside the archive, listed with `unzip -l`), update
   `THIRD-PARTY.md`, run `node scripts/fetch-tools.mjs`, and open a pull
   request: the `check` workflow runs `check-tools.mjs` and the tests against
-  the bundled libvips on Windows.
+  the bundled libvips and FFmpeg on Windows.
 - The tools are run with no console window on Windows
   (`CREATE_NO_WINDOW` in `crates/engine/src/tools.rs`).
 
@@ -215,7 +338,8 @@ those. Tests that run no encode take nothing.
   `cargo test --workspace` with `--locked` and `LK_TRANSCODER_TOOLS` set to
   the bundled tools, the image tests once more with that path prefixed with
   `\\?\` (the form Tauri's resource directory takes on Windows, which the
-  app simplifies with `dunce`), `bun run check`, `bun run test`.
+  app simplifies with `dunce`), `bun run check`, `bun run test` (these
+  three run even when a step before them failed, so one run shows both).
   `installer`: the NSIS installer built as the release builds it, but with
   `bundle.createUpdaterArtifacts` set to false on the command line (no
   signing key, so the placeholder key does not matter), uploaded as the
@@ -230,7 +354,8 @@ those. Tests that run no encode take nothing.
   `windows-latest`: it checks that the tag is `v` and the version, that the
   three places of the version agree, that the tag's commit is on `main` and
   that the key is not the placeholder (`scripts/check-release.mjs`), fetches
-  and checks the tools, runs the engine's tests with the bundled libvips
+  and checks the tools, runs the engine's tests (every file under
+  `crates/engine/tests`) with the bundled libvips and FFmpeg
   (`LK_TRANSCODER_TOOLS`), then `tauri-apps/tauri-action` builds the
   installer, signs the update and uploads the installer, its signature and
   `latest.json` to a draft release. The last step makes the draft public
@@ -256,7 +381,12 @@ for `/readyz`, runs the ignored test `crates/engine/tests/e2e.rs`
 stops the server with one `SIGTERM`. It needs `../lk-services` checked out
 beside this repository (its seed `scripts/e2e-seeds/transcoder.sql` and
 `transcoder.env` hold what the server's database and stand-in bucket need),
-Go, the `lk-postgres` container and `vips` on the path. The server makes a
+Go, the `lk-postgres` container, and `vips` and `ffmpeg` (with x264 and
+x265) on the path. It proves, on the real wire: pairing, an image variant, a
+video variant (a 2-second clip made 320 by 180 in H.264, probed after its
+download), an HDR clip refused as "HDR video (PQ)" and counted as not
+supported, a file failed with `fail`, and a job cancelled by a person. It
+takes about 25 seconds once the server is built. The server makes a
 database of its own and drops it, so the local `lk` database is never touched.
 The server's log, which holds sign-in keys, is `target/e2e/api.log`: never
 print it. Plain `cargo test` skips the test.
@@ -316,41 +446,6 @@ root: this repository is public and its build must never read a workspace's
   `vips_image_get: field "<name>" not found` (`orientation` on an AVIF,
   `heif-compression` on anything but HEIF); a PNG or JPEG without the tag
   still answers `orientation` 1.
-- FFmpeg 9.1 takes every argument of the video encode as the plan wrote it
-  (`encode_args` in `crates/engine/src/video.rs`) but one: `-map 0:v:0`
-  counts a cover picture as a video stream, and a cover listed first (its
-  `udta` box ahead of the tracks) is then mapped and the encode fails, where
-  the probe skips covers; the encode maps `0:V:0`, the first video that is
-  not a cover. The encode keeps each displayed frame's time relative to the
-  first frame, and the step between the video and the audio; the muxer moves
-  the start to zero, so the absolute start is not kept, and packets an edit
-  list hides are not encoded (the tests compare displayed frames, never
-  packets). What it does with the rest:
-  `-noautorotate` leaves the pixels as stored and copies the source's display
-  matrix to the result by itself, a mirrored one too, through a `scale`
-  filter as well; without it the pixels are turned and the matrix is gone.
-  `-map_metadata 0` with `-movflags use_metadata_tags` keeps the container's
-  tags (`com.apple.quicktime.make` among them, which a plain MP4 drops) and
-  the streams' own language, handler name and creation time. But it writes
-  the creation time twice, in the movie header and as a key of its own, and
-  ffprobe reads it back as `<time>;<time>`; no muxer option writes one
-  without the other, and clearing the key loses the time altogether. A
-  stream copy without `-map_metadata 0` drops the creation time (the test
-  clip `rotated` has none). A colour tag given only as an output option, on
-  frames that carry none, is not written: the frame's own tag wins; the
-  decoded frames carry the source's tags, so the options change nothing for
-  a source that has them.
-- An MP4 cut off after its index encodes with exit 0 to a shorter result
-  (ffprobe still reads the whole duration from the index), and an encrypted
-  one encodes to half its length: only `check_result` catches either.
-- A GPU encode (`encode_args` in `crates/engine/src/video.rs`: NVENC
-  `-preset p5 -rc vbr -cq <n> -b:v 0`, Quick Sync `-preset medium
-  -global_quality <n>`, AMF `-quality quality -rc cqp -qp_i <n> -qp_p <n>`,
-  plus `-qp_b <n>` for H.264 only: FFmpeg 9.1's `hevc_amf` has no `qp_b`)
-  that fails, whose result fails `check_result`, or that runs past the
-  12-hour `ENCODE_LIMIT` (a driver that hangs) is made once more in
-  software, with 12 hours of its own. The GPU arguments are checked as lists
-  only: no machine of the tests has such a GPU.
 
 ## Guardrails
 

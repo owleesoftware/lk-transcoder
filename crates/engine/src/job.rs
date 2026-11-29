@@ -1,5 +1,5 @@
-//! One job from its start to its end: fetch the original, make the image, send
-//! it, report.
+//! One job from its start to its end: fetch the original, make the image or
+//! the video, send it, report.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -9,17 +9,16 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-use crate::api::{ApiError, Client, ImageSettings, Job, Kind, Reason};
+use crate::api::{ApiError, Client, ImageSettings, Job, Kind, Reason, VideoSettings};
 use crate::cache::Cache;
 use crate::download::{Pacing, fetch_original_patiently};
 use crate::error::JobError;
 use crate::host::Host;
-use crate::image::make_image;
+use crate::image::{Made, make_image};
 use crate::tools::Tools;
 use crate::upload::send_result_with;
-use crate::video::Encoder;
+use crate::video::{Encoder, make_video};
 
-const VIDEO: &str = "This version of the app makes no videos";
 const OTHER_KIND: &str = "This version of the app cannot do this kind of job";
 const UNREADABLE_SETTINGS: &str = "Settings the app cannot read";
 /// The first wait for a server that does not answer.
@@ -290,12 +289,13 @@ async fn produce(
     cancel: &CancellationToken,
     waits: &Waits,
 ) -> Result<(), JobError> {
-    let settings: ImageSettings = match job.kind {
-        Kind::Image => serde_json::from_value(job.settings.clone())
-            .map_err(|_| JobError::Encoder(UNREADABLE_SETTINGS.into()))?,
-        Kind::Video => return Err(JobError::Unsupported(VIDEO.into())),
+    let recipe = match job.kind {
+        Kind::Image => Recipe::Image(settings_of(job)?),
+        Kind::Video => Recipe::Video(settings_of(job)?),
         Kind::Other => return Err(JobError::Unsupported(OTHER_KIND.into())),
     };
+    // Read once, as the job starts: a change of the switch applies from the next job.
+    let gpu = ctx.encoders.for_a_job();
     let source = fetch_original_patiently(
         &ctx.client,
         &ctx.cache,
@@ -307,15 +307,15 @@ async fn produce(
         waits.server_unit,
     )
     .await?;
-    let made = make_image(
-        &ctx.tools,
-        &source,
-        &settings,
-        work,
-        &|f| progress.report(Stage::Encoding, f),
-        cancel,
-    )
-    .await?;
+    let encoding = |f| progress.report(Stage::Encoding, f);
+    let made: Made = match &recipe {
+        Recipe::Image(settings) => {
+            make_image(&ctx.tools, &source, settings, work, &encoding, cancel).await?
+        }
+        Recipe::Video(settings) => {
+            make_video(&ctx.tools, &source, settings, gpu, work, &encoding, cancel).await?
+        }
+    };
     send_result_with(
         &ctx.client,
         job.id,
@@ -325,6 +325,18 @@ async fn produce(
         waits,
     )
     .await
+}
+
+/// What a job makes, with the recipe's settings.
+enum Recipe {
+    Image(ImageSettings),
+    Video(VideoSettings),
+}
+
+/// The job's settings as `T`; settings that do not decode are an `Encoder` error.
+fn settings_of<T: serde::de::DeserializeOwned>(job: &Job) -> Result<T, JobError> {
+    serde_json::from_value(job.settings.clone())
+        .map_err(|_| JobError::Encoder(UNREADABLE_SETTINGS.into()))
 }
 
 /// The outcome of a job, with its failure reported when it is the app's to report.

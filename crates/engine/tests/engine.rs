@@ -1086,9 +1086,10 @@ async fn the_hourly_sweep_keeps_the_original_in_use() {
     let (old, held) = (Uuid::from_u128(50), Uuid::from_u128(60));
     std::fs::write(originals.join(old.to_string()), vec![0u8; 1000]).unwrap();
     std::fs::write(originals.join(held.to_string()), vec![0u8; 2000]).unwrap();
-    // A video job on `held`: it fails at once, and its `fail` goes to an
-    // address that cannot hold a route, so it fails at once too, with no
-    // socket, and is tried again for as long as the job is in hand.
+    // A video job on `held` whose settings cannot be read: it fails at once,
+    // and its `fail` goes to an address that cannot hold a route, so it fails
+    // at once too, with no socket, and is tried again for as long as the job
+    // is in hand.
     let video = Job {
         id: Uuid::from_u128(1),
         kind: Kind::Video,

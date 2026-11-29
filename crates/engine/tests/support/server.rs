@@ -285,6 +285,18 @@ impl Server {
         answer["queued"].as_u64().expect("a count")
     }
 
+    /// What a press beneath `directory` would queue, and the pairs found not
+    /// supported: `{ "missing": { "images", "videos" }, "unsupported" }`.
+    pub async fn missing(&self, directory: &str) -> Value {
+        self.ok(
+            200,
+            Method::GET,
+            &format!("/library/directories/{directory}/transcode"),
+            None,
+        )
+        .await
+    }
+
     pub async fn variants(&self, asset: &str) -> Vec<Value> {
         let answer = self
             .ok(
