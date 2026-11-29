@@ -1,6 +1,9 @@
 //! The engine of Lightkeeper Transcoder. It never depends on Tauri or on
 //! anything of Windows alone.
 
+pub mod api;
+pub mod code;
+
 /// The version of the app, the package version of this workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
