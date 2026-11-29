@@ -22,10 +22,15 @@ pub enum ApiError {
     /// 401: the key is wrong, revoked, or its owner's standing is too low.
     #[error("the server does not accept the key")]
     Unauthorized,
-    /// 404: the job is no longer this app's.
+    /// 404. On a job route: the job is no longer this app's (this includes a `done`
+    /// whose earlier answer was lost, and a `done` the server refuses because the
+    /// upload is not there). On `pair` and `check_in` the server never answers 404,
+    /// so there it means a wrong address or something in between.
     #[error("the job is no longer this app's")]
     Gone,
-    /// Any other 4xx (and a redirect, which is never followed); `code` is the answer's "error".
+    /// Any other 4xx (408 and 429 land here too: this type does not retry them) and
+    /// a redirect, which is never followed. `code` is the answer's "error" when it is
+    /// at most 64 characters of `[a-z0-9_]`, otherwise empty.
     #[error("the server refused the request ({status}, {code})")]
     Refused { status: u16, code: String },
     /// No answer, a timeout, a 5xx or an answer that cannot be read. The text says
@@ -59,6 +64,9 @@ pub enum Kind {
     Image,
     #[serde(rename = "VIDEO")]
     Video,
+    /// A kind this version does not know: the job is failed as `unsupported_input`.
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,6 +276,42 @@ fn unreachable(error: reqwest::Error) -> ApiError {
     )
 }
 
+/// The most of an error body that is read.
+const ERROR_BODY_BYTES: usize = 64 * 1024;
+/// The longest code kept.
+const CODE_CHARS: usize = 64;
+
+/// The answer's `"error"`, kept only when it is a short code of `[a-z0-9_]`:
+/// anything else (a proxy's echo, a long text) is dropped, so it reaches no log.
+async fn refusal_code(mut response: reqwest::Response) -> String {
+    #[derive(Deserialize)]
+    struct Refusal {
+        error: String,
+    }
+    let mut body = Vec::new();
+    while body.len() < ERROR_BODY_BYTES {
+        match response.chunk().await {
+            Ok(Some(chunk)) => body.extend_from_slice(&chunk),
+            _ => break,
+        }
+    }
+    if body.len() > ERROR_BODY_BYTES {
+        return String::new();
+    }
+    match serde_json::from_slice::<Refusal>(&body) {
+        Ok(r)
+            if !r.error.is_empty()
+                && r.error.len() <= CODE_CHARS
+                && r.error
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') =>
+        {
+            r.error
+        }
+        _ => String::new(),
+    }
+}
+
 /// Reads a finished request: the body of a success, or the error its status means.
 async fn answer(response: reqwest::Response) -> Result<reqwest::Response, ApiError> {
     let status = response.status();
@@ -278,14 +322,7 @@ async fn answer(response: reqwest::Response) -> Result<reqwest::Response, ApiErr
         StatusCode::UNAUTHORIZED => Err(ApiError::Unauthorized),
         StatusCode::NOT_FOUND => Err(ApiError::Gone),
         s if s.is_client_error() || s.is_redirection() => {
-            #[derive(Deserialize)]
-            struct Refusal {
-                error: String,
-            }
-            let code = match response.json::<Refusal>().await {
-                Ok(r) => r.error,
-                Err(_) => String::new(),
-            };
+            let code = refusal_code(response).await;
             Err(ApiError::Refused {
                 status: s.as_u16(),
                 code,
@@ -313,7 +350,16 @@ async fn send<B: Serialize>(
         request = request.bearer_auth(key);
     }
     let response = request.send().await.map_err(unreachable)?;
-    answer(response).await
+    answer(response).await.map_err(|e| match (e, key) {
+        // A code that is the key itself, echoed by something in between, is dropped.
+        (ApiError::Refused { status, code }, Some(key)) if code.contains(key) => {
+            ApiError::Refused {
+                status,
+                code: String::new(),
+            }
+        }
+        (e, _) => e,
+    })
 }
 
 async fn decode<T: serde::de::DeserializeOwned>(

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use engine::api::{
@@ -415,57 +414,129 @@ async fn unreachable_cases() {
     assert!(matches!(err, ApiError::Unreachable(_)), "{err:?}");
 }
 
+fn all_text(e: &ApiError) -> String {
+    format!("{e} {e:?}")
+}
+
+fn check() -> CheckIn {
+    CheckIn {
+        app_version: "0.1.0".into(),
+        gpu_encoder: None,
+        paused: false,
+        job: None,
+    }
+}
+
+async fn serving(route: &str, answer: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!("/library/transcoder/{route}")))
+        .respond_with(answer)
+        .expect(1)
+        .mount(&server)
+        .await;
+    server
+}
+
 #[tokio::test]
 async fn key_is_never_printed() {
     let credentials = creds(&Url::parse("https://api.example.org").unwrap());
     assert!(!format!("{credentials:?}").contains(KEY));
 
+    let mut errors: Vec<ApiError> = Vec::new();
+
+    let s = serving("check-in", ResponseTemplate::new(503).set_body_string(KEY)).await;
+    errors.push(client(&s).check_in(&check()).await.unwrap_err());
+    assert!(matches!(errors[0], ApiError::Unreachable(_)));
+
+    let s = serving(
+        "check-in",
+        json_answer(422, json!({"error": KEY, "echo": KEY})),
+    )
+    .await;
+    errors.push(client(&s).check_in(&check()).await.unwrap_err());
+
+    let s = serving("check-in", json_answer(401, json!({"error": KEY}))).await;
+    errors.push(client(&s).check_in(&check()).await.unwrap_err());
+    assert!(matches!(errors[2], ApiError::Unauthorized));
+
     let closed = {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
     };
-    let signed = format!("http://127.0.0.1:{closed}/o?X-Signature=sig123");
-    let server = MockServer::start().await;
-    Mock::given(path("/library/transcoder/pair"))
-        .respond_with(json_answer(400, json!({"error": "invalid_code"})))
-        .mount(&server)
-        .await;
-    Mock::given(path("/library/transcoder/check-in"))
-        .respond_with(json_answer(401, json!({"error": "unauthorized"})))
-        .mount(&server)
-        .await;
-    Mock::given(path("/library/transcoder/check-in"))
-        .respond_with(ResponseTemplate::new(503).set_body_string(KEY))
-        .mount(&server)
-        .await;
-
-    let mut errors: Vec<ApiError> = Vec::new();
-    let code = ok(&format!("{}#{TOKEN}", server.uri()));
-    errors.push(pair(&code).await.unwrap_err());
     let dead = Client::new(Credentials {
-        server: Url::parse(&signed).unwrap(),
+        server: Url::parse(&format!("http://127.0.0.1:{closed}/o?X-Signature=sig123")).unwrap(),
         key: KEY.into(),
         account: "ana".into(),
     });
-    errors.push(dead.source(Uuid::from_u128(7)).await.unwrap_err());
-    let live = client(&server);
-    errors.push(
-        live.check_in(&CheckIn {
-            app_version: "0.1.0".into(),
-            gpu_encoder: None,
-            paused: false,
-            job: None,
-        })
-        .await
-        .unwrap_err(),
-    );
-    assert_eq!(errors.len(), 3);
-    for e in errors {
-        for text in [e.to_string(), format!("{e:?}")] {
-            for secret in [KEY, TOKEN, "sig123", "X-Signature"] {
-                assert!(!text.contains(secret), "{text} holds {secret}");
-            }
+    errors.push(dead.source(Uuid::from_u128(1)).await.unwrap_err());
+
+    let s = serving("pair", json_answer(400, json!({"error": TOKEN}))).await;
+    let code = ok(&format!("{}#{TOKEN}", s.uri()));
+    errors.push(pair(&code).await.unwrap_err());
+    assert!(matches!(&errors[4], ApiError::Refused { code, .. } if code.is_empty()));
+
+    for e in &errors {
+        let text = all_text(e);
+        for secret in [KEY, TOKEN, "sig123", "X-Signature"] {
+            assert!(!text.contains(secret), "{text} holds {secret}");
         }
     }
-    let _ = HashMap::<String, String>::new();
+}
+
+#[tokio::test]
+async fn refusal_code_is_bounded() {
+    let s = serving(
+        "check-in",
+        json_answer(409, json!({"error": "quota_exceeded"})),
+    )
+    .await;
+    match client(&s).check_in(&check()).await {
+        Err(ApiError::Refused { status: 409, code }) => assert_eq!(code, "quota_exceeded"),
+        other => panic!("unexpected {other:?}"),
+    }
+    for bad in [
+        KEY.to_string(),
+        "x".repeat(10_000),
+        "a".repeat(65),
+        "Quota".into(),
+        "has space".into(),
+    ] {
+        let s = serving("check-in", json_answer(400, json!({"error": bad}))).await;
+        match client(&s).check_in(&check()).await {
+            Err(ApiError::Refused { status: 400, code }) => assert_eq!(code, ""),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    let huge = format!(
+        "{{\"error\": \"quota_exceeded\", \"pad\": \"{}\"}}",
+        "x".repeat(200_000)
+    );
+    let s = serving("check-in", ResponseTemplate::new(400).set_body_string(huge)).await;
+    assert!(matches!(
+        client(&s).check_in(&check()).await,
+        Err(ApiError::Refused { status: 400, code }) if code.is_empty()
+    ));
+}
+
+#[tokio::test]
+async fn unknown_kind_still_decodes() {
+    let (job, asset, object) = (Uuid::from_u128(7), Uuid::from_u128(8), Uuid::from_u128(9));
+    let s = serving(
+        "check-in",
+        json_answer(
+            200,
+            json!({"name": "Desk", "cancelled": false, "job": {
+                "id": job, "kind": "AUDIO", "recipeName": "R", "settings": {"x": 1},
+                "asset": {"id": asset, "name": "a.wav", "size": 3, "contentType": "audio/wav", "objectId": object}
+            }}),
+        ),
+    )
+    .await;
+    let got = client(&s).check_in(&check()).await.unwrap().job.unwrap();
+    assert_eq!(got.kind, Kind::Other);
+    assert_eq!(
+        (got.id, got.asset.id, got.asset.object_id),
+        (job, asset, object)
+    );
 }
