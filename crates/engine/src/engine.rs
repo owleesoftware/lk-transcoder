@@ -1,0 +1,569 @@
+//! The loop: a check-in with the server every few seconds, the job it hands
+//! out run on a task of its own, and one status for the screens.
+//!
+//! One task owns the state. The job reports back through its join handle, the
+//! screens' calls arrive as commands, and the status is published only from
+//! the loop.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use serde::Serialize;
+use time::OffsetDateTime;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, MissedTickBehavior, interval, interval_at, sleep_until};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use crate::api::{ApiError, CheckIn, CheckInAnswer, Client, Credentials, Job, JobInHand};
+use crate::cache::Cache;
+use crate::host::Host;
+use crate::job::{JobContext, Outcome, Progress, SERVER_WAIT_CAP, Stage, Waits, run_job_with};
+use crate::tools::Tools;
+
+/// How often the cache is swept after the sweep at start.
+const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How often the job's progress is copied into the status while one is in hand.
+const PROGRESS_EVERY: Duration = Duration::from_millis(200);
+/// How many finished jobs the status keeps.
+const RECENT: usize = 20;
+/// The percent a job has reached when its original is in the cache.
+const DOWNLOADED: u8 = 10;
+/// The detail of a job whose task ended without an outcome.
+const LOST_JOB: &str = "The job stopped unexpectedly";
+
+/// The time of `Finished::at` and of the sweeps: the one place the clock is read.
+fn now() -> SystemTime {
+    SystemTime::now()
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub credentials: Credentials,
+    pub app_version: String,
+    /// Holds `originals/` and `work/`.
+    pub data_dir: PathBuf,
+    pub tools: Tools,
+    /// 5 seconds outside tests.
+    pub check_in_every: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Connection {
+    Connecting,
+    Online,
+    Unreachable,
+    Unauthorized,
+}
+
+/// What the screens draw. It holds no secret: the server's host, not its
+/// address, and never the key.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    /// The transcoder's name, once a check-in answered.
+    pub name: Option<String>,
+    /// The host of the server's address.
+    pub server: String,
+    /// The username the key was made for.
+    pub account: String,
+    pub connection: Connection,
+    pub paused: bool,
+    pub job: Option<JobStatus>,
+    /// Newest first, at most 20.
+    pub recent: Vec<Finished>,
+    pub cache_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobStatus {
+    pub id: Uuid,
+    pub file: String,
+    pub recipe: String,
+    pub stage: Stage,
+    pub percent: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Finished {
+    pub file: String,
+    pub recipe: String,
+    /// "done", "failed" or "cancelled".
+    pub result: String,
+    pub reason: Option<String>,
+    pub detail: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+}
+
+/// What a check-in call answers, boxed.
+pub type CheckInFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<CheckInAnswer, ApiError>> + Send + 'a>>;
+
+/// The check-in call, which a test replaces to drive the loop on a paused clock.
+#[doc(hidden)]
+pub trait CheckInCall: Send + Sync {
+    fn check_in<'a>(&'a self, body: &'a CheckIn) -> CheckInFuture<'a>;
+}
+
+impl CheckInCall for Client {
+    fn check_in<'a>(&'a self, body: &'a CheckIn) -> CheckInFuture<'a> {
+        Box::pin(Client::check_in(self, body))
+    }
+}
+
+/// What tests change: the waits of the job and of the loop, and the check-in.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct Tuning {
+    /// `server_unit` is also the loop's first wait after a check-in the server
+    /// did not answer.
+    pub waits: Waits,
+    /// `None`: the server's, through a `Client`.
+    pub check_in: Option<Arc<dyn CheckInCall>>,
+}
+
+pub struct Engine;
+
+impl Engine {
+    /// Starts the loop on the current Tokio runtime.
+    ///
+    /// # Panics
+    /// When `data_dir/originals` cannot be made.
+    pub fn start(config: Config, host: Arc<dyn Host>) -> Handle {
+        Engine::start_with(config, host, Tuning::default())
+    }
+
+    #[doc(hidden)]
+    pub fn start_with(config: Config, host: Arc<dyn Host>, tuning: Tuning) -> Handle {
+        let cache = Cache::open(&config.data_dir).expect("the data directory can hold originals");
+        let status = Status {
+            name: None,
+            server: config
+                .credentials
+                .server
+                .host_str()
+                .unwrap_or_default()
+                .to_owned(),
+            account: config.credentials.account.clone(),
+            connection: Connection::Connecting,
+            paused: false,
+            job: None,
+            recent: Vec::new(),
+            cache_bytes: cache.bytes(),
+        };
+        let (status_tx, status_rx) = watch::channel(status);
+        let (commands_tx, commands_rx) = mpsc::unbounded_channel();
+        let shutdown = CancellationToken::new();
+        let check_in = tuning
+            .check_in
+            .unwrap_or_else(|| Arc::new(Client::new(config.credentials.clone())));
+        let work_dir = config.data_dir.join("work");
+        let ctx = Arc::new(JobContext {
+            client: Client::new(config.credentials),
+            cache,
+            tools: config.tools,
+            host,
+            work_dir,
+        });
+        let state = Loop {
+            ctx,
+            check_in,
+            waits: tuning.waits,
+            every: config.check_in_every,
+            app_version: config.app_version,
+            status: status_tx,
+            paused: false,
+        };
+        let task = tokio::spawn(state.run(commands_rx, shutdown.clone()));
+        Handle {
+            status: status_rx,
+            commands: commands_tx,
+            shutdown,
+            task: Some(task),
+        }
+    }
+}
+
+enum Command {
+    Paused(bool),
+    ClearCache(oneshot::Sender<u64>),
+}
+
+/// The screens' side of the loop. Dropped without `stop`, it still ends the
+/// job in hand: the loop cancels it, which kills its tool.
+pub struct Handle {
+    status: watch::Receiver<Status>,
+    commands: mpsc::UnboundedSender<Command>,
+    shutdown: CancellationToken,
+    task: Option<JoinHandle<()>>,
+}
+
+impl Handle {
+    pub fn status(&self) -> watch::Receiver<Status> {
+        self.status.clone()
+    }
+
+    /// Changes what the next check-in says and nothing else: a job in hand carries on.
+    pub fn set_paused(&self, paused: bool) {
+        let _ = self.commands.send(Command::Paused(paused));
+    }
+
+    /// Removes the originals in the cache but the job in hand's; answers the bytes freed.
+    pub async fn clear_cache(&self) -> u64 {
+        let (reply, freed) = oneshot::channel();
+        if self.commands.send(Command::ClearCache(reply)).is_err() {
+            return 0;
+        }
+        freed.await.unwrap_or(0)
+    }
+
+    /// Cancels the job in hand, which then reports nothing, and waits for the
+    /// loop and the job to end.
+    pub async fn stop(mut self) {
+        self.shutdown.cancel();
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.shutdown.cancel();
+    }
+}
+
+/// The job in hand. Dropped, it cancels the job and aborts its task, so no
+/// tool outlives the loop.
+struct InHand {
+    job: Job,
+    progress: Arc<Progress>,
+    cancel: CancellationToken,
+    task: JoinHandle<Outcome>,
+    /// Whether `cache_bytes` was updated after its download.
+    downloaded: bool,
+}
+
+impl Drop for InHand {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        self.task.abort();
+    }
+}
+
+/// A check-in sent and not yet answered, with the job it named.
+struct InFlight {
+    named: Option<Uuid>,
+    answer: CheckInFuture<'static>,
+}
+
+/// The answer to the check-in out, or never when none is out.
+async fn answer_of(in_flight: &mut Option<InFlight>) -> Result<CheckInAnswer, ApiError> {
+    match in_flight {
+        Some(f) => f.answer.as_mut().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The outcome of the job in hand, or never when none is in hand.
+async fn job_end(in_hand: &mut Option<InHand>) -> Outcome {
+    match in_hand {
+        Some(h) => match (&mut h.task).await {
+            Ok(outcome) => outcome,
+            Err(_) => Outcome::Failed {
+                reason: "encoder_error".into(),
+                detail: LOST_JOB.into(),
+            },
+        },
+        None => std::future::pending().await,
+    }
+}
+
+/// The wait after the `failures`-th check-in in a row the server did not
+/// answer: one unit, then twice the last, up to twelve units (5, 10, 20, 40,
+/// 60, 60 seconds in the app).
+fn away_wait(unit: Duration, failures: u32) -> Duration {
+    let doublings = failures.saturating_sub(1).min(SERVER_WAIT_CAP);
+    unit.saturating_mul(1 << doublings)
+        .min(unit.saturating_mul(SERVER_WAIT_CAP))
+}
+
+/// Empties `work/`: what is there was left by a run that was killed.
+fn empty_dir(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::create_dir_all(dir);
+}
+
+struct Loop {
+    ctx: Arc<JobContext>,
+    check_in: Arc<dyn CheckInCall>,
+    waits: Waits,
+    every: Duration,
+    app_version: String,
+    status: watch::Sender<Status>,
+    paused: bool,
+}
+
+impl Loop {
+    async fn run(
+        mut self,
+        mut commands: mpsc::UnboundedReceiver<Command>,
+        shutdown: CancellationToken,
+    ) {
+        empty_dir(&self.ctx.work_dir);
+        self.sweep(None);
+        let mut in_hand: Option<InHand> = None;
+        let mut in_flight: Option<InFlight> = None;
+        let mut next_at = Instant::now();
+        let mut failures = 0u32;
+        // A job ended while a check-in was out: the next one goes at once.
+        let mut at_once = false;
+        let mut sweeps = interval_at(Instant::now() + SWEEP_EVERY, SWEEP_EVERY);
+        sweeps.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut refresh = interval(PROGRESS_EVERY);
+        refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                () = shutdown.cancelled() => {
+                    self.end_job(&mut in_hand).await;
+                    return;
+                }
+                Some(command) = commands.recv() => self.command(command, in_hand.as_ref()),
+                outcome = job_end(&mut in_hand) => {
+                    let ended = in_hand.take().expect("the job that ended is in hand");
+                    let unauthorized = outcome == Outcome::Unauthorized;
+                    self.finished(&ended, outcome);
+                    if unauthorized {
+                        break;
+                    }
+                    // The next job starts without waiting.
+                    if in_flight.is_some() {
+                        at_once = true;
+                    } else {
+                        next_at = Instant::now();
+                    }
+                }
+                answer = answer_of(&mut in_flight) => {
+                    let named = in_flight.take().expect("the check-in answered is out").named;
+                    match answer {
+                        Ok(answer) => {
+                            failures = 0;
+                            next_at = Instant::now() + if at_once { Duration::ZERO } else { self.every };
+                            self.answered(answer, named, &mut in_hand);
+                        }
+                        Err(ApiError::Unauthorized) => break,
+                        // Everything else that is not an answer means the server is
+                        // away: no answer or a 5xx (`Unreachable`), an answer this
+                        // version cannot read (`Unreadable`), any refusal
+                        // (`Refused`), and a 404 (`Gone`), which the server never
+                        // gives a check-in, so a wrong address or something in
+                        // between. None of them stops the job in hand.
+                        Err(
+                            ApiError::Unreachable(_)
+                            | ApiError::Unreadable
+                            | ApiError::Refused { .. }
+                            | ApiError::Gone,
+                        ) => {
+                            failures += 1;
+                            next_at = Instant::now() + away_wait(self.waits.server_unit, failures);
+                            self.publish(|s| s.connection = Connection::Unreachable);
+                        }
+                    }
+                    at_once = false;
+                }
+                () = sleep_until(next_at), if in_flight.is_none() => {
+                    in_flight = Some(self.send_check_in(in_hand.as_ref()));
+                }
+                _ = refresh.tick(), if in_hand.is_some() => self.copy_progress(&mut in_hand),
+                _ = sweeps.tick() => self.sweep(in_hand.as_ref().map(|h| h.job.asset.object_id)),
+            }
+        }
+        // Unauthorized: the work ends and no request is sent again. The
+        // screens' commands are still served until the loop is stopped.
+        drop(in_flight);
+        self.end_job(&mut in_hand).await;
+        self.publish(|s| s.connection = Connection::Unauthorized);
+        loop {
+            tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return,
+                Some(command) = commands.recv() => self.command(command, None),
+            }
+        }
+    }
+
+    /// Publishes a change of the status, when it changes something.
+    fn publish(&self, change: impl FnOnce(&mut Status)) {
+        self.status.send_if_modified(|s| {
+            let before = s.clone();
+            change(s);
+            *s != before
+        });
+    }
+
+    fn send_check_in(&self, in_hand: Option<&InHand>) -> InFlight {
+        let body = CheckIn {
+            app_version: self.app_version.clone(),
+            gpu_encoder: None,
+            paused: self.paused,
+            job: in_hand.map(|h| JobInHand {
+                id: h.job.id,
+                progress: h.progress.percent(),
+            }),
+        };
+        let named = body.job.as_ref().map(|j| j.id);
+        let call = self.check_in.clone();
+        InFlight {
+            named,
+            answer: Box::pin(async move { call.check_in(&body).await }),
+        }
+    }
+
+    /// `named` is the job the answered check-in named: its `cancelled` is about
+    /// that job, never about one started since.
+    fn answered(&self, answer: CheckInAnswer, named: Option<Uuid>, in_hand: &mut Option<InHand>) {
+        self.publish(|s| {
+            s.name = Some(answer.name.clone());
+            s.connection = Connection::Online;
+        });
+        if answer.cancelled
+            && let Some(h) = in_hand.as_ref()
+            && named == Some(h.job.id)
+        {
+            h.cancel.cancel();
+        }
+        // A job offered while one is in hand is ignored: the next check-in
+        // still names the one in hand.
+        if let Some(job) = answer.job
+            && in_hand.is_none()
+        {
+            *in_hand = Some(self.start_job(job));
+        }
+    }
+
+    fn start_job(&self, job: Job) -> InHand {
+        let progress = Arc::new(Progress::default());
+        let cancel = CancellationToken::new();
+        self.ctx.host.keep_awake(true);
+        let task = tokio::spawn({
+            let (ctx, job, progress, cancel, waits) = (
+                self.ctx.clone(),
+                job.clone(),
+                progress.clone(),
+                cancel.clone(),
+                self.waits,
+            );
+            async move { run_job_with(&ctx, &job, &progress, &cancel, &waits).await }
+        });
+        self.publish(|s| {
+            s.job = Some(JobStatus {
+                id: job.id,
+                file: job.asset.name.clone(),
+                recipe: job.recipe_name.clone(),
+                stage: Stage::Downloading,
+                percent: 0,
+            });
+        });
+        InHand {
+            job,
+            progress,
+            cancel,
+            task,
+            downloaded: false,
+        }
+    }
+
+    fn copy_progress(&self, in_hand: &mut Option<InHand>) {
+        let Some(h) = in_hand.as_mut() else {
+            return;
+        };
+        let (percent, stage) = (h.progress.percent(), h.progress.stage());
+        let downloaded = !h.downloaded && percent >= DOWNLOADED;
+        h.downloaded |= downloaded;
+        let bytes = downloaded.then(|| self.ctx.cache.bytes());
+        self.publish(|s| {
+            if let Some(job) = s.job.as_mut() {
+                job.percent = percent;
+                job.stage = stage;
+            }
+            if let Some(bytes) = bytes {
+                s.cache_bytes = bytes;
+            }
+        });
+    }
+
+    /// Records a job that ended, however it ended.
+    fn finished(&self, ended: &InHand, outcome: Outcome) {
+        self.ctx.host.keep_awake(false);
+        let (result, reason, detail) = match outcome {
+            Outcome::Done => ("done", None, None),
+            Outcome::Failed { reason, detail } => (
+                "failed",
+                Some(reason),
+                (!detail.is_empty()).then_some(detail),
+            ),
+            Outcome::Cancelled | Outcome::Unauthorized => ("cancelled", None, None),
+        };
+        let finished = Finished {
+            file: ended.job.asset.name.clone(),
+            recipe: ended.job.recipe_name.clone(),
+            result: result.into(),
+            reason,
+            detail,
+            at: OffsetDateTime::from(now()),
+        };
+        let bytes = self.ctx.cache.bytes();
+        self.publish(|s| {
+            s.job = None;
+            s.recent.insert(0, finished);
+            s.recent.truncate(RECENT);
+            s.cache_bytes = bytes;
+        });
+    }
+
+    /// Cancels the job in hand and waits for it: a cancelled job reports nothing.
+    async fn end_job(&self, in_hand: &mut Option<InHand>) {
+        let Some(h) = in_hand.as_ref() else {
+            return;
+        };
+        h.cancel.cancel();
+        let outcome = job_end(in_hand).await;
+        if let Some(ended) = in_hand.take() {
+            self.finished(&ended, outcome);
+        }
+    }
+
+    fn command(&mut self, command: Command, in_hand: Option<&InHand>) {
+        match command {
+            Command::Paused(paused) => {
+                self.paused = paused;
+                self.publish(|s| s.paused = paused);
+            }
+            Command::ClearCache(reply) => {
+                // The original of the job in hand stays, and its download's part
+                // with it: no other download runs.
+                let in_use = in_hand.map(|h| h.job.asset.object_id);
+                let freed = self.ctx.cache.clear(in_use).unwrap_or(0);
+                let bytes = self.ctx.cache.bytes();
+                self.publish(|s| s.cache_bytes = bytes);
+                let _ = reply.send(freed);
+            }
+        }
+    }
+
+    /// Removes the originals kept too long, never `in_use`'s.
+    fn sweep(&self, in_use: Option<Uuid>) {
+        let _ = self.ctx.cache.sweep(now(), in_use);
+        let bytes = self.ctx.cache.bytes();
+        self.publish(|s| s.cache_bytes = bytes);
+    }
+}

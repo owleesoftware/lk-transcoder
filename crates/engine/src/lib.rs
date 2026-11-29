@@ -5,6 +5,7 @@ pub mod api;
 pub mod cache;
 pub mod code;
 pub mod download;
+pub mod engine;
 pub mod error;
 pub mod host;
 pub mod image;

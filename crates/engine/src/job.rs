@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::api::{ApiError, Client, ImageSettings, Job, Kind, Reason};
@@ -23,7 +24,7 @@ const UNREADABLE_SETTINGS: &str = "Settings the app cannot read";
 /// The first wait for a server that does not answer.
 const SERVER_WAIT: Duration = Duration::from_secs(5);
 /// The longest wait is this many first waits: 60 seconds.
-const SERVER_WAIT_CAP: u32 = 12;
+pub(crate) const SERVER_WAIT_CAP: u32 = 12;
 
 /// The waits of a job, which tests shorten.
 #[derive(Debug, Clone, Copy)]
@@ -112,7 +113,8 @@ where
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Stage {
     Downloading,
     Encoding,
