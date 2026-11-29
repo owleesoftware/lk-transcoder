@@ -42,7 +42,7 @@
      "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
     }
    ],
-   "note": "The licence file of the repository the crate is published from, at the commit its package records."
+   "note": "The crate ships no licence file; the text is the LICENSE of the repository it is published from, at the commit its package records."
   },
   {
    "crate": "webview2-com",
@@ -55,7 +55,7 @@
      "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
     }
    ],
-   "note": "The licence file of the repository the crate is published from, at the commit its package records."
+   "note": "The crate ships no licence file; the text is the LICENSE of the repository it is published from, at the commit its package records."
   },
   {
    "crate": "webview2-com-sys",
@@ -91,7 +91,7 @@
      "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
     }
    ],
-   "note": "Neither the crate nor its repository (servo/stylo at the commit the package records, 34d25f74) has a licence file; the text here is the Mozilla Public License 2.0 as published by Mozilla, standing in for it. The crate's sources carry the MPL-2.0 notice, and its source is https://static.crates.io/crates/selectors/selectors-0.41.0.crate."
+   "note": "Neither the crate nor its repository (servo/stylo at the commit the package records, 34d25f74) has a licence file; the text is the Mozilla Public License 2.0 as Mozilla publishes it, standing in for it. The crate's sources carry the MPL-2.0 notice, and its source is https://static.crates.io/crates/selectors/selectors-0.41.0.crate."
   }
  ],
  "npm_not_recorded_by_the_page_build": [
@@ -106,7 +106,7 @@
      "sha256": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985"
     }
    ],
-   "note": "Its base CSS is written into the page's stylesheet; the vite plugin records only JavaScript, so it is missed. The version is that of bun.lock. The text is the same as node_modules/tailwindcss/LICENSE."
+   "note": "Its base CSS is written into the page's stylesheet, which the record of the page's build (JavaScript modules only) does not show. The version is that of bun.lock, and the text is the package's own LICENSE."
   }
  ],
  "rust_standard_library": {
@@ -130,6 +130,6 @@
     "sha256": "b71bd43a069ca0641a9ecfe585ca7b3c53b5cc1608f8b68321168698e28b5ea1"
    }
   ],
-  "note": "Linked into every Rust program. The crates the standard library itself depends on are not listed here."
+  "note": "Linked into every Rust program. The crates the standard library itself depends on have no texts here."
  }
 }

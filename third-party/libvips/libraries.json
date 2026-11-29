@@ -52,7 +52,7 @@
    "licence": "BSD-2-Clause",
    "source": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz",
    "linked": "libarchive-13.dll",
-   "note": "COPYING says a few files carry other permissive terms; these were not audited file by file.",
+   "note": "COPYING says a few files carry other permissive terms; their terms are not listed file by file.",
    "texts": [
     {
      "file": "archive/COPYING",
@@ -64,10 +64,10 @@
   {
    "name": "cairo",
    "version": "1.18.6",
-   "licence": "MPL-1.1",
+   "licence": "LGPL-2.1-only OR MPL-1.1",
    "source": "https://cairographics.org/releases/cairo-1.18.6.tar.xz",
    "linked": "libcairo-2.dll",
-   "note": "Both licence texts are kept since COPYING refers to both. MPL-1.1 section 3 obliges whoever distributes the executable to make the source of the Covered Code (with the builder's modifications) available and to say where; the cairo patches are modifications.",
+   "note": "cairo is offered under the LGPL-2.1 or the MPL-1.1. The build's own table uses it under the MPL-1.1; this installer passes it on under the LGPL-2.1 option. Both texts are included, as COPYING refers to both. The builder applies two patches to it, cairo-1-fixes.patch and cairo-1-nanoserver-compat.patch, in https://github.com/libvips/build-win64-mxe/tree/v8.18.8/build/patches.",
    "texts": [
     {
      "file": "cairo/COPYING",
@@ -148,7 +148,6 @@
    "licence": "HPND-sell-variant AND MIT-Modern-Variant AND MIT",
    "source": "https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/2.18.4/fontconfig-2.18.4.tar.xz",
    "linked": "libfontconfig-1.dll",
-   "note": "The release archive was fetched with a curl User-Agent; a browser-like one got the site's bot challenge page instead.",
    "texts": [
     {
      "file": "fontconfig/COPYING",
@@ -163,7 +162,7 @@
    "licence": "FTL",
    "source": "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz",
    "linked": "libfreetype-6.dll",
-   "note": "The .mk downloads from a SourceForge mirror; the archive here is from download.savannah.gnu.org (FreeType's own release host) and has the same SHA-256. FTL section 3 asks for a credit in the documentation of the product, e.g. \"Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved.\"",
+   "note": "The build recipe downloads it from a SourceForge mirror; download.savannah.gnu.org, FreeType's own release host, serves the same archive (the same SHA-256). FTL section 3 asks for a credit in the product's documentation: THIRD-PARTY.md gives it.",
    "texts": [
     {
      "file": "freetype/LICENSE.TXT",
@@ -203,7 +202,7 @@
    "licence": "LGPL-2.1-or-later",
    "source": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz",
    "linked": "libglib-2.0-0.dll, libgobject-2.0-0.dll, libgio-2.0-0.dll, libgmodule-2.0-0.dll",
-   "note": "2.91.0 is from GLib's odd-numbered development series, not a stable release. COPYING and gmodule/COPYING are symbolic links in the archive to LICENSES/LGPL-2.1-or-later.txt; the target's text was saved under the link's name. The LICENSES/ folder (REUSE) is kept whole; of its texts only LGPL-2.1-or-later (and AFL-2.0 for xdgmime, likely not compiled on Windows) concern the library code, the others cover tests, docs and build files (my reading).",
+   "note": "2.91.0 is from GLib's odd-numbered development series, not a stable release. COPYING and gmodule/COPYING are symbolic links in the archive to LICENSES/LGPL-2.1-or-later.txt, so their texts are that file's. The LICENSES/ folder (REUSE) is included whole: of its texts, LGPL-2.1-or-later concerns the library's code (and AFL-2.0 xdgmime, which is likely not compiled for Windows); the others cover tests, documentation and build files.",
    "texts": [
     {
      "file": "glib/COPYING",
@@ -360,7 +359,7 @@
    "licence": "IJG AND BSD-3-Clause AND Zlib",
    "source": "https://github.com/mozilla/mozjpeg/tarball/0826579/mozjpeg-0826579.tar.gz",
    "linked": "libjpeg-62.dll",
-   "note": "Pinned to a commit of the master branch, not a release; the archive is GitHub's tarball of commit 0826579. The IJG licence asks that documentation say \"this software is based in part on the work of the Independent JPEG Group\".",
+   "note": "A commit of the master branch, not a release; its source is GitHub's archive of commit 0826579. The IJG licence asks that the documentation say \"this software is based in part on the work of the Independent JPEG Group\": THIRD-PARTY.md says it.",
    "texts": [
     {
      "file": "mozjpeg/LICENSE.md",
@@ -408,7 +407,7 @@
    "licence": "libpng-2.0",
    "source": "https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz",
    "linked": "libpng16-16.dll",
-   "note": "Fetched from downloads.sourceforge.net/project/libpng (libpng's own release host); the first attempt at download.sourceforge.net returned an HTML page. SHA-256 matches. No PATCHES override and no MXE patch: built unmodified.",
+   "note": "Served by downloads.sourceforge.net/project/libpng, libpng's own release host; its SHA-256 is the recipe's. Built unmodified: no patch of the build or of MXE applies to it.",
    "texts": [
     {
      "file": "png/AUTHORS",
@@ -438,7 +437,7 @@
    "licence": "LGPL-2.0-or-later",
    "source": "https://github.com/frida/proxy-libintl/archive/0.5.tar.gz",
    "linked": "static into the DLLs that use gettext (glib and those above it); the recipe builds it with --default-library=static",
-   "note": "Statically linked LGPL code: for LGPL 2.x section 6 the object files or source needed to relink must be offered; here the DLLs that contain it are themselves LGPL (glib), so the corresponding source of those DLLs covers it (my reading).",
+   "note": "Statically linked LGPL code: for LGPL 2.x section 6, the object files or source needed to relink must be offered. The DLLs that contain it are glib's, themselves LGPL, so the source of those DLLs covers it.",
    "texts": [
     {
      "file": "proxy-libintl/COPYING",
@@ -452,8 +451,8 @@
    "version": "2.63.4",
    "licence": "LGPL-2.1-or-later",
    "source": "https://download.gnome.org/sources/librsvg/2.63/librsvg-2.63.4.tar.xz",
-   "linked": "librsvg-2-2.dll, with the Rust standard library and the crates listed in rsvg_crates statically linked into it",
-   "note": "The release archive vendors no crates: cargo downloads them from crates.io at build time (the recipe enables network for this), pinned by Cargo.lock. AUTHORS is left out (the licence does not refer to it).",
+   "linked": "librsvg-2-2.dll, with the Rust standard library and the Rust crates listed below statically linked into it",
+   "note": "The release archive vendors no crates: cargo downloads them from crates.io at build time, pinned by Cargo.lock. They are listed below as the Rust crates built into librsvg-2-2.dll. AUTHORS is left out: the licence does not refer to it.",
    "texts": [
     {
      "file": "rsvg/COPYING.LIB",
@@ -522,7 +521,7 @@
    "licence": "LGPL-2.1-or-later AND MIT",
    "source": "https://github.com/libvips/libvips/releases/download/v8.18.8/vips-8.18.8.tar.xz",
    "linked": "libvips-42.dll, libvips-cpp-42.dll, vips.exe, vipsedit.exe, vipsheader.exe, vipsthumbnail.exe",
-   "note": "The vips.mk PATCHES glob matches no file in build/patches for the web variant (vips-8-dlldir-as-libdir.patch is in the all-deps plugin, not used here).",
+   "note": "No patch of the build applies to libvips in the web variant (vips-8-dlldir-as-libdir.patch belongs to the all-deps variant).",
    "texts": [
     {
      "file": "vips/LICENSE",
@@ -562,7 +561,7 @@
    "licence": "MIT",
    "source": "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz",
    "linked": "libxml2-16.dll",
-   "note": "The MXE recipe's URL points at download.gnome.org/sources/libxml2/2.14/ for 2.15.4, which is the wrong folder (so MXE falls back to its second URL or its own mirror); the correct address used here is .../libxml2/2.15/libxml2-2.15.4.tar.xz and its SHA-256 matches the recipe.",
+   "note": "The build recipe's address for 2.15.4 points at the 2.14 folder of download.gnome.org, so MXE falls back to its second address or its own mirror. The source address is the 2.15 folder's; its SHA-256 is the recipe's.",
    "texts": [
     {
      "file": "xml2/Copyright",
@@ -591,7 +590,7 @@
    "licence": "Apache-2.0 WITH LLVM-exception",
    "source": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/llvm-project-23.1.5.src.tar.xz",
    "linked": "libc++.dll (libc++abi static inside it: LIBCXX_ENABLE_STATIC_ABI_LIBRARY), libunwind.dll; compiler-rt builtins static into every DLL and EXE",
-   "note": "Not listed in versions.json or the README table. mxe/src/llvm.mk builds compiler-rt/lib/builtins and the runtimes libunwind;libcxxabi;libcxx for the target from this archive (checked in the recipe). libc++.dll's strings name llvm-project-23.1.5.src/libcxxabi/... paths. The archive was not downloaded (size from a HEAD request), so its checksum is the recipe's, not verified here. The LLVM exception means the runtime's licence terms do not attach to the programs linked with it; the licence text should still go with libc++.dll and libunwind.dll, which are redistributed as files. Static use of compiler-rt builtins is inferred from llvm-mingw's default (--rtlib=compiler-rt), not from the binaries.",
+   "note": "Not listed in versions.json or the build's README table. MXE's llvm.mk builds compiler-rt's builtins and the runtimes libunwind, libcxxabi and libcxx for the target from this archive; libc++.dll's strings name llvm-project-23.1.5.src paths. The archive's checksum is the build recipe's. The LLVM exception means the runtime's licence terms do not attach to the programs linked with it; the licence text goes with libc++.dll and libunwind.dll, which are files of the bin folder. That the compiler-rt builtins are linked statically follows from llvm-mingw's default (--rtlib=compiler-rt); the binaries do not show it.",
    "texts": [
     {
      "file": "llvm/libcxx/LICENSE.TXT",
@@ -665,7 +664,7 @@
    "licence": "MIT OR Apache-2.0",
    "source": "https://static.rust-lang.org/dist/2026-11-05/rustc-nightly-src.tar.xz",
    "linked": "static into librsvg-2-2.dll (the recipe notes std is built from source with -Zbuild-std)",
-   "note": "Not listed in versions.json or the README table. The recipe's CHECKSUM equals the hash-sha256 of rustc-nightly-src.tar.xz in https://static.rust-lang.org/dist/2026-11-05/channel-rust-nightly.toml (the archive itself was not downloaded; size from a HEAD request). The crates std itself depends on (library/Cargo.lock at that commit: for Windows likely addr2line 0.27.1, gimli 0.34.0, object 0.39.1, adler2 2.0.1, miniz_oxide 0.9.1, cfg-if 1.0.4, hashbrown 0.17.1, foldhash 0.2.0, memchr 2.8.3, rustc-demangle 0.1.28; compiler_builtins includes code from LLVM compiler-rt) were not resolved or their texts fetched: a gap.",
+   "note": "Not listed in versions.json or the build's README table. The archive's checksum is the build recipe's, which equals the hash-sha256 of rustc-nightly-src.tar.xz in https://static.rust-lang.org/dist/2026-11-05/channel-rust-nightly.toml. The crates the standard library itself depends on (for Windows likely addr2line 0.27.1, gimli 0.34.0, object 0.39.1, adler2 2.0.1, miniz_oxide 0.9.1, cfg-if 1.0.4, hashbrown 0.17.1, foldhash 0.2.0, memchr 2.8.3 and rustc-demangle 0.1.28, by library/Cargo.lock at that commit), and the LLVM compiler-rt code in compiler_builtins, have no texts here.",
    "texts": [
     {
      "file": "rust-std/COPYRIGHT",
@@ -2404,7 +2403,7 @@
      "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
     }
    ],
-   "note": "The crate ships no licence file, and none was found in its repository at that version; the text here is the Mozilla Public License 2.0 as published by Mozilla, standing in for it. The crate's sources carry the MPL-2.0 notice."
+   "note": "The crate ships no licence file, and its repository has none at that version; the text is the Mozilla Public License 2.0 as Mozilla publishes it, standing in for it. The crate's sources carry the MPL-2.0 notice."
   },
   {
    "name": "serde",

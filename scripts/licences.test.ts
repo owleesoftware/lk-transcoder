@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { licenceFiles, linkedCrates, writeLicences } from './licences.mjs';
+import { librariesFile, licenceFiles, linkedCrates, writeLicences } from './licences.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -240,8 +240,8 @@ function packages() {
 		'web/node_modules/compiler/LICENSE': 'the text of compiler',
 		'web/node_modules/styles/package.json': JSON.stringify({ name: 'styles', version: '4.0.0', license: 'MIT' }),
 		'tools/licences/ffmpeg/LICENSE': 'the GPL',
-		'tools/licences/THIRD-PARTY.md': '# Third-party programs',
 		'app/LICENSE': 'the GPL of the app',
+		'app/THIRD-PARTY.md': '# Third-party programs',
 		'app/LICENSE-EXCEPTION.md': 'the permission to link the WebView2 loader'
 	});
 }
@@ -314,6 +314,8 @@ describe('licences', () => {
 		expect(readFileSync(join(out, 'typefaces', 'nunito.txt'), 'utf8')).toBe('the OFL text of Nunito');
 
 		const notices = readFileSync(join(out, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+		// The header says where the typefaces' licences are.
+		expect(notices.slice(0, notices.indexOf('Rust crates ('))).toContain('typefaces');
 		for (const text of [
 			'Copyright (C) 2026 Owlee Software Ltd',
 			'linked 1.0.0',
@@ -348,10 +350,13 @@ describe('licences', () => {
 		expect(readFileSync(join(out, 'THIRD-PARTY-NOTICES.txt'), 'utf8')).toBe(notices);
 	});
 
-	test('the app’s own licence and its exception are at the top of the folder', () => {
+	test('the app’s own licence, its exception and THIRD-PARTY.md are at the top of the folder', () => {
 		packages();
 		thirdParty();
+		// A THIRD-PARTY.md left in the tools by an older fetch is not the one installed.
+		tree({ 'tools/licences/THIRD-PARTY.md': 'a stale copy' });
 		const out = write();
+		expect(readFileSync(join(out, 'THIRD-PARTY.md'), 'utf8')).toBe('# Third-party programs');
 		expect(readFileSync(join(out, 'LICENSE'), 'utf8')).toBe('the GPL of the app');
 		expect(readFileSync(join(out, 'LICENSE-EXCEPTION.md'), 'utf8')).toBe(
 			'the permission to link the WebView2 loader'
@@ -454,6 +459,45 @@ describe('licences', () => {
 
 	test('without the tools’ licences the folder is not written', () => {
 		expect(() => write({ toolsLicences: join(root, 'nowhere') })).toThrow('node scripts/fetch-tools.mjs');
+	});
+});
+
+describe('third_party_lists', () => {
+	const read = (build: string) =>
+		JSON.parse(readFileSync(join(repo, 'third-party', build, 'libraries.json'), 'utf8'));
+
+	test('the lists speak to their reader: no working notes', () => {
+		for (const build of ['ffmpeg', 'libvips']) {
+			const text = librariesFile(build, read(build));
+			for (const phrase of ['my reading', 'my derivation', 'HEAD request', 'User-Agent', 'rsvg_crates']) {
+				expect(text, `${build}: ${phrase}`).not.toContain(phrase);
+			}
+		}
+		const extra = readFileSync(join(repo, 'third-party', 'app', 'extra.json'), 'utf8');
+		for (const phrase of ['my reading', 'my derivation', 'HEAD request', 'User-Agent']) {
+			expect(extra, phrase).not.toContain(phrase);
+		}
+	});
+
+	test('cairo is passed on under its LGPL-2.1 option, and what is not known is said', () => {
+		const vips = librariesFile('libvips', read('libvips'));
+		const cairo = vips.split('\n\n').find((b) => b.startsWith('cairo '));
+		expect(cairo).toContain('Licence: LGPL-2.1-only OR MPL-1.1');
+		expect(cairo).toContain('LGPL-2.1 option');
+		const flat = (text: string) => text.replace(/\s+/g, ' ');
+		expect(flat(vips)).toContain("librsvg's own Cargo.lock");
+		expect(flat(vips)).toContain('pinned by a branch');
+		expect(flat(vips)).toContain('the Rust standard library itself depends on have no texts here');
+		const ffmpeg = flat(librariesFile('ffmpeg', read('ffmpeg')));
+		expect(ffmpeg).toContain('libpng and zstd may be in the build and are not listed');
+	});
+
+	test('THIRD-PARTY.md states the credits FreeType and the IJG ask for', () => {
+		const md = readFileSync(join(repo, 'THIRD-PARTY.md'), 'utf8').replace(/\s+/g, ' ');
+		expect(md).toContain(
+			'Portions of this software are copyright © 1996-2026 The FreeType Project (https://freetype.org). All rights reserved.'
+		);
+		expect(md).toContain('This software is based in part on the work of the Independent JPEG Group.');
 	});
 });
 

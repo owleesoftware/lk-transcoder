@@ -2,10 +2,11 @@
 // Writes the `licences` folder the installer carries beside the app
 // (src-tauri/licences/, a resource in tauri.conf.json):
 //
-// - LICENSE, the app's own, and LICENSE-EXCEPTION.md, the additional
-//   permission to link Microsoft's WebView2 loader;
+// - LICENSE, the app's own, LICENSE-EXCEPTION.md, the additional permission
+//   to link Microsoft's WebView2 loader, and THIRD-PARTY.md, from the top of
+//   the repository, so that a build never installs a stale copy;
 // - the licence files of the bundled programs, as fetched with them into
-//   src-tauri/tools/licences/ (with THIRD-PARTY.md);
+//   src-tauri/tools/licences/;
 // - for each of the two builds the app carries, FFmpeg's and libvips's,
 //   <build>/libraries/<name>/... with the licence texts of every library built
 //   into it (and, for libvips, libraries/crates/... for the Rust crates inside
@@ -83,7 +84,8 @@ bundled into its page, each with its version, its licence (the expression its
 authors give), where its source is, and the licence and notice files it ships,
 as it ships them. The programs the installer carries beside the app (FFmpeg
 and libvips) and the libraries built into them are described in THIRD-PARTY.md
-in this folder, with their licences in ffmpeg/ and libvips/.
+in this folder, with their licences in ffmpeg/ and libvips/; the typefaces'
+licences are in typefaces/.
 `;
 
 /** The two builds the installer carries, as folders of third-party/ and of the licences folder. */
@@ -98,7 +100,8 @@ const BUILDS = {
 			'',
 			'Some versions are not known: the build does not record them. The note of each such library says',
 			'VERSION NOT PINNED and names the release its texts were taken from. The scripts its builder ran',
-			'to make this build are not published.'
+			'to make this build are not published. libpng and zstd may be in the build and are not listed:',
+			'the programs do not show either way.'
 		]
 	},
 	libvips: {
@@ -107,13 +110,19 @@ const BUILDS = {
 			'Each block below is a library of the libvips build, whose programs and libraries are its bin',
 			'folder: its name and version, its licence, how it is linked, where its source is at that',
 			'version, a note, and its licence texts, which are in the libraries folder beside this file.',
-			'After them come the Rust crates built into librsvg-2-2.dll, their texts in libraries/crates.'
+			'After them come the Rust crates built into librsvg-2-2.dll, their texts in libraries/crates.',
+			'',
+			"The list of those crates was worked out from librsvg's own Cargo.lock at this version, not read",
+			'from the build, so a crate may be wrongly in or out. The crates and libraries the Rust standard',
+			"library itself depends on have no texts here. The build's base, MXE (kleisauke/mxe), is pinned",
+			'by a branch, llvm-mingw-20261105; the commit named here, ed10e008aa5926ab4aa9fb1226aee9e889f1aa1f,',
+			"is that branch's head on the day it was read (2026-11-29)."
 		]
 	}
 };
 
 /** The app's own files at the top of the folder, from the repository's top. */
-const OWN = ['LICENSE', 'LICENSE-EXCEPTION.md'];
+const OWN = ['LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY.md'];
 
 /** The longest line of LIBRARIES.txt, but for a word (an address) longer than that. */
 const WIDTH = 100;
@@ -289,6 +298,11 @@ function librariesText(about, json) {
 		parts.push(...[...json.crates].sort(byName).map(libraryBlock));
 	}
 	return `${parts.join('\n\n')}\n`;
+}
+
+/** The text of LIBRARIES.txt of `build` (`ffmpeg` or `libvips`), from its libraries.json. */
+export function librariesFile(build, json) {
+	return librariesText(BUILDS[build], json);
 }
 
 /** Writes <build>/libraries/ and <build>/LIBRARIES.txt into `out`; answers how many libraries. */

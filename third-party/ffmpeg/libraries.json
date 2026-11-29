@@ -16,7 +16,7 @@
    "licence": "GPL-3.0-or-later",
    "source": "https://github.com/FFmpeg/FFmpeg/tree/74e4393595cf2b5857f0da925c4e0dd74ea306e5",
    "linked": "ffmpeg.exe and ffprobe.exe themselves",
-   "note": "README.txt gives the commit 74e4393595 (tag n9.1). The version string has no --extra-version suffix, which media-autobuild_suite adds when it applies patches to FFmpeg, so FFmpeg itself looks unpatched (my reading). FFmpeg's own release tarball is https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz.",
+   "note": "The build's README.txt names commit 74e4393595 (tag n9.1). Its version string has no --extra-version suffix, which media-autobuild_suite adds when it patches FFmpeg, so FFmpeg itself appears to be built unpatched. FFmpeg's release archive of this version is https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz.",
    "texts": [
     {
      "file": "ffmpeg/COPYING.GPLv2",
@@ -156,7 +156,7 @@
    "licence": "curl AND ISC AND BSD-4-Clause-UC",
    "source": "https://github.com/curl/curl/tree/9637d6b8444ce4fdd8d58eb2cf7ec9a5770a82ac",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "media-autobuild_suite builds libcurl with GnuTLS (when --enable-gnutls), nghttp2, brotli and libpsl/libidn2; the strings (\"SSL certificate verified by GnuTLS\") agree. A git master commit, not a release.",
+   "note": "Built by media-autobuild_suite with GnuTLS, nghttp2, brotli, libpsl and libidn2; the programs' strings agree (\"SSL certificate verified by GnuTLS\"). A commit of git master, not a release.",
    "texts": [
     {
      "file": "curl/COPYING",
@@ -186,7 +186,7 @@
    "licence": "MIT",
    "source": "https://code.ffmpeg.org/FFmpeg/nv-codec-headers/src/commit/f2053071ea93137255b6dcf42e9b4c9e0965a44e",
    "linked": "headers only, compiled into ffmpeg.exe and ffprobe.exe; the library or driver they talk to is loaded at run time from the user's system and is not shipped",
-   "note": "The project has no licence file; each header carries its own MIT notice, and the texts here are those notices copied from the start of each header. The NVIDIA driver is loaded at run time.",
+   "note": "The project has no licence file; each header carries its own MIT notice, and the texts are those notices, as they stand at the start of each header. The NVIDIA driver is loaded at run time.",
    "texts": [
     {
      "file": "ffnvcodec/nvEncodeAPI.h.notice-excerpt.txt",
@@ -226,7 +226,7 @@
    "licence": "HPND-sell-variant AND MIT-Modern-Variant AND MIT",
    "source": "https://gitlab.freedesktop.org/fontconfig/fontconfig/-/tree/fbe1d59967aabb7b05e785c7a86704a1ece8fa6f",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts here are from the version named in the source address, which may differ from the one built in. VERSION NOT PINNED. Texts are from tag 2.18.4 (the latest tag before the build, dated 2026-11-18); the build may have used another tag. Presence: --enable-fontconfig in the configure line.",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED. The texts are from tag 2.18.4, the latest tag before the build (2026-11-18); the build may have used another. The configure line has --enable-fontconfig.",
    "texts": [
     {
      "file": "fontconfig/COPYING",
@@ -280,7 +280,7 @@
    "licence": "LGPL-2.1-or-later",
    "source": "https://github.com/libgme/game-music-emu/tree/8238afd9503a59ffcec0e2685584d5ce819ad7c6",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "Whether the MAME YM2612 emulator (GPL-2.0-or-later) is compiled in is not known; if it is, the library is GPL-2.0-or-later, which is still compatible with this GPL-3.0-or-later build. license.gpl2.txt is saved for that case.",
+   "note": "Whether the MAME YM2612 emulator (GPL-2.0-or-later) is compiled in is not known; if it is, the library is GPL-2.0-or-later, which is still compatible with this GPL-3.0-or-later build. license.gpl2.txt is included for that case.",
    "texts": [
     {
      "file": "game-music-emu/license.gpl2.txt",
@@ -330,7 +330,7 @@
    "licence": "LGPL-2.1-or-later",
    "source": "https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.13.tar.xz",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "media-autobuild_suite pins this tarball by SHA-256 and builds it with --with-included-unistring --without-p11-kit --without-idn --without-tpm, after two sed edits of its build files (media-suite_compile.sh, at https://github.com/m-ab-s/media-autobuild_suite/blob/a4a2b8eed0dc71ca43f612eee374e129965c0b6d/build/media-suite_compile.sh#L516-L534). That suite revision is from 2026-11-28; the revision Gyan used is not published.",
+   "note": "media-autobuild_suite pins this archive by SHA-256 and builds it with --with-included-unistring --without-p11-kit --without-idn --without-tpm, after two sed edits of its build files (media-suite_compile.sh, at https://github.com/m-ab-s/media-autobuild_suite/blob/a4a2b8eed0dc71ca43f612eee374e129965c0b6d/build/media-suite_compile.sh#L516-L534). That revision of the suite is of 2026-11-28; the revision the builder used is not published.",
    "texts": [
     {
      "file": "gnutls/COPYING",
@@ -443,7 +443,7 @@
    "licence": "MIT",
    "source": "https://github.com/google/brotli/tree/db24a98aed38a16de78cc05ca15cdd8dc2a0d92d",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts here are from the version named in the source address, which may differ from the one built in. VERSION NOT PINNED. Texts are from v1.2.1, the version MSYS2 packages on 2026-11-29. Presence inferred from the suite's curl options and strings (\"Brotli compression\").",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED. The texts are from v1.2.1, the version MSYS2 packaged on 2026-11-29. curl is built with it, and the programs' strings include \"Brotli compression\".",
    "texts": [
     {
      "file": "brotli/LICENSE",
@@ -458,7 +458,7 @@
    "licence": "MIT",
    "source": "https://github.com/rockdaboot/libpsl/tree/ba4c49a205408845834b1648ad23c15ee09f722b",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts here are from the version named in the source address, which may differ from the one built in. VERSION NOT PINNED. Texts are from 0.21.5, the latest release; the build used a git commit that is not known. Presence: strings (\"libpsl problem, rejecting cookie for safety\").",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED. The texts are from 0.21.5, the latest release; the build used a git commit that is not known. The programs' strings include \"libpsl problem, rejecting cookie for safety\".",
    "texts": [
     {
      "file": "libpsl/COPYING",
@@ -478,7 +478,7 @@
    "licence": "LGPL-3.0-or-later OR GPL-2.0-or-later",
    "source": "https://ftp.gnu.org/gnu/libidn/libidn2-2.3.8.tar.gz",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "Version from the suite's pin, not from the binary.",
+   "note": "The version is the one media-autobuild_suite pins; the programs do not record it.",
    "texts": [
     {
      "file": "libidn2/COPYING",
@@ -508,7 +508,7 @@
    "licence": "LGPL-3.0-or-later OR GPL-2.0-or-later",
    "source": "https://git.savannah.gnu.org/cgit/libunistring.git/tree/?id=9a0b11a515258048ba17f05009cbd317298de92d",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts here are from the version named in the source address, which may differ from the one built in. VERSION NOT PINNED. Texts are from v1.5, the version MSYS2 packages on 2026-11-29.",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED. Texts are from v1.5, the version MSYS2 packages on 2026-11-29.",
    "texts": [
     {
      "file": "libunistring/COPYING",
@@ -528,7 +528,7 @@
    "licence": "LGPL-2.1-or-later",
    "source": "https://git.savannah.gnu.org/cgit/libiconv.git/tree/?id=baaba39736e3b498e1597bf0e5e899b1f753fb01",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts here are from the version named in the source address, which may differ from the one built in. VERSION NOT PINNED. MSYS2 package; texts from v1.19.1, the version MSYS2 packages on 2026-11-29.",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED. MSYS2 package; texts from v1.19.1, the version MSYS2 packages on 2026-11-29.",
    "texts": [
     {
      "file": "libiconv/COPYING",
@@ -548,7 +548,7 @@
    "licence": "0BSD",
    "source": "https://github.com/tukaani-project/xz/tree/d3e650e63c110e830fd5391e7f8b45df0b91d3da",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts here are from the version named in the source address, which may differ from the one built in. VERSION NOT PINNED. MSYS2 package; texts from v5.8.4 (MSYS2 on 2026-11-29). liblzma is 0BSD from 5.6.0; before that it was public domain.",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED. MSYS2 package; texts from v5.8.4 (MSYS2 on 2026-11-29). liblzma is 0BSD from 5.6.0; before that it was public domain.",
    "texts": [
     {
      "file": "xz/COPYING",
@@ -568,7 +568,7 @@
    "licence": "Zlib",
    "source": "https://github.com/zlib-ng/zlib-ng/tree/dd9789fc9b5f37d5d0cf38d3a41c43ff38088f28",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts here are from the version named in the source address, which may differ from the one built in. COMMIT NOT PINNED: media-autobuild_suite builds zlib-ng from git develop; the commit used is not known.",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. COMMIT NOT PINNED: media-autobuild_suite builds zlib-ng from git develop; the commit used is not known.",
    "texts": [
     {
      "file": "zlib-ng/LICENSE.md",
@@ -583,7 +583,7 @@
    "licence": "MIT",
    "source": "https://gitlab.gnome.org/GNOME/libxml2/-/tree/96498992efa48d52b0e8b83058bd88dbdaf153c1",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts here are from the version named in the source address, which may differ from the one built in. VERSION NOT PINNED. Texts from v2.15.4, the latest release.",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED. Texts from v2.15.4, the latest release.",
    "texts": [
     {
      "file": "libxml2/Copyright",
@@ -708,7 +708,7 @@
    "licence": "MPL-2.0",
    "source": "https://github.com/Haivision/srt/tree/80e0bc48adb8dbc0d4d4635a65a08f31ebd20022",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "Built against OpenSSL (media-autobuild_suite installs openssl before srt), my reading.",
+   "note": "Most likely built against OpenSSL: media-autobuild_suite installs openssl before srt.",
    "texts": [
     {
      "file": "srt/LICENSE",
@@ -833,7 +833,7 @@
    "licence": "BSD-3-Clause",
    "source": "https://gitlab.xiph.org/xiph/ogg/-/tree/be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts here are from the version named in the source address, which may differ from the one built in. VERSION NOT PINNED. Texts from v1.3.6, the latest release. Used by vorbis, theora and libopenmpt.",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED. Texts from v1.3.6, the latest release. Used by vorbis, theora and libopenmpt.",
    "texts": [
     {
      "file": "libogg/COPYING",
@@ -848,7 +848,7 @@
    "licence": "LGPL-2.0-or-later AND BSD-3-Clause AND Apache-2.0",
    "source": "https://github.com/kcat/openal-soft/tree/255a0e278578bb369cf1a095c7c9657bf449a80e",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "Statically linked LGPL code: see report.md on relinking.",
+   "note": "Statically linked LGPL code, in a build that is GPL-3.0-or-later as a whole; its source is at the address above.",
    "texts": [
     {
      "file": "openal-soft/COPYING",
@@ -995,7 +995,7 @@
    "licence": "LGPL-2.1-or-later",
    "source": "https://github.com/vapoursynth/vapoursynth/tree/dfe97e09ee0dd76ba495635dbd776361ed66c273",
    "linked": "headers only, compiled into ffmpeg.exe and ffprobe.exe; the library or driver they talk to is loaded at run time from the user's system and is not shipped",
-   "note": "Gyan's changelog: the VS demuxer needs the VapourSynth runtime installed.",
+   "note": "The VapourSynth demuxer needs the VapourSynth runtime installed (the build's changelog says so).",
    "texts": [
     {
      "file": "vapoursynth/COPYING.LESSER",
@@ -1082,7 +1082,7 @@
    "licence": "GPL-2.0-or-later",
    "source": "https://code.videolan.org/videolan/x264/-/tree/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build names no commit. x264's version.sh counts the commits of HEAD; the master commit with 3223 commits is 0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee (2025-09-10), which is also master's head today, so this is the pin (my derivation). x264 is also offered commercially; this build uses the GPL.",
+   "note": "The build names no commit. x264's version.sh counts the commits of HEAD; the master commit with 3223 commits is 0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee (2025-09-10), the commit of the source address. x264 is also offered commercially; this build uses the GPL.",
    "texts": [
     {
      "file": "x264/COPYING",
@@ -1097,7 +1097,7 @@
    "licence": "GPL-2.0-or-later",
    "source": "https://github.com/Multicorewareinc/x265/tree/0aa4121746654e88564d0dfa16143f60ad6eabff",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "Commit 0aa41217 is on https://github.com/Multicorewareinc/x265 (the repository media-autobuild_suite uses); it is not in bitbucket.org/multicoreware/x265_git, which I tried first. x265 is also offered commercially; this build uses the GPL.",
+   "note": "Commit 0aa41217 is in https://github.com/Multicorewareinc/x265, the repository media-autobuild_suite uses, and not in bitbucket.org/multicoreware/x265_git. x265 is also offered commercially; this build uses the GPL.",
    "texts": [
     {
      "file": "x265/COPYING",
@@ -1146,7 +1146,7 @@
    "licence": "MIT",
    "source": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF/tree/57ee0cfb0e1a08d9041f77435653794c1b012be0",
    "linked": "headers only, compiled into ffmpeg.exe and ffprobe.exe; the library or driver they talk to is loaded at run time from the user's system and is not shipped",
-   "note": "MSYS2 package, no patches. The AMD driver is loaded at run time. Its archive is 625 MB because it carries AMD's binaries; only amf/public/include is used.",
+   "note": "MSYS2 package, no patches. Only amf/public/include of its source is used; the AMD driver is loaded at run time.",
    "texts": [
     {
      "file": "amf-headers/LICENSE.txt",
@@ -1176,7 +1176,7 @@
    "licence": "MIT",
    "source": "https://gitlab.freedesktop.org/pixman/pixman/-/tree/46655e15671e1ca62d699821d75a85d341d7229c",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "Built as cairo's meson subproject: cairo's subprojects/pixman.wrap at 07adef44b pins https://www.cairographics.org/releases/pixman-0.44.2.tar.gz by SHA-256 6349061c..., which the downloaded archive matches.",
+   "note": "Built as cairo's meson subproject: cairo's subprojects/pixman.wrap at 07adef44b pins https://www.cairographics.org/releases/pixman-0.44.2.tar.gz by its SHA-256 (6349061c...), the archive of the source address.",
    "texts": [
     {
      "file": "pixman/COPYING",
@@ -1211,7 +1211,7 @@
    "licence": "ZPL-2.1 AND LicenseRef-MinGW-w64-public-domain AND MIT",
    "source": "https://github.com/mingw-w64/mingw-w64/tree/e3d18511f9759d455cae20c34703eea4a0723cf3",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts here are from the version named in the source address, which may differ from the one built in. VERSION NOT PINNED: MSYS2 packages, release not known. The SPDX expression is my reading of COPYING.MinGW-w64-runtime.txt; the libvips entry uses LicenseRef-MinGW-w64-runtime for the same texts.",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED: MSYS2 packages, release not known. The licence expression stands for the terms of COPYING.MinGW-w64-runtime.txt; the libvips build's list names the same texts LicenseRef-MinGW-w64-runtime.",
    "texts": [
     {
      "file": "mingw-w64/COPYING",

@@ -11,8 +11,8 @@ The Windows installer carries, besides the app itself:
 - the Rust crates compiled into the app and the npm packages bundled into its
   page, each under its own licence.
 
-This file is installed in the `licences` folder beside the app. The folder
-also holds:
+This file is installed in the `licences` folder beside the app, copied from
+the top of this repository by `scripts/licences.mjs`. The folder also holds:
 
 - `LICENSE`, the app's own licence, and `LICENSE-EXCEPTION.md`, the
   additional permission to link Microsoft's Edge WebView2 Loader;
@@ -59,7 +59,8 @@ the packages.
 - What is not known: the build does not record the versions of ten of those
   libraries, so for them `LIBRARIES.txt` gives the texts of a named release
   and says VERSION NOT PINNED. The scripts its builder ran to make the build
-  are not published.
+  are not published. libpng and zstd may be in the build and are not
+  listed: the programs do not show either way.
 - Bundled: `ffmpeg.exe` and `ffprobe.exe`, unchanged.
 
 ## libvips 8.18.8
@@ -78,14 +79,28 @@ the packages.
   (`libc++.dll` and `libunwind.dll`), the mingw-w64 runtime, the Rust
   standard library and the crates. `LIBRARIES.txt` lists those too.
 - cairo is offered under the LGPL-2.1 or the MPL-1.1, at the recipient's
-  choice; this installer carries it under its LGPL-2.1 option. (The builder's
-  table, and so `LIBRARIES.txt`, names MPL-1.1, the licence the builder took
-  it under.) Its source is
+  choice; this installer passes it on under its LGPL-2.1 option (the build's
+  own table uses it under the MPL-1.1). Its source is
   https://cairographics.org/releases/cairo-1.18.6.tar.xz, and the builder's
   two patches to it (`cairo-1-fixes.patch` and
   `cairo-1-nanoserver-compat.patch`) are in
   https://github.com/libvips/build-win64-mxe/tree/v8.18.8/build/patches
   with the patches to the other libraries.
+- What is not known: the list of the crates inside `librsvg-2-2.dll` was
+  worked out from librsvg's own `Cargo.lock` at this version, not read from
+  the build, so a crate may be wrongly in or out. The crates and libraries
+  the Rust standard library itself depends on have no texts here. The
+  build's base, MXE (`kleisauke/mxe`), is pinned by a branch,
+  `llvm-mingw-20261105`; the commit named,
+  `ed10e008aa5926ab4aa9fb1226aee9e889f1aa1f`, is that branch's head on the
+  day it was read (2026-11-29).
+- Credits these libraries ask for:
+  - Portions of this software are copyright © 1996-2026 The FreeType
+    Project (https://freetype.org). All rights reserved. This software is
+    based in part on the work of the FreeType Team. (FreeType 2.15.0, under
+    the FreeType License.)
+  - This software is based in part on the work of the Independent JPEG
+    Group. (mozjpeg.)
 - The crates under the MPL-2.0 (cssparser, cssparser-color, dtoa-short and
   selectors in `librsvg-2-2.dll`; cssparser, dtoa-short, option-ext and
   selectors in the app): the source of each is the crate's archive on

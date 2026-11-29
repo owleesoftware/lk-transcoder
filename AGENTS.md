@@ -379,8 +379,7 @@ goes however the job ends. A job of a kind the app does not know is still
   files taken from it and where they go under `src-tauri/tools/` (ignored by
   git): `ffmpeg/ffmpeg.exe`, `ffmpeg/ffprobe.exe`, `vips/bin/` whole (the
   programs need the libraries beside them), and `licences/` with each
-  archive's own licence files and `THIRD-PARTY.md`, which says what is
-  bundled, under which licence, and where its source is. The FFmpeg
+  archive's own licence files. The FFmpeg
   builder publishes a `.sha256` file for each package, and the lock's hash
   matches it. libvips publishes no checksum for its Windows archives: the
   lock's hash was compared with the digest GitHub shows for the release
@@ -397,15 +396,19 @@ goes however the job ends. A job of a kind the app does not know is still
   `webview2-com-sys` links into the Windows app, whose source code Microsoft
   does not publish and which is not part of Windows; Owlee Software Ltd
   grants it as the copyright holder, and the README names it beside the
-  licence), the
-  tools' licence files and `THIRD-PARTY.md`; for each build, `ffmpeg/` and
+  licence) and `THIRD-PARTY.md` (what is bundled, under which licence, and
+  where its source is), all three copied from the top of the repository so
+  that a build never installs a stale one; the tools' licence files; for
+  each build, `ffmpeg/` and
   `libvips/`, `libraries/<name>/...` with the licence texts of every library
   built into it (`libvips/libraries/crates/...` for the 127 crates inside
   `librsvg-2-2.dll`) and a generated `LIBRARIES.txt` (each library's
   version, licence, how it is linked, its source at that version, a note and
   its texts; plain text, lines of at most 100 characters but an address);
   the typefaces' licences (`typefaces/`); and a generated
-  `THIRD-PARTY-NOTICES.txt` of every crate linked into the Windows app
+  `THIRD-PARTY-NOTICES.txt` (whose header names the copyright holder, the
+  licence, the exception, `THIRD-PARTY.md`, the builds' folders and
+  `typefaces/`) of every crate linked into the Windows app
   (`cargo metadata --filter-platform x86_64-pc-windows-msvc`, normal
   dependencies, no procedural macros), every npm package the page bundles
   (the dependencies of `package.json` with theirs, and the packages of the
@@ -426,7 +429,12 @@ goes however the job ends. A job of a kind the app does not know is still
   needs the SDK version its `update-bindings` names, checked the same way),
   tailwindcss (its CSS is in the page; the plugin
   records only JavaScript) and the Rust standard library of
-  `rust-toolchain.toml`. A test checks every text against its SHA-256, and
+  `rust-toolchain.toml`. The `note`, `licence` and list fields are written
+  for the person who reads `LIBRARIES.txt`: impersonal, a fact or a plain
+  "not known"; a text, its `sha256` and its `from` are never edited. A test
+  checks that `LIBRARIES.txt` holds no working notes ("my reading", "HEAD
+  request" and the like) and that `THIRD-PARTY.md` states the credits
+  FreeType and the IJG (mozjpeg) ask for. A test checks every text against its SHA-256, and
   the script checks them again as it copies. The script stops, naming it, at
   a crate or npm package with no licence expression or no licence text from
   any of these, at a library of a build with none, and at an entry of

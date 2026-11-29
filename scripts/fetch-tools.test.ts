@@ -89,7 +89,6 @@ beforeEach(async () => {
 	});
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-	writeFileSync(join(root, 'NOTICE.md'), 'what is bundled\n');
 });
 
 afterEach(async () => {
@@ -138,8 +137,7 @@ function setUp(wrong?: 'vips' | 'ffmpeg', extra: Record<string, string> = {}) {
 				sha256: wrong === 'vips' ? zero : sha256(vips),
 				files: { 'vips-dev/bin/': 'vips/bin/', 'vips-dev/LICENSE': 'licences/libvips/LICENSE' }
 			}
-		],
-		copies: { 'NOTICE.md': 'licences/NOTICE.md' }
+		]
 	};
 	writeFileSync(join(root, 'tools.lock.json'), JSON.stringify(lock));
 	return ['--lock', join(root, 'tools.lock.json'), '--out', join(root, 'tools')];
@@ -156,7 +154,6 @@ describe('fetch_tools_checks_before_copying', () => {
 			'.stamp.json',
 			'ffmpeg/ffmpeg.exe',
 			'ffmpeg/ffprobe.exe',
-			'licences/NOTICE.md',
 			'licences/ffmpeg/LICENSE',
 			'licences/libvips/LICENSE',
 			'vips/bin/libvips-42.dll',
