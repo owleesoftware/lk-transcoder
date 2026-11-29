@@ -4,3 +4,17 @@
 node_modules/
 .env
 .env.*
+
+# Rust
+target/
+
+# Front end
+build/
+.svelte-kit/
+
+# Tauri
+src-tauri/gen/
+# The bundled tools, fetched by scripts/fetch-tools.mjs
+src-tauri/tools/
+# The licences folder of the installer, written by scripts/licences.mjs
+src-tauri/licences/

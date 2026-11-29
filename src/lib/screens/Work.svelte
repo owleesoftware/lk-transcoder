@@ -1,0 +1,78 @@
+<script lang="ts">
+	import type { AppState, Finished, Status } from '$lib/app.svelte';
+	import Toggle from '$lib/components/Toggle.svelte';
+	import { connectionText, reasonText, stageText, text } from '$lib/text';
+
+	let { app, status }: { app: AppState; status: Status } = $props();
+
+	function result(finished: Finished): string {
+		if (finished.result === 'done') return text.work.done;
+		if (finished.result === 'cancelled') return text.work.cancelled;
+		return text.work.failed(reasonText(finished.reason ?? ''));
+	}
+</script>
+
+<div class="flex flex-col gap-6">
+	<header>
+		{#if status.name}
+			<h1 class="text-2xl font-extrabold [overflow-wrap:anywhere]">{status.name}</h1>
+		{/if}
+		<p class="mt-1 text-sm text-muted [overflow-wrap:anywhere]">
+			{text.work.connectedTo(status.server, status.account)}
+		</p>
+		<p class="mt-2 text-base font-bold" role="status">{connectionText(status.connection)}</p>
+	</header>
+
+	<div class="flex items-center gap-4">
+		<Toggle
+			checked={status.paused}
+			label={text.work.pause}
+			describedby="pause-hint"
+			onchange={(paused) => app.setPaused(paused)}
+		/>
+		<div class="min-w-0">
+			<p class="font-bold" aria-hidden="true">{text.work.pause}</p>
+			<p id="pause-hint" class="text-sm text-muted">{text.work.pauseHint}</p>
+		</div>
+	</div>
+
+	<section class="rounded-2xl bg-surface p-4">
+		{#if status.job}
+			{@const job = status.job}
+			<p class="font-bold [overflow-wrap:anywhere]">{job.file}</p>
+			<p class="text-sm text-muted [overflow-wrap:anywhere]">{job.recipe}</p>
+			<div class="mt-3 flex items-center gap-3">
+				<span class="w-28 shrink-0 text-sm font-bold">{stageText(job.stage)}</span>
+				<progress
+					class="h-3 min-w-0 flex-1 appearance-none overflow-hidden rounded-full bg-neutral-soft [&::-moz-progress-bar]:bg-main [&::-webkit-progress-bar]:bg-neutral-soft [&::-webkit-progress-value]:bg-main"
+					max="100"
+					value={job.percent}
+					aria-label={text.work.progress(job.file)}
+				></progress>
+				<span class="w-12 shrink-0 text-right text-sm tabular-nums">{text.work.percent(job.percent)}</span>
+			</div>
+		{:else}
+			<p class="text-muted">{text.work.nothing}</p>
+		{/if}
+	</section>
+
+	{#if status.recent.length > 0}
+		<section>
+			<h2 class="text-lg font-extrabold">{text.work.recent}</h2>
+			<ul class="mt-2 flex flex-col divide-y divide-line">
+				{#each status.recent as finished, i (i)}
+					<li class="py-2">
+						<p class="font-bold [overflow-wrap:anywhere]">{finished.file}</p>
+						<p class="text-sm text-muted [overflow-wrap:anywhere]">{finished.recipe}</p>
+						<p class="text-sm font-bold {finished.result === 'failed' ? 'text-error-ink' : ''}">
+							{result(finished)}
+						</p>
+						{#if finished.detail}
+							<p class="text-sm text-muted [overflow-wrap:anywhere]">{finished.detail}</p>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+</div>

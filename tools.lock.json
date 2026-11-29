@@ -1,0 +1,32 @@
+{
+	"archives": [
+		{
+			"name": "ffmpeg",
+			"version": "9.1",
+			"build": "essentials, static, x64, GPL v3 (GyanD/codexffmpeg release 9.1)",
+			"url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+			"sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+			"files": {
+				"ffmpeg-9.1-essentials_build/bin/ffmpeg.exe": "ffmpeg/ffmpeg.exe",
+				"ffmpeg-9.1-essentials_build/bin/ffprobe.exe": "ffmpeg/ffprobe.exe",
+				"ffmpeg-9.1-essentials_build/LICENSE": "licences/ffmpeg/LICENSE",
+				"ffmpeg-9.1-essentials_build/README.txt": "licences/ffmpeg/README.txt"
+			}
+		},
+		{
+			"name": "libvips",
+			"version": "8.18.8",
+			"build": "web, x64, LGPL-2.1-or-later (libvips/build-win64-mxe release v8.18.8)",
+			"url": "https://github.com/libvips/build-win64-mxe/releases/download/v8.18.8/vips-dev-x64-web-8.18.8.zip",
+			"sha256": "f3e9ea8bd1fe89934055263a3956db8092f535e2dedb0c222968b796291dc588",
+			"files": {
+				"vips-dev-8.18/bin/": "vips/bin/",
+				"vips-dev-8.18/LICENSE": "licences/libvips/LICENSE",
+				"vips-dev-8.18/versions.json": "licences/libvips/versions.json"
+			}
+		}
+	],
+	"copies": {
+		"THIRD-PARTY.md": "licences/THIRD-PARTY.md"
+	}
+}

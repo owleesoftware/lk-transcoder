@@ -1,0 +1,329 @@
+//! The Tauri shell of Lightkeeper Transcoder: the window and what only the
+//! desktop has. The work itself is in the `engine` crate; what the commands
+//! do is in `app`, which has no Tauri type in it. This file is the thin layer
+//! between the two: seven commands, the two of the update check (`update`),
+//! the events, and the window's close.
+
+pub mod app;
+pub mod host;
+pub mod store;
+pub mod update;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use engine::tools::Tools;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+
+use crate::app::{App, View};
+use crate::host::SystemHost;
+use crate::store::{CredentialStore, Keyring};
+use crate::update::Updates;
+
+/// The app's context: its configuration and the front end's files. The macro
+/// may be used once in a crate, so the tests take the context from here too.
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+/// Set once quitting has begun: a later close request changes nothing.
+#[derive(Default)]
+struct Quitting(AtomicBool);
+
+/// When the question on close was raised, while it is unanswered.
+#[derive(Default)]
+struct Asked(Mutex<Option<Instant>>);
+
+/// How long a raised question holds back another close request.
+const QUESTION_HOLDS: Duration = Duration::from_secs(3);
+
+#[derive(Debug, PartialEq, Eq)]
+enum Close {
+    Quit,
+    /// Raise the question.
+    Ask,
+    /// The question is up: nothing more.
+    Wait,
+}
+
+/// What a close request does. With no job in hand the app quits; with one the
+/// screen asks. A request within 3 seconds of a question still unanswered
+/// changes nothing; a later one quits, so a page that never answers cannot
+/// keep the window open.
+fn on_close(busy: bool, asked: Option<Instant>, now: Instant) -> Close {
+    match asked {
+        _ if !busy => Close::Quit,
+        None => Close::Ask,
+        Some(at) if now.saturating_duration_since(at) <= QUESTION_HOLDS => Close::Wait,
+        Some(_) => Close::Quit,
+    }
+}
+
+#[tauri::command]
+fn view(app: State<'_, App>) -> View {
+    app.view().borrow().clone()
+}
+
+#[tauri::command]
+async fn connect(app: State<'_, App>, code: String) -> Result<(), String> {
+    app.connect(&code).await
+}
+
+#[tauri::command]
+fn set_paused(app: State<'_, App>, paused: bool) {
+    app.set_paused(paused);
+}
+
+#[tauri::command]
+async fn clear_cache(app: State<'_, App>) -> Result<u64, ()> {
+    Ok(app.clear_cache().await)
+}
+
+#[tauri::command]
+async fn disconnect(app: State<'_, App>) -> Result<(), ()> {
+    app.disconnect().await;
+    Ok(())
+}
+
+#[tauri::command]
+fn quit(handle: AppHandle) {
+    end(&handle);
+}
+
+/// The question on close was answered "Keep working".
+#[tauri::command]
+fn keep_working(asked: State<'_, Asked>) {
+    *asked.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The newer version this one must update to, or nothing (nothing newer, or
+/// no answer within 10 seconds, or a debug build).
+#[tauri::command]
+async fn update_check(
+    handle: AppHandle,
+    updates: State<'_, Updates>,
+) -> Result<Option<String>, ()> {
+    Ok(updates.check(&handle).await)
+}
+
+/// Installs the newer version and restarts on it.
+#[tauri::command]
+async fn update_install(handle: AppHandle, updates: State<'_, Updates>) -> Result<(), String> {
+    updates.install(&handle).await
+}
+
+/// Stops the engine, then ends the app.
+fn end(handle: &AppHandle) {
+    if handle.state::<Quitting>().0.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        handle.state::<App>().quit().await;
+        handle.exit(0);
+    });
+}
+
+/// A close of the window, as `on_close` rules.
+fn close_requested(handle: &AppHandle) {
+    if handle.state::<Quitting>().0.load(Ordering::SeqCst) {
+        return;
+    }
+    let busy = handle.state::<App>().busy();
+    let state = handle.state::<Asked>();
+    let mut asked = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    match on_close(busy, *asked, now) {
+        Close::Ask => {
+            *asked = Some(now);
+            let _ = handle.emit("close-asked", ());
+        }
+        Close::Wait => {}
+        Close::Quit => {
+            drop(asked);
+            end(handle);
+        }
+    }
+}
+
+/// The tools beside the app in a release build; in a debug build those of
+/// `LK_TRANSCODER_TOOLS`, or the ones on the path.
+fn tools(handle: &AppHandle) -> tauri::Result<Tools> {
+    if cfg!(debug_assertions) {
+        Ok(Tools::from_env())
+    } else {
+        Ok(Tools::in_dir(&tools_dir(&handle.path().resource_dir()?)))
+    }
+}
+
+/// `tools` in the resource directory. On Windows that directory comes
+/// canonicalized, as `\\?\C:\...`: the prefix is dropped from a drive's
+/// path that does not need it, so the tools are run from the path they have
+/// always been run from.
+fn tools_dir(resource_dir: &std::path::Path) -> std::path::PathBuf {
+    dunce::simplified(resource_dir).join("tools")
+}
+
+/// Shows the main window and brings it to the front.
+fn focus(handle: &AppHandle) {
+    if let Some(window) = handle.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Starts the app and runs until it quits.
+pub fn run() {
+    run_with(Arc::new(Keyring::new()));
+}
+
+/// The app with the key kept in `store`.
+fn run_with(store: Arc<dyn CredentialStore>) {
+    tauri::Builder::default()
+        // First, as the plugin asks: a second launch brings this window to
+        // the front and ends, so two copies never work on one data folder
+        // with one key (the engine's lock of that folder is the second guard).
+        .plugin(tauri_plugin_single_instance::init(|handle, _args, _cwd| {
+            focus(handle);
+        }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(Quitting::default())
+        .manage(Asked::default())
+        .manage(Updates::default())
+        .setup(|tauri_app| {
+            let handle = tauri_app.handle().clone();
+            let app = App::new(
+                store,
+                Arc::new(SystemHost::new()),
+                tools(&handle)?,
+                handle.path().app_local_data_dir()?,
+                tauri_app.package_info().version.to_string(),
+            );
+            tauri_app.manage(app.clone());
+            let mut views = app.view();
+            let events = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                while views.changed().await.is_ok() {
+                    let view = views.borrow_and_update().clone();
+                    let _ = events.emit("view", view);
+                }
+            });
+            // The engine starts only once the check has found nothing newer,
+            // so an old version never checks in.
+            tauri::async_runtime::spawn(async move {
+                let newer = handle.state::<Updates>().check(&handle).await;
+                if newer.is_none() {
+                    app.start().await;
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                close_requested(window.app_handle());
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            view,
+            connect,
+            set_paused,
+            clear_cache,
+            disconnect,
+            quit,
+            keep_working,
+            update_check,
+            update_install
+        ])
+        .build(context())
+        .expect("the Tauri app failed to build")
+        .run(|handle, event| {
+            // Quitting from the system (Cmd+Q on a Mac) is a close too; the
+            // app's own `exit(0)` passes.
+            if let RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                api.prevent_exit();
+                close_requested(handle);
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{Close, on_close};
+
+    #[test]
+    fn a_close_quits_unless_a_job_is_in_hand() {
+        let now = Instant::now();
+        assert_eq!(on_close(false, None, now), Close::Quit);
+        assert_eq!(on_close(false, Some(now), now), Close::Quit);
+        assert_eq!(on_close(true, None, now), Close::Ask);
+    }
+
+    #[test]
+    fn a_question_unanswered_for_three_seconds_never_traps_the_user() {
+        let asked = Instant::now();
+        let at = |ms| asked + Duration::from_millis(ms);
+        // A second request while the question is fresh raises no second question.
+        assert_eq!(on_close(true, Some(asked), at(0)), Close::Wait);
+        assert_eq!(on_close(true, Some(asked), at(3_000)), Close::Wait);
+        // Later, a page that never answered cannot hold the window open.
+        assert_eq!(on_close(true, Some(asked), at(3_001)), Close::Quit);
+    }
+
+    #[test]
+    fn the_tools_directory_is_plain_where_it_can_be() {
+        use std::path::Path;
+
+        use super::tools_dir;
+
+        // A path with no prefix is only joined.
+        let plain = Path::new("resources");
+        assert_eq!(tools_dir(plain), plain.join("tools"));
+        // Windows's resource directory comes canonicalized, with `\\?\`: it
+        // goes from a drive's path, where it is not needed, and stays where it
+        // is (a name Windows cannot open without it). `dunce` leaves a share's
+        // path (`\\?\UNC\...`) as it is, on purpose: the app is installed
+        // on a drive.
+        if cfg!(windows) {
+            for (given, expected) in [
+                (r"\\?\C:\Program Files\App", r"C:\Program Files\App\tools"),
+                (
+                    r"\\?\UNC\server\share\App",
+                    r"\\?\UNC\server\share\App\tools",
+                ),
+                (r"\\?\C:\App\CON", r"\\?\C:\App\CON\tools"),
+                (r"\\?\C:\App\name.", r"\\?\C:\App\name.\tools"),
+            ] {
+                assert_eq!(tools_dir(Path::new(given)), Path::new(expected), "{given}");
+            }
+        }
+    }
+
+    #[test]
+    fn builder_builds_its_context() {
+        let context = super::context();
+        let config = context.config();
+        assert_eq!(
+            config.product_name.as_deref(),
+            Some("Lightkeeper Transcoder")
+        );
+        assert_eq!(config.identifier, "software.owlee.lightkeeper.transcoder");
+        assert_eq!(config.version.as_deref(), Some(engine::VERSION));
+        let updater = &config.plugins.0["updater"];
+        assert_eq!(
+            updater["endpoints"],
+            serde_json::json!([
+                "https://github.com/owleesoftware/lk-transcoder/releases/latest/download/latest.json"
+            ])
+        );
+        assert_eq!(updater["windows"]["installMode"], "passive");
+        assert_eq!(updater["requireSignedVersion"], true);
+    }
+}
