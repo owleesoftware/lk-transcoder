@@ -379,7 +379,10 @@ async fn check_in_says_what_the_app_is_doing() {
     })
     .await;
     // The original is in the cache, and said so, once the encode is under way.
-    let s = until(&h, Duration::from_secs(30), "the encode under way", |s| {
+    // The stage turns at the end of the first encode of a 3000 by 2000 noise
+    // picture, which a loaded Windows runner (the other tests encode at the
+    // same time) has taken more than 30 seconds to finish.
+    let s = until(&h, Duration::from_secs(90), "the encode under way", |s| {
         s.job.as_ref().is_some_and(|j| j.stage == Stage::Encoding)
     })
     .await;

@@ -158,9 +158,9 @@ fn tools(handle: &AppHandle) -> tauri::Result<Tools> {
 }
 
 /// `tools` in the resource directory. On Windows that directory comes
-/// canonicalized, as `\\?\C:\...`: the prefix is dropped where the path
-/// does not need it, so the tools are run from the path they have always been
-/// run from.
+/// canonicalized, as `\\?\C:\...`: the prefix is dropped from a drive's
+/// path that does not need it, so the tools are run from the path they have
+/// always been run from.
 fn tools_dir(resource_dir: &std::path::Path) -> std::path::PathBuf {
     dunce::simplified(resource_dir).join("tools")
 }
@@ -287,12 +287,17 @@ mod tests {
         let plain = Path::new("resources");
         assert_eq!(tools_dir(plain), plain.join("tools"));
         // Windows's resource directory comes canonicalized, with `\\?\`: it
-        // goes where it is not needed (a drive, a share), and stays where it
-        // is (a name Windows cannot open without it).
+        // goes from a drive's path, where it is not needed, and stays where it
+        // is (a name Windows cannot open without it). `dunce` leaves a share's
+        // path (`\\?\UNC\...`) as it is, on purpose: the app is installed
+        // on a drive.
         if cfg!(windows) {
             for (given, expected) in [
                 (r"\\?\C:\Program Files\App", r"C:\Program Files\App\tools"),
-                (r"\\?\UNC\server\share\App", r"\\server\share\App\tools"),
+                (
+                    r"\\?\UNC\server\share\App",
+                    r"\\?\UNC\server\share\App\tools",
+                ),
                 (r"\\?\C:\App\CON", r"\\?\C:\App\CON\tools"),
                 (r"\\?\C:\App\name.", r"\\?\C:\App\name.\tools"),
             ] {
