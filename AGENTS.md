@@ -10,19 +10,45 @@ this repo. This file holds only facts about this repository.
 
 ## Build
 
-<!-- command(s) to build; delete this comment once filled -->
+- `bun install` once, then `bun run tauri build` on Windows: it builds the
+  front end into `build/` and the NSIS installer (the only bundle target).
+- The Rust toolchain is pinned in `rust-toolchain.toml`, the packages in
+  `package.json` (exact versions); `Cargo.lock` and `bun.lock` are committed.
+- The workspace has two crates: `crates/engine` (package
+  `lk-transcoder-engine`, library `engine`: no Tauri, nothing Windows-only)
+  and `src-tauri` (package `lk-transcoder`: the window and what only the
+  desktop has). The front end is SvelteKit with the static adapter.
 
 ## Test
 
-<!-- command(s) to run the full test suite -->
+All five before every commit:
+
+- `cargo fmt --check`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo test --workspace`
+- `bun run check`
+- `bun run test`
+
+They need Rust (the version in `rust-toolchain.toml`, installed by `rustup`)
+and bun on the path. Tests that run libvips will need `vips` and `vipsheader`
+on the path (`brew install vips` on a Mac). Every test runs on a Mac and none
+reaches the network.
 
 ## Run
 
-<!-- command(s) to run locally -->
+`bun run tauri dev` opens the window on the Vite server at
+`http://localhost:1420`. The port is fixed: the run fails if it is taken.
 
 ## Local gotchas
 
-<!-- anything an agent cannot infer from the code: flaky tests, required services, env var names (never values) -->
+- The app embeds the front end's `build/` directory at compile time, so
+  `src-tauri/build.rs` creates it empty when it is missing and `cargo test`
+  works on a fresh clone. `bun run build` fills it.
+- The front end follows the web client's major versions (SvelteKit 2,
+  Svelte 5, TypeScript 6, Vite 8, Vitest 5), so that one moves with the
+  other. Do not move one to SvelteKit 3 or TypeScript 7 alone.
+- The icons in `src-tauri/icons/` are placeholders (a flat colour); the real
+  icon is still to come.
 
 ## Guardrails
 
