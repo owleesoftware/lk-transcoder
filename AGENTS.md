@@ -126,14 +126,14 @@ writes it with `/bin/sh` or PowerShell.
   `ffmpeg -encoders` must list `libx264`, `libx265`, `h264_nvenc`,
   `hevc_nvenc`, `h264_qsv`, `hevc_qsv`, `h264_amf` and `hevc_amf`, and
   `vips --version` must answer. Its parsing is tested on a Mac
-  (`scripts/check-tools.test.ts`); the real run is the release workflow's.
+  (`scripts/check-tools.test.ts`); the real runs are the workflows'.
 - To move to a newer release of a tool: change its entry in
   `tools.lock.json` (version, address, the SHA-256 worked out from the
   downloaded file and compared with the publisher's own where there is one,
   the paths inside the archive, listed with `unzip -l`), update
-  `THIRD-PARTY.md`, run `node scripts/fetch-tools.mjs`, and let the release's
-  checks run: `check-tools.mjs` and the engine's tests against the bundled
-  libvips on Windows.
+  `THIRD-PARTY.md`, run `node scripts/fetch-tools.mjs`, and open a pull
+  request: the `check` workflow runs `check-tools.mjs` and the tests against
+  the bundled libvips on Windows.
 - The tools are run with no console window on Windows
   (`CREATE_NO_WINDOW` in `crates/engine/src/tools.rs`).
 
@@ -162,6 +162,15 @@ writes it with `/bin/sh` or PowerShell.
   repository, a log or a conversation. Losing it means no installed app can
   update again: a new key pair goes into a new release, and every user
   installs that release by hand once.
+- What runs where. On this Mac: the five checks, `scripts/e2e.sh`, and
+  `node scripts/fetch-tools.mjs` (download and check only). On GitHub, on
+  `windows-latest`: `.github/workflows/check.yml` on every pull request and
+  every push to `main` (read-only, no secret, no installer: the tools fetched
+  and checked, `cargo fmt --check`, clippy and `cargo test --workspace` with
+  `--locked` and `LK_TRANSCODER_TOOLS` set to the bundled tools,
+  `bun run check`, `bun run test`), and `.github/workflows/release.yml` on a
+  version tag only. A pull request is merged only with the `check` workflow
+  green.
 - A release: raise the version in `src-tauri/tauri.conf.json`, the
   workspace's `Cargo.toml` and `package.json`, merge, then push the tag
   `v<version>`. `.github/workflows/release.yml` runs on that tag only, on
