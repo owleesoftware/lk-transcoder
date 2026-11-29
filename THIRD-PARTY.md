@@ -14,7 +14,8 @@ The Windows installer carries, besides the app itself:
 This file is installed in the `licences` folder beside the app. The folder
 also holds:
 
-- `LICENSE`, the app's own licence;
+- `LICENSE`, the app's own licence, and `LICENSE-EXCEPTION.md`, the
+  additional permission to link Microsoft's Edge WebView2 Loader;
 - for each of the two builds, `ffmpeg/` and `libvips/`: the archive's own
   licence files, `LIBRARIES.txt`, and `libraries/` with the licence texts of
   every library built into it. `LIBRARIES.txt` lists each library with its
@@ -122,4 +123,7 @@ License, version 1.1; its licence text, with its copyright line, is
 
 Lightkeeper Transcoder is Copyright (C) 2026 Owlee Software Ltd. It is free
 software under the GNU General Public License, version 3 or later; the text
-is `LICENSE`. Its source is https://github.com/owleesoftware/lk-transcoder.
+is `LICENSE`. It links Microsoft's Edge WebView2 Loader (through the crate
+`webview2-com-sys`), which is not free software and not part of Windows;
+`LICENSE-EXCEPTION.md` is the additional permission, under section 7 of the
+licence, that allows it. Its source is https://github.com/owleesoftware/lk-transcoder.

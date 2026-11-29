@@ -369,7 +369,12 @@ goes however the job ends. A job of a kind the app does not know is still
 - The installer carries `licences\` beside the app (the resource
   `licences/` of `tauri.conf.json`, the tools being `tools/ffmpeg/` and
   `tools/vips/`): `node scripts/licences.mjs` writes it into
-  `src-tauri/licences/` (ignored by git). It holds the app's `LICENSE`, the
+  `src-tauri/licences/` (ignored by git). It holds the app's `LICENSE` and
+  `LICENSE-EXCEPTION.md` (the additional permission, under the GPL's
+  section 7, to link Microsoft's Edge WebView2 Loader, which
+  `webview2-com-sys` links into the Windows app and which is not free
+  software and not part of Windows; the README names it beside the
+  licence), the
   tools' licence files and `THIRD-PARTY.md`; for each build, `ffmpeg/` and
   `libvips/`, `libraries/<name>/...` with the licence texts of every library
   built into it (`libvips/libraries/crates/...` for the 127 crates inside

@@ -241,7 +241,8 @@ function packages() {
 		'web/node_modules/styles/package.json': JSON.stringify({ name: 'styles', version: '4.0.0', license: 'MIT' }),
 		'tools/licences/ffmpeg/LICENSE': 'the GPL',
 		'tools/licences/THIRD-PARTY.md': '# Third-party programs',
-		'app/LICENSE': 'the GPL of the app'
+		'app/LICENSE': 'the GPL of the app',
+		'app/LICENSE-EXCEPTION.md': 'the permission to link the WebView2 loader'
 	});
 }
 
@@ -256,7 +257,7 @@ function write(overrides: Record<string, unknown> = {}) {
 		bundled: ['node_modules/runtime'],
 		toolsLicences: join(root, 'tools', 'licences'),
 		thirdParty: join(root, 'third-party'),
-		own: [join(root, 'app', 'LICENSE')],
+		app: join(root, 'app'),
 		rustVersion: '1.100.1',
 		out,
 		...overrides
@@ -347,11 +348,16 @@ describe('licences', () => {
 		expect(readFileSync(join(out, 'THIRD-PARTY-NOTICES.txt'), 'utf8')).toBe(notices);
 	});
 
-	test('the app’s own licence is at the top of the folder', () => {
+	test('the app’s own licence and its exception are at the top of the folder', () => {
 		packages();
 		thirdParty();
 		const out = write();
 		expect(readFileSync(join(out, 'LICENSE'), 'utf8')).toBe('the GPL of the app');
+		expect(readFileSync(join(out, 'LICENSE-EXCEPTION.md'), 'utf8')).toBe(
+			'the permission to link the WebView2 loader'
+		);
+		rmSync(join(root, 'app', 'LICENSE-EXCEPTION.md'));
+		expect(() => write()).toThrow('LICENSE-EXCEPTION.md');
 	});
 
 	test('a crate with a licence in a subfolder, one with none, the Rust library and a CSS package each have their text', () => {

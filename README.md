@@ -12,7 +12,9 @@ Software Foundation, either version 3 of the License, or (at your option) any
 later version. It is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
 FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License in
-`LICENSE` for more details.
+`LICENSE` for more details. `LICENSE-EXCEPTION.md` adds a permission under
+its section 7: to link Microsoft's Edge WebView2 Loader, which the Windows
+app links.
 
 The installer also carries FFmpeg and libvips, builds made by others that the
 app runs as separate programs and does not link. Each, and each library built

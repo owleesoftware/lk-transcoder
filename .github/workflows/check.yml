@@ -138,7 +138,7 @@ jobs:
           $files = Get-ChildItem $licences -Recurse -File
           $longest = ($files | ForEach-Object { $_.FullName.Length - $dir.Length - 1 } | Measure-Object -Maximum).Maximum
           "$($files.Count) files; the longest path from the install folder is $longest characters."
-          $missing = 'LICENSE', 'ffmpeg/LIBRARIES.txt', 'libvips/LIBRARIES.txt', 'THIRD-PARTY-NOTICES.txt' |
+          $missing = 'LICENSE', 'LICENSE-EXCEPTION.md', 'ffmpeg/LIBRARIES.txt', 'libvips/LIBRARIES.txt', 'THIRD-PARTY-NOTICES.txt' |
             Where-Object { -not (Test-Path -PathType Leaf (Join-Path $licences $_)) }
           if ($missing) {
             Write-Error "Missing from the installed licences folder: $($missing -join ', ')"

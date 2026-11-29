@@ -2,7 +2,8 @@
 // Writes the `licences` folder the installer carries beside the app
 // (src-tauri/licences/, a resource in tauri.conf.json):
 //
-// - LICENSE, the app's own;
+// - LICENSE, the app's own, and LICENSE-EXCEPTION.md, the additional
+//   permission to link Microsoft's WebView2 loader;
 // - the licence files of the bundled programs, as fetched with them into
 //   src-tauri/tools/licences/ (with THIRD-PARTY.md);
 // - for each of the two builds the app carries, FFmpeg's and libvips's,
@@ -72,8 +73,10 @@ Lightkeeper Transcoder is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by the Free
 Software Foundation, either version 3 of the License, or (at your option) any
 later version. It comes with ABSOLUTELY NO WARRANTY. The licence is LICENSE in
-this folder; the source of the app is https://github.com/owleesoftware/lk-transcoder,
-where the tag of each release holds the source it was built from.
+this folder, with an additional permission to link Microsoft's Edge WebView2
+Loader in LICENSE-EXCEPTION.md; the source of the app is
+https://github.com/owleesoftware/lk-transcoder, where the tag of each release
+holds the source it was built from.
 
 This file lists the Rust crates compiled into the app and the npm packages
 bundled into its page, each with its version, its licence (the expression its
@@ -108,6 +111,9 @@ const BUILDS = {
 		]
 	}
 };
+
+/** The app's own files at the top of the folder, from the repository's top. */
+const OWN = ['LICENSE', 'LICENSE-EXCEPTION.md'];
 
 /** The longest line of LIBRARIES.txt, but for a word (an address) longer than that. */
 const WIDTH = 100;
@@ -424,9 +430,12 @@ function notices(crates, packages, std, found, stdFiles) {
 }
 
 /** Writes the folder `out` anew; see the top of this file. */
-export function writeLicences({ metadata, rootCrate, web, bundled, toolsLicences, thirdParty, own, rustVersion, out }) {
+export function writeLicences({ metadata, rootCrate, web, bundled, toolsLicences, thirdParty, app, rustVersion, out }) {
 	if (!existsSync(toolsLicences)) {
 		throw new Error("The bundled tools' licences are missing: run node scripts/fetch-tools.mjs first.");
+	}
+	for (const file of OWN) {
+		if (!existsSync(join(app, file))) throw new Error(`The app's ${file} is missing.`);
 	}
 	const crates = linkedCrates(metadata, rootCrate);
 	const { more, packages: extraPackages, std } = extraFor(thirdParty, crates, web, rustVersion);
@@ -450,7 +459,7 @@ export function writeLicences({ metadata, rootCrate, web, bundled, toolsLicences
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(out, { recursive: true });
 	cpSync(toolsLicences, out, { recursive: true });
-	for (const file of own) copyFileSync(file, join(out, basename(file)));
+	for (const file of OWN) copyFileSync(join(app, file), join(out, file));
 	let libraries = 0;
 	for (const build of Object.keys(BUILDS)) libraries += writeBuild(build, join(thirdParty, build), out);
 	const typefaces = packages.filter((p) => /^@fontsource(-variable)?\//.test(p.name));
@@ -485,7 +494,7 @@ function main() {
 		bundled: readJson(list),
 		toolsLicences: join(repo, 'src-tauri', 'tools', 'licences'),
 		thirdParty: join(repo, 'third-party'),
-		own: [join(repo, 'LICENSE')],
+		app: repo,
 		rustVersion: toolchain[1],
 		out: join(repo, 'src-tauri', 'licences')
 	});
