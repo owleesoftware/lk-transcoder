@@ -129,12 +129,54 @@ pub struct Tuning {
     pub check_in: Option<Arc<dyn CheckInCall>>,
 }
 
-/// Why the engine cannot start: the data directory cannot hold `originals/`,
-/// or `work/` cannot be emptied (a read-only or full disk, wrong permissions,
-/// a file in the way). It carries the system's reason, never a path.
+/// Why the engine cannot start. It carries the system's reason, never a path.
 #[derive(Debug, thiserror::Error)]
-#[error("The app's data directory cannot be used: {0}")]
-pub struct StartError(std::io::Error);
+pub enum StartError {
+    /// The data directory cannot hold its lock or `originals/`, or `work/`
+    /// cannot be emptied (a read-only or full disk, wrong permissions, a file
+    /// in the way).
+    #[error("The app's data directory cannot be used: {0}")]
+    Unusable(std::io::Error),
+    /// Another engine, in this process or another, holds the directory's lock.
+    #[error("Another copy of the app is already using this data folder.")]
+    InUse,
+}
+
+/// The name of the lock file in the data directory.
+const LOCK_FILE: &str = "lock";
+
+/// How long a lock held by another is tried again before the start is refused.
+const LOCK_PATIENCE: Duration = Duration::from_secs(1);
+
+/// Takes the data directory's lock: an exclusive lock of the system on
+/// `<data_dir>/lock`, held while the returned file is open. The system frees
+/// it when the file is closed, the engine's loop ended, or the process dies.
+///
+/// A lock just let go of may still be held for a moment: on a Mac (and on
+/// Unix in general) a child process that this process is starting right then
+/// holds a copy of its open files until the child's program runs. So a lock
+/// that is taken is tried again for up to a second.
+fn lock_data_dir(data_dir: &Path) -> Result<std::fs::File, StartError> {
+    std::fs::create_dir_all(data_dir).map_err(StartError::Unusable)?;
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data_dir.join(LOCK_FILE))
+        .map_err(StartError::Unusable)?;
+    let started = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < LOCK_PATIENCE => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Err(StartError::InUse),
+            Err(std::fs::TryLockError::Error(e)) => return Err(StartError::Unusable(e)),
+        }
+    }
+}
 
 pub struct Engine;
 
@@ -151,9 +193,12 @@ impl Engine {
         host: Arc<dyn Host>,
         tuning: Tuning,
     ) -> Result<Handle, StartError> {
-        let cache = Cache::open(&config.data_dir).map_err(StartError)?;
+        // Before anything in the directory is touched: a second engine on it
+        // would empty `work/` under the first and check in with the same key.
+        let lock = lock_data_dir(&config.data_dir)?;
+        let cache = Cache::open(&config.data_dir).map_err(StartError::Unusable)?;
         let work_dir = config.data_dir.join("work");
-        empty_dir(&work_dir).map_err(StartError)?;
+        empty_dir(&work_dir).map_err(StartError::Unusable)?;
         let status = Status {
             name: None,
             server: config
@@ -190,6 +235,7 @@ impl Engine {
             app_version: config.app_version,
             status: status_tx,
             paused: false,
+            _lock: lock,
         };
         let task = tokio::spawn(state.run(commands_rx, shutdown.clone()));
         Ok(Handle {
@@ -323,6 +369,9 @@ struct Loop {
     app_version: String,
     status: watch::Sender<Status>,
     paused: bool,
+    /// The data directory's lock, freed when the loop ends: after `stop`, or
+    /// once a dropped handle's loop has ended its job.
+    _lock: std::fs::File,
 }
 
 impl Loop {

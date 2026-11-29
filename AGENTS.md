@@ -65,6 +65,13 @@ writes it with `/bin/sh` or PowerShell.
   its own permission (`src-tauri/build.rs`); `capabilities/default.json`
   grants those and the listening to events, nothing else (none of the
   updater plugin's own commands: the update is asked from the back end).
+- One copy of the app runs at a time: `tauri-plugin-single-instance` makes a
+  second launch bring the first window to the front and end. Behind it,
+  `Engine::start` takes an exclusive lock of the system on
+  `<data_dir>/lock` before it touches `work/`, held until the engine's loop
+  has ended (the system frees it when the process dies); a second engine on
+  the same folder is refused with "Another copy of the app is already using
+  this data folder."
 - Closing with a job in hand raises a question; a second close within 3
   seconds of an unanswered question does nothing, a later one quits
   (`on_close` in `lib.rs`), so a broken page never traps the user.

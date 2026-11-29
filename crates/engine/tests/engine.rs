@@ -899,6 +899,38 @@ async fn a_data_directory_that_cannot_be_used_is_an_error() {
     }
 }
 
+#[tokio::test]
+async fn one_engine_at_a_time_on_a_data_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = || config_at("http://127.0.0.1:9/", dir.path());
+    let first = Engine::start(config(), Arc::new(FakeHost::default())).expect("the first starts");
+
+    // What the first engine's job has in `work/`, which a second must not touch.
+    let held = dir.path().join("work").join("in-hand");
+    std::fs::create_dir_all(&held).unwrap();
+    std::fs::write(held.join("out.webp"), b"half").unwrap();
+    let Err(error) = Engine::start(config(), Arc::new(FakeHost::default())) else {
+        panic!("a second engine started on the same data directory");
+    };
+    assert_eq!(
+        error.to_string(),
+        "Another copy of the app is already using this data folder."
+    );
+    assert_eq!(std::fs::read(held.join("out.webp")).unwrap(), b"half");
+
+    first.stop().await;
+    let again = Engine::start(config(), Arc::new(FakeHost::default()))
+        .expect("an engine starts once the first has stopped");
+    assert!(!held.exists(), "a new engine empties `work/`");
+    // Dropped, the handle frees the directory too, once its loop has ended.
+    drop(again);
+    tokio::task::yield_now().await;
+    Engine::start(config(), Arc::new(FakeHost::default()))
+        .expect("an engine starts once a dropped one has ended")
+        .stop()
+        .await;
+}
+
 /// A check-in that hands out job 1, holds the first answer to a check-in that
 /// names it until it has ended, and then answers `cancelled` with job 2.
 struct LateCancel {

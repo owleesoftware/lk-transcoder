@@ -157,6 +157,15 @@ fn tools(handle: &AppHandle) -> tauri::Result<Tools> {
     }
 }
 
+/// Shows the main window and brings it to the front.
+fn focus(handle: &AppHandle) {
+    if let Some(window) = handle.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 /// Starts the app and runs until it quits.
 pub fn run() {
     run_with(Arc::new(Keyring::new()));
@@ -165,6 +174,12 @@ pub fn run() {
 /// The app with the key kept in `store`.
 fn run_with(store: Arc<dyn CredentialStore>) {
     tauri::Builder::default()
+        // First, as the plugin asks: a second launch brings this window to
+        // the front and ends, so two copies never work on one data folder
+        // with one key (the engine's lock of that folder is the second guard).
+        .plugin(tauri_plugin_single_instance::init(|handle, _args, _cwd| {
+            focus(handle);
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Quitting::default())
         .manage(Asked::default())
