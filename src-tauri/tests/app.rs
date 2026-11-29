@@ -15,7 +15,8 @@ use engine::host::Host;
 use engine::settings::Limits;
 use engine::toolbox::{self, FetchError, Missing, Own, Pin};
 use engine::tools::Tools;
-use lk_transcoder_lib::app::{App, BoxFuture, Screen, ToolSource, Toolbox, View};
+use lk_transcoder_lib::app::{App, BoxFuture, Downloads, Screen, ToolSource, Toolbox, View};
+use lk_transcoder_lib::host::SystemHost;
 use lk_transcoder_lib::store::{CredentialStore, Keyring, Memory, StoreError};
 use serde_json::{Value, json};
 use support::Pictures;
@@ -1785,4 +1786,50 @@ async fn quit_returns_while_something_never_lets_go() {
     );
     assert!(!starting.is_finished(), "the holder never let go");
     starting.abort();
+}
+
+/// The app's own download of the pinned tools, as a first start meets it:
+/// the real toolbox and the system's host in an empty data folder, no key.
+/// Windows only (the tools are Windows programs); the `check` workflow runs it:
+/// `cargo test -p lk-transcoder --test app -- --ignored --exact the_app_downloads_the_pinned_tools_for_real`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "downloads the pinned FFmpeg and libvips (about 131 MB) and runs them; the Windows check runs it"]
+async fn the_app_downloads_the_pinned_tools_for_real() {
+    let _tools = support::alone().await;
+    let data = tempfile::tempdir().unwrap();
+    let app = App::new_with(
+        Arc::new(Memory::default()),
+        Arc::new(SystemHost::new()),
+        ToolSource::Toolbox(Arc::new(Downloads)),
+        data.path().to_owned(),
+        "0.1.0".into(),
+        GpuSearch::Found(None),
+    );
+    app.start().await;
+    let tools = tools_of(&app.view().borrow());
+    assert_eq!(tools["state"], "missing", "{tools}");
+    assert_eq!(tools["reason"], Value::Null, "{tools}");
+    let all: u64 = toolbox::pins().iter().map(|pin| pin.size).sum();
+    assert_eq!(tools["bytes"], all);
+
+    assert_eq!(app.fetch_tools().await, Ok(()));
+    let view = app.view().borrow().clone();
+    assert_eq!(state_of(&view), "ready", "{}", json(&view));
+    assert_eq!(tools_of(&view)["downloadFailed"], false);
+    // No key: no engine, and Connect is next.
+    assert_eq!(view.screen, Screen::Connect);
+    assert!(view.status.is_none());
+    assert_eq!(view.notice, None);
+    let home = data.path().join("tools").join(toolbox::lock_id());
+    for file in [
+        "ffmpeg/ffmpeg.exe",
+        "ffmpeg/ffprobe.exe",
+        "vips/bin/vips.exe",
+        "ready.json",
+    ] {
+        assert!(home.join(file).is_file(), "{file} is in place");
+    }
+    tokio::time::timeout(Duration::from_secs(20), app.quit())
+        .await
+        .expect("quit returns");
 }

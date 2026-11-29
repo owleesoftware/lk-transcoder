@@ -434,6 +434,26 @@ describe('settings_screen_tools', () => {
 		expect(await backend.chooseFolder()).toBe('C:\\chosen');
 		expect(invoke).toHaveBeenLastCalledWith('choose_folder');
 		invoke.mockRejectedValueOnce('no');
-		expect(await backend.chooseFolder()).toBeNull();
+		await expect(backend.chooseFolder()).rejects.toBe('no');
+	});
+
+	test('a command that fails unexpectedly is never swallowed', async () => {
+		const { backend } = await import('$lib/backend');
+		// A refused permission or a broken bridge: not one of the app's words.
+		invoke.mockRejectedValueOnce('Command fetch_tools not allowed');
+		expect(await backend.fetchTools()).toBe('failed');
+		invoke.mockRejectedValueOnce(new Error('the bridge is gone'));
+		expect(await backend.fetchTools()).toBe('failed');
+		invoke.mockRejectedValueOnce('no');
+		expect(await backend.cancelFetchTools()).toBe(false);
+		invoke.mockResolvedValueOnce(null);
+		expect(await backend.cancelFetchTools()).toBe(true);
+	});
+
+	test('Download again that fails unexpectedly says the download failed', async () => {
+		const app = withTools({ fetchTools: async () => 'failed' } as Backend, {});
+		expect(page(app)).not.toContain('The download failed.');
+		await app.fetchTools();
+		expect(page(app)).toContain('The download failed. The copies already here are still used.');
 	});
 });

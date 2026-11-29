@@ -44,7 +44,7 @@
 			<!-- Always in the page, read out politely when their sentence comes. -->
 			<p id="tools-held" role="status" class="text-sm text-muted">{app.toolsHeldMessage}</p>
 			<p id="tools-download-failed" role="status" class="text-sm font-bold text-warning-ink">
-				{app.tools?.downloadFailed ? text.settings.downloadFailed : ''}
+				{app.toolsDownloadFailed ? text.settings.downloadFailed : ''}
 			</p>
 		</section>
 	{/if}

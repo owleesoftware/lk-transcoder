@@ -166,12 +166,17 @@ export interface Backend {
 	quit(): Promise<void>;
 	/** The question on close was answered "Keep working". */
 	keepWorking(): Promise<void>;
-	/** Downloads the tools; resolves when the download has ended: `null`, or `job` when it was refused for a job in hand. */
+	/**
+	 * Downloads the tools; resolves when the download has ended: `null`, `job`
+	 * when it was refused for a job in hand, or `failed` when the command
+	 * itself failed (a refused permission, a broken bridge).
+	 */
 	fetchTools(): Promise<string | null>;
-	cancelFetchTools(): Promise<void>;
+	/** Whether the cancel reached the back end. */
+	cancelFetchTools(): Promise<boolean>;
 	/** Keeps both folders (`null`: the download); `null` once kept, else the word `folder`, `settings` or `job`. */
 	setToolsDirs(ffmpegDir: string | null, vipsDir: string | null): Promise<string | null>;
-	/** The system's folder picker: the folder chosen, or `null`. */
+	/** The system's folder picker: the folder chosen, or `null`; rejects when the picker failed. */
 	chooseFolder(): Promise<string | null>;
 	onView(handler: (view: View) => void): Promise<() => void>;
 	onCloseAsked(handler: () => void): Promise<() => void>;
@@ -226,6 +231,8 @@ export class AppState {
 	#savingDirs = $state(false);
 	/** A change of the tools was refused for a job in hand. */
 	#refused = $state(false);
+	/** The last download, or its cancel, failed as a command: the view could not say how it ended. */
+	#fetchFailed = $state(false);
 
 	#backend: Backend;
 	#heard = false;
@@ -290,6 +297,8 @@ export class AppState {
 			this.#percent = 0;
 		}
 		if (tools?.state === 'missing') this.#toolsBytes = tools.bytes;
+		// A download that shows its progress after all was not lost.
+		if (tools?.state === 'downloading') this.#fetchFailed = false;
 		if (!view?.status?.job) this.#refused = false;
 		this.#view = view;
 	}
@@ -343,6 +352,7 @@ export class AppState {
 			if (tools.reason === 'noSpace') return text.tools.noSpace(megabytes(tools.needs ?? 0));
 			return text.tools.failed[tools.reason] ?? text.tools.failed.unreachable;
 		}
+		if (this.#fetchFailed) return text.tools.failed.unreachable;
 		if (tools?.state === 'missing' && tools.reason && tools.name) {
 			const sentences = {
 				file: text.tools.notThere,
@@ -384,9 +394,15 @@ export class AppState {
 		await this.#saveDirs(key, folder);
 	}
 
-	/** The system's folder picker for `key`; the folder chosen is saved. */
+	/** The system's folder picker for `key`; the folder chosen is saved. A picker that fails is said. */
 	async chooseFolder(key: DirKey) {
-		const chosen = await this.#backend.chooseFolder();
+		let chosen: string | null;
+		try {
+			chosen = await this.#backend.chooseFolder();
+		} catch {
+			this.dirsError = 'settings';
+			return;
+		}
 		if (chosen) await this.#saveDirs(key, chosen);
 	}
 
@@ -420,15 +436,23 @@ export class AppState {
 	async fetchTools() {
 		if (this.toolsBusy) return;
 		this.#fetching = true;
+		this.#fetchFailed = false;
 		try {
-			if ((await this.#backend.fetchTools()) === 'job') this.#refused = true;
+			const word = await this.#backend.fetchTools();
+			if (word === 'job') this.#refused = true;
+			else if (word !== null) this.#fetchFailed = true;
 		} finally {
 			this.#fetching = false;
 		}
 	}
 
-	cancelFetchTools() {
-		void this.#backend.cancelFetchTools();
+	async cancelFetchTools() {
+		if (!(await this.#backend.cancelFetchTools())) this.#fetchFailed = true;
+	}
+
+	/** Settings' sentence: a download again failed, and the copies in place are used. */
+	get toolsDownloadFailed(): boolean {
+		return Boolean(this.tools?.downloadFailed) || this.#fetchFailed;
 	}
 
 	get screen(): View['screen'] | null {

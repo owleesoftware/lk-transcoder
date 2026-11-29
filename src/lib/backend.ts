@@ -53,11 +53,20 @@ export const backend: Backend = {
 			await invoke('fetch_tools');
 			return null;
 		} catch (word) {
-			// Anything but a job in hand: the view says how it ended.
-			return word === 'job' ? 'job' : null;
+			// The app's one word is `job`; its download's own failures are in
+			// the view. Anything else (a refused permission, a broken bridge)
+			// is said as a failed download, never swallowed.
+			return word === 'job' ? 'job' : 'failed';
 		}
 	},
-	cancelFetchTools: () => invoke('cancel_fetch_tools'),
+	cancelFetchTools: async () => {
+		try {
+			await invoke('cancel_fetch_tools');
+			return true;
+		} catch {
+			return false;
+		}
+	},
 	setToolsDirs: async (ffmpegDir, vipsDir) => {
 		try {
 			await invoke('set_tools_dirs', { ffmpegDir, vipsDir });
@@ -67,13 +76,8 @@ export const backend: Backend = {
 		}
 	},
 	// The page gives no path: the folder comes back from the system's picker.
-	chooseFolder: async () => {
-		try {
-			return await invoke<string | null>('choose_folder');
-		} catch {
-			return null;
-		}
-	},
+	// A picker that fails rejects, and the page says so.
+	chooseFolder: () => invoke<string | null>('choose_folder'),
 	onView: (handler) => listen<View>('view', (event) => handler(event.payload)),
 	onCloseAsked: (handler) => listen('close-asked', () => handler())
 };

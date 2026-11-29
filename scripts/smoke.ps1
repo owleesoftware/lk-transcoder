@@ -11,13 +11,20 @@ The smoke test of the installed app, run by the `installer` job of
    "Lightkeeper Transcoder", then a few seconds more for the page to draw;
 4. takes a picture of the app's window (its rectangle on the screen),
    screens/first-start.png (a first start shows the Tools screen);
-5. starts the app a second time and sees that second process end, with exit
+5. presses "Download" through UI Automation (the button found by its name in
+   the accessibility tree of the window's WebView2, invoked by its Invoke
+   pattern: no click at a place on the screen, no keys), waits up to 5
+   minutes for the heading of the pairing screen, "Connect this
+   transcoder", takes screens/after-download.png, and checks that the data
+   folder holds tools\<id>\ffmpeg\ffmpeg.exe;
+6. starts the app a second time and sees that second process end, with exit
    code 0, while the first stays;
-6. closes the window, which ends the app, and uninstalls silently.
+7. closes the window, which ends the app, and uninstalls silently.
 
 Each step that fails ends the script with a sentence that names it. However
 it ends, the app is not left running, an install it made is uninstalled, and
-the app's data folder is removed, so nothing leaks into later steps. It
+the app's data folder (with the tools downloaded, about 245 MB) is removed,
+so nothing leaks into later steps. It
 changes nothing in the repository but screens/, needs no secret, and is
 meant for a runner, not for a person's own PC: it uninstalls the app and
 deletes its data folder.
@@ -38,8 +45,13 @@ $WindowWait = 60
 $DrawWait = 12
 $SecondWait = 30
 $EndWait = 30
+$TreeWait = 60
+$DownloadWait = 300
+# The words of the page it looks for, as src/lib/text.ts has them.
+$DownloadButton = 'Download'
+$ConnectHeading = 'Connect this transcoder'
 
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -100,6 +112,94 @@ function Fail([string]$sentence) {
 function Step([string]$name) {
     Write-Host ''
     Write-Host "== $name"
+}
+
+# The app's window as UI Automation sees it, the WebView2's page within it.
+function Get-Automation([IntPtr]$window) {
+    [System.Windows.Automation.AutomationElement]::FromHandle($window)
+}
+
+# The first element under `root` whose name is `name` (and whose control type
+# is `type`, when one is given), or $null.
+function Find-Named($root, [string]$name, $type = $null) {
+    $named = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $name)
+    $condition = if ($type) {
+        [System.Windows.Automation.AndCondition]::new($named,
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $type))
+    } else { $named }
+    $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+# Waits up to `seconds` for an element named `name` under `root`.
+function Wait-Named($root, [string]$name, $type, [int]$seconds) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    do {
+        $found = Find-Named $root $name $type
+        if ($found) { return $found }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    return $null
+}
+
+# What the accessibility tree holds under `root`, for a failure's log: each
+# element's control type and name, indented by depth, at most `limit` of them.
+function Show-Tree($root, [int]$limit = 300) {
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $shown = 0
+    $stack = [System.Collections.Generic.Stack[object]]::new()
+    $stack.Push(@($root, 0))
+    while ($stack.Count -gt 0 -and $shown -lt $limit) {
+        $element, $depth = $stack.Pop()
+        try {
+            $current = $element.Current
+            Write-Host ("{0}{1} '{2}' ({3})" -f ('  ' * $depth), $current.ControlType.ProgrammaticName,
+                $current.Name, $current.ClassName)
+        } catch {
+            Write-Host ("{0}(an element that could not be read: {1})" -f ('  ' * $depth), $_.Exception.Message)
+            continue
+        }
+        $shown++
+        $children = [System.Collections.Generic.List[object]]::new()
+        $child = $walker.GetFirstChild($element)
+        while ($child) { $children.Add($child); $child = $walker.GetNextSibling($child) }
+        for ($i = $children.Count - 1; $i -ge 0; $i--) { $stack.Push(@($children[$i], $depth + 1)) }
+    }
+    if ($stack.Count -gt 0) { Write-Host "(the tree goes on: only the first $limit elements are shown)" }
+}
+
+# A picture of the window's rectangle on the screen, saved as `name` under
+# $Screens; fails when it cannot be taken or is of one colour.
+function Save-Picture([IntPtr]$window, [string]$name) {
+    [SmokeWindows]::SetForegroundWindow($window) | Out-Null
+    Start-Sleep -Milliseconds 500
+    $bounds = [SmokeWindows]::Bounds($window)
+    $width = $bounds.Right - $bounds.Left
+    $height = $bounds.Bottom - $bounds.Top
+    Write-Host "The window is $width by $height at ($($bounds.Left), $($bounds.Top))."
+    if ($width -le 0 -or $height -le 0) { Fail "The window's rectangle is empty ($width by $height)." }
+    $picture = Join-Path $Screens $name
+    try {
+        $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, [System.Drawing.Size]::new($width, $height))
+        $bitmap.Save((Join-Path (Resolve-Path $Screens) $name), [System.Drawing.Imaging.ImageFormat]::Png)
+    } catch {
+        Fail "No picture of the window could be taken for ${name}: $($_.Exception.Message)"
+    }
+    # A window with nothing to take (no desktop, a locked session) comes out
+    # as one colour.
+    $colours = [System.Collections.Generic.HashSet[int]]::new()
+    for ($x = 0; $x -lt $bitmap.Width; $x += [math]::Max(1, [int]($bitmap.Width / 40))) {
+        for ($y = 0; $y -lt $bitmap.Height; $y += [math]::Max(1, [int]($bitmap.Height / 40))) {
+            [void]$colours.Add($bitmap.GetPixel($x, $y).ToArgb())
+        }
+    }
+    $graphics.Dispose()
+    $bitmap.Dispose()
+    Write-Host "Saved $picture ($((Get-Item $picture).Length) bytes, $($colours.Count) colours among the points sampled)."
+    if ($colours.Count -le 1) { Fail "The picture $name is a single colour: the runner has no desktop to take a picture of." }
 }
 
 $UninstallKeys = @(
@@ -228,34 +328,47 @@ try {
     if ($first.HasExited) { Fail "The app ended with exit code $($first.ExitCode) after its window appeared." }
 
     Step "Take a picture of the app's window"
-    [SmokeWindows]::SetForegroundWindow($window) | Out-Null
-    Start-Sleep -Milliseconds 500
-    $bounds = [SmokeWindows]::Bounds($window)
-    $width = $bounds.Right - $bounds.Left
-    $height = $bounds.Bottom - $bounds.Top
-    Write-Host "The window is $width by $height at ($($bounds.Left), $($bounds.Top))."
-    if ($width -le 0 -or $height -le 0) { Fail "The window's rectangle is empty ($width by $height)." }
-    $picture = Join-Path $Screens 'first-start.png'
-    try {
-        $bitmap = [System.Drawing.Bitmap]::new($width, $height)
-        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-        $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, [System.Drawing.Size]::new($width, $height))
-        $bitmap.Save((Join-Path (Resolve-Path $Screens) 'first-start.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-    } catch {
-        Fail "No picture of the window could be taken: $($_.Exception.Message)"
+    Save-Picture $window 'first-start.png'
+
+    Step "Press $DownloadButton"
+    $page = Get-Automation $window
+    $button = Wait-Named $page $DownloadButton ([System.Windows.Automation.ControlType]::Button) $TreeWait
+    if (-not $button) {
+        Write-Host "The accessibility tree of the window, with no button '$DownloadButton' in it:"
+        Show-Tree $page
+        Fail "No button named '$DownloadButton' was found in the window's accessibility tree within $TreeWait seconds."
     }
-    # A window with nothing to take (no desktop, a locked session) comes out
-    # as one colour.
-    $colours = [System.Collections.Generic.HashSet[int]]::new()
-    for ($x = 0; $x -lt $bitmap.Width; $x += [math]::Max(1, [int]($bitmap.Width / 40))) {
-        for ($y = 0; $y -lt $bitmap.Height; $y += [math]::Max(1, [int]($bitmap.Height / 40))) {
-            [void]$colours.Add($bitmap.GetPixel($x, $y).ToArgb())
+    Write-Host "Found the button '$($button.Current.Name)' ($($button.Current.FrameworkId)); invoking it."
+    $invoke = $null
+    if (-not $button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+        Fail "The button '$DownloadButton' offers no Invoke pattern."
+    }
+    $invoke.Invoke()
+    $started = Get-Date
+    $heading = Wait-Named $page $ConnectHeading $null $DownloadWait
+    if (-not $heading) {
+        Write-Host "The accessibility tree of the window, with no '$ConnectHeading' in it:"
+        Show-Tree $page
+        try {
+            Fail "The pairing screen ('$ConnectHeading') did not appear within $DownloadWait seconds of pressing '$DownloadButton'."
+        } finally {
+            # What the window shows instead, kept with the failure's sentence.
+            try { Save-Picture $window 'after-download.png' } catch { Write-Host "No picture: $($_.Exception.Message)" }
         }
     }
-    $graphics.Dispose()
-    $bitmap.Dispose()
-    Write-Host "Saved $picture ($((Get-Item $picture).Length) bytes, $($colours.Count) colours among the points sampled)."
-    if ($colours.Count -le 1) { Fail 'The picture of the window is a single colour: the runner has no desktop to take a picture of.' }
+    Write-Host "'$ConnectHeading' appeared $([int]((Get-Date) - $started).TotalSeconds) seconds after the press."
+    if ($first.HasExited) { Fail "The app ended with exit code $($first.ExitCode) during the download." }
+    Start-Sleep -Seconds 2
+    Save-Picture $window 'after-download.png'
+    $fetched = @(Get-ChildItem (Join-Path $data 'tools') -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^[0-9a-f]{12}$' -and (Test-Path -PathType Leaf (Join-Path $_.FullName 'ffmpeg\ffmpeg.exe')) })
+    if ($fetched.Count -ne 1) {
+        $listed = @(Get-ChildItem (Join-Path $data 'tools') -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        Fail ("The data folder holds no tools\<id>\ffmpeg\ffmpeg.exe after the download (tools\ holds: " +
+            "$(if ($listed) { $listed -join ', ' } else { 'nothing' })).")
+    }
+    $size = (Get-ChildItem $data -Recurse -File | Measure-Object -Property Length -Sum).Sum
+    Write-Host "The data folder holds tools\$($fetched[0].Name)\ffmpeg\ffmpeg.exe; $size bytes in all."
 
     Step 'Start the app a second time'
     $second = Start-Process -FilePath $exe -PassThru

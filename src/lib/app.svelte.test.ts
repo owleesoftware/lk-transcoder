@@ -87,6 +87,7 @@ function fake(
 		},
 		cancelFetchTools: async () => {
 			calls.push('cancelFetchTools');
+			return true;
 		},
 		setToolsDirs: async (ffmpegDir, vipsDir) => {
 			calls.push(`setToolsDirs ${ffmpegDir} ${vipsDir}`);
@@ -362,6 +363,40 @@ describe('tools_state', () => {
 			expect(app.dirText('vipsDir')).toBe('');
 			expect(app.dirsMessage).toBe(sentence);
 		}
+	});
+
+	test('a command that fails unexpectedly says the download failed, until it is asked again', async () => {
+		const MISSING = { state: 'missing', reason: null, name: null, bytes: 1 };
+		const f = fake(toolsView(MISSING), null, async () => null, null, null, 'failed');
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.toolsMessage).toBe('');
+		await app.fetchTools();
+		expect(app.toolsMessage).toBe('The download failed. Check the connection and try again.');
+		expect(app.toolsBusy).toBe(false);
+		// A download that shows progress after all: the sentence goes.
+		f.sendView(toolsView({ state: 'downloading', done: 0, total: 1 }));
+		expect(app.toolsMessage).toBe('');
+
+		// A cancel that fails says so too.
+		f.sendView(toolsView(MISSING));
+		const cancelling = fake(toolsView(MISSING));
+		cancelling.backend.cancelFetchTools = async () => false;
+		const other = new AppState(cancelling.backend);
+		await other.init();
+		await other.cancelFetchTools();
+		expect(other.toolsMessage).toBe('The download failed. Check the connection and try again.');
+	});
+
+	test('a folder picker that fails says the setting could not be saved', async () => {
+		const f = fake(toolsView({ state: 'missing', reason: null, name: null, bytes: 1 }));
+		f.backend.chooseFolder = async () => {
+			throw 'Command choose_folder not allowed';
+		};
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.chooseFolder('vipsDir');
+		expect(app.dirsMessage).toBe('The setting could not be saved. Try again.');
 	});
 
 	test('a folder picker closed without a choice saves nothing', async () => {

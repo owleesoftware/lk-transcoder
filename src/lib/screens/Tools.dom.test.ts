@@ -34,6 +34,7 @@ function open(state: object) {
 		},
 		cancelFetchTools: async () => {
 			calls.push('cancelFetchTools');
+			return true;
 		},
 		setToolsDirs: async (ffmpegDir: string | null, vipsDir: string | null) => {
 			calls.push(`setToolsDirs ${ffmpegDir} ${vipsDir}`);
