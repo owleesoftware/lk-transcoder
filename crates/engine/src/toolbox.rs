@@ -17,6 +17,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -328,6 +329,28 @@ pub async fn fetch(
     .await
 }
 
+/// A rename of a folder: `std::fs::rename`, or the tests' own.
+pub type Rename = dyn Fn(&Path, &Path) -> std::io::Result<()> + Send + Sync;
+
+/// How a finished folder is put in place: the rename, tried `tries` times
+/// `wait` apart while it fails. The tests give a rename that fails.
+#[derive(Clone)]
+pub struct Renames {
+    pub rename: Arc<Rename>,
+    pub tries: u32,
+    pub wait: Duration,
+}
+
+impl Default for Renames {
+    fn default() -> Renames {
+        Renames {
+            rename: Arc::new(|from: &Path, to: &Path| std::fs::rename(from, to)),
+            tries: RENAME_TRIES,
+            wait: RENAME_WAIT,
+        }
+    }
+}
+
 /// `fetch` of these pins, with these waits: the tests give their own.
 ///
 /// When every pin wanted is ready (listed in `ready.json` with the same
@@ -349,15 +372,49 @@ pub async fn fetch_from(
     cancel: &CancellationToken,
     pacing: &Pacing,
 ) -> Result<(), FetchError> {
+    fetch_with(
+        pins,
+        data_dir,
+        own,
+        fresh,
+        host,
+        version,
+        progress,
+        cancel,
+        pacing,
+        &Renames::default(),
+    )
+    .await
+}
+
+/// `fetch_from`, with these renames: the tests give their own.
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_with(
+    pins: &[Pin],
+    data_dir: &Path,
+    own: &Own,
+    fresh: bool,
+    host: &dyn Host,
+    version: &str,
+    progress: &(dyn Fn(u64, u64) + Sync),
+    cancel: &CancellationToken,
+    pacing: &Pacing,
+    renames: &Renames,
+) -> Result<(), FetchError> {
     if cancel.is_cancelled() {
         return Err(FetchError::Cancelled);
     }
     let tools_dir = data_dir.join(TOOLS);
     let id = lock_id();
     let home = tools_dir.join(&id);
+    recover_earlier(&home);
     let wanted = wanted(pins, own);
     if !fresh && is_ready(&home, &wanted) {
         remove_others(&tools_dir, &id);
+        return Ok(());
+    }
+    // Both tools are folders of one's own: there is nothing to download.
+    if wanted.is_empty() {
         return Ok(());
     }
     for pin in &wanted {
@@ -391,6 +448,7 @@ pub async fn fetch_from(
                 shown: AtomicU64::new(0),
                 cancel,
                 pacing,
+                renames,
             };
             fetching.run(version).await
         }
@@ -409,6 +467,29 @@ pub async fn fetch_from(
             let _ = std::fs::remove_dir(&tools_dir);
             Err(error)
         }
+    }
+}
+
+/// Where the folder in place waits while a new one takes its place:
+/// `<lock id>.earlier`, beside it and outside the part folder, so that a
+/// failed fetch's clean-up never removes it.
+fn earlier_of(home: &Path) -> PathBuf {
+    let mut name = home.file_name().unwrap_or_default().to_owned();
+    name.push(".earlier");
+    home.with_file_name(name)
+}
+
+/// An earlier folder left aside by a fetch whose renames all failed: put
+/// back when nothing is in its place (the next fetch then finds it ready,
+/// or replaces it as any folder in place), else removed, being stale.
+/// Called under the data folder's lock.
+fn recover_earlier(home: &Path) {
+    let earlier = earlier_of(home);
+    if !earlier.exists() {
+        return;
+    }
+    if home.exists() || std::fs::rename(&earlier, home).is_err() {
+        let _ = std::fs::remove_dir_all(&earlier);
     }
 }
 
@@ -463,10 +544,12 @@ fn loopback(url: &url::Url) -> bool {
     }
 }
 
-/// `std::fs::rename`, tried again for up to `RENAME_TRIES` times
-/// `RENAME_WAIT` (about five seconds) while it fails. A cancel, before a try
-/// or during a wait, ends it at once with no further try.
-async fn rename_patiently(
+/// `renames.rename`, tried again for up to `renames.tries` times
+/// `renames.wait` (by default `std::fs::rename`, 20 times 250 milliseconds,
+/// about five seconds) while it fails. A cancel, before a try or during a
+/// wait, ends it at once with no further try.
+async fn rename_with(
+    renames: &Renames,
     from: &Path,
     to: &Path,
     cancel: &CancellationToken,
@@ -476,21 +559,21 @@ async fn rename_patiently(
         if cancel.is_cancelled() {
             return Err(RenameFailed::Cancelled);
         }
-        match std::fs::rename(from, to) {
+        match (renames.rename)(from, to) {
             Ok(()) => return Ok(()),
-            Err(_) if tries >= RENAME_TRIES => return Err(RenameFailed::Failed),
+            Err(_) if tries >= renames.tries => return Err(RenameFailed::Failed),
             Err(_) => {
                 tries += 1;
                 tokio::select! {
                     () = cancel.cancelled() => return Err(RenameFailed::Cancelled),
-                    () = tokio::time::sleep(RENAME_WAIT) => {}
+                    () = tokio::time::sleep(renames.wait) => {}
                 }
             }
         }
     }
 }
 
-/// Why `rename_patiently` gave up.
+/// Why `rename_with` gave up.
 #[derive(Debug)]
 enum RenameFailed {
     /// Every try failed.
@@ -614,6 +697,7 @@ struct Fetching<'a> {
     shown: AtomicU64,
     cancel: &'a CancellationToken,
     pacing: &'a Pacing,
+    renames: &'a Renames,
 }
 
 impl Fetching<'_> {
@@ -690,17 +774,21 @@ impl Fetching<'_> {
         .await?;
 
         // One rename makes the finished folder visible; a folder of the same
-        // name already there (its `ready.json` did not match) is first moved
-        // into the part folder, and goes with it. Each rename is tried for
-        // some seconds. When one still fails, the error is the answer and the
-        // part folder, with the archives downloaded and the files unpacked, is
-        // removed by the caller: the next fetch downloads them again, as no
-        // download is resumed. That is accepted because it is rare (a folder
-        // held for longer than the tries) and leaves no half-trusted state
-        // behind; the earlier folder is put back when it was moved.
-        let earlier = self.part.join("earlier");
+        // name already there (its `ready.json` did not match, or the fetch
+        // is fresh) is first moved aside to `<lock id>.earlier`, outside the
+        // part folder, and removed with the other folders once the new one
+        // is in place. Each rename is tried for some seconds. When one still
+        // fails, the error is the answer and the part folder, with the
+        // archives downloaded and the files unpacked, is removed by the
+        // caller: the next fetch downloads them again, as no download is
+        // resumed. That is accepted because it is rare (a folder held for
+        // longer than the tries) and leaves no half-trusted state behind.
+        // The earlier folder is put back when it was moved; when that fails
+        // too it stays aside, never removed with the part folder, and the
+        // next fetch puts it back (`recover_earlier`).
+        let earlier = earlier_of(self.home);
         let moved = if self.home.exists() {
-            match rename_patiently(self.home, &earlier, self.cancel).await {
+            match rename_with(self.renames, self.home, &earlier, self.cancel).await {
                 Ok(()) => true,
                 Err(RenameFailed::Cancelled) => return Err(FetchError::Cancelled),
                 Err(RenameFailed::Failed) => {
@@ -712,10 +800,11 @@ impl Fetching<'_> {
         } else {
             false
         };
-        if let Err(failed) = rename_patiently(&tree, self.home, self.cancel).await {
+        if let Err(failed) = rename_with(self.renames, &tree, self.home, self.cancel).await {
             // Put back whatever the cancel: it is the folder the app had.
             if moved {
-                let _ = rename_patiently(&earlier, self.home, &CancellationToken::new()).await;
+                let _ =
+                    rename_with(self.renames, &earlier, self.home, &CancellationToken::new()).await;
             }
             return Err(match failed {
                 RenameFailed::Cancelled => FetchError::Cancelled,
@@ -1222,14 +1311,23 @@ mod tests {
             std::fs::create_dir(&later).unwrap();
         });
         let cancel = CancellationToken::new();
-        assert!(rename_patiently(&from, &to, &cancel).await.is_ok());
+        assert!(
+            rename_with(&Renames::default(), &from, &to, &cancel)
+                .await
+                .is_ok()
+        );
         made.await.unwrap();
         assert!(to.is_dir());
 
         // One that never can fails once its tries are spent.
         let started = std::time::Instant::now();
-        let never =
-            rename_patiently(&dir.path().join("none"), &dir.path().join("x"), &cancel).await;
+        let never = rename_with(
+            &Renames::default(),
+            &dir.path().join("none"),
+            &dir.path().join("x"),
+            &cancel,
+        )
+        .await;
         assert!(matches!(never, Err(RenameFailed::Failed)));
         assert!(started.elapsed() >= RENAME_WAIT * (RENAME_TRIES - 1));
     }
@@ -1252,7 +1350,7 @@ mod tests {
             std::fs::create_dir(&later).unwrap();
         });
         let started = std::time::Instant::now();
-        let renamed = rename_patiently(&from, &to, &cancel).await;
+        let renamed = rename_with(&Renames::default(), &from, &to, &cancel).await;
         assert!(
             matches!(renamed, Err(RenameFailed::Cancelled)),
             "{renamed:?}"

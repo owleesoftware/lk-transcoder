@@ -1012,3 +1012,85 @@ async fn a_fresh_fetch_replaces_a_ready_copy_that_does_not_run() {
         .collect();
     assert_eq!(left, [toolbox::lock_id()]);
 }
+
+#[tokio::test]
+async fn a_fresh_fetch_with_nothing_to_download_is_done() {
+    let w = world().await;
+    let mine = tempfile::tempdir().unwrap();
+    let own = Own {
+        ffmpeg_dir: Some(mine.path().join("ffmpeg")),
+        vips_dir: Some(mine.path().join("vips")),
+    };
+    // Both tools are folders of one's own: nothing is asked, fresh or not.
+    assert_eq!(w.fetch_fresh(&own, true, &roomy()).await, Ok(()));
+    assert_eq!(w.fetch_fresh(&own, false, &roomy()).await, Ok(()));
+    assert!(w.paths_asked().await.is_empty());
+}
+
+#[tokio::test]
+async fn the_earlier_copy_is_kept_when_a_rename_fails_twice() {
+    let w = world().await;
+    let id = toolbox::lock_id();
+    let home = w.tools_dir().join(&id);
+    assert_eq!(w.fetch(&Own::default(), &roomy()).await, Ok(()));
+    let files = tree(&home);
+
+    // Download again: the earlier copy is moved aside, and then neither the
+    // new folder nor the earlier one can be renamed into place.
+    let renames = toolbox::Renames {
+        rename: Arc::new(|from: &Path, to: &Path| {
+            let into_home =
+                to.file_name().and_then(|n| n.to_str()) == Some(toolbox::lock_id().as_str());
+            if into_home {
+                Err(std::io::Error::other("held"))
+            } else {
+                std::fs::rename(from, to)
+            }
+        }),
+        tries: 2,
+        wait: Duration::from_millis(10),
+    };
+    let failed = toolbox::fetch_with(
+        &w.pins,
+        w.data(),
+        &Own::default(),
+        true,
+        &roomy(),
+        VERSION,
+        &|_, _| {},
+        &CancellationToken::new(),
+        &pacing(),
+        &renames,
+    )
+    .await;
+    assert_eq!(
+        failed,
+        Err(FetchError::Unpack(
+            "The tools cannot be put in place".into()
+        ))
+    );
+    assert!(!home.exists());
+    // The earlier copy is still on the disk, whole, beside the tools' folder
+    // of this lock: the part folder went, and did not take it.
+    let kept: Vec<String> = std::fs::read_dir(w.tools_dir())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(kept, [format!("{id}.earlier")]);
+    assert_eq!(tree(&w.tools_dir().join(format!("{id}.earlier"))), files);
+
+    // The next fetch puts it back and, as it is ready, asks for nothing.
+    let asked = w.paths_asked().await.len();
+    assert_eq!(w.fetch(&Own::default(), &roomy()).await, Ok(()));
+    assert_eq!(tree(&home), files);
+    assert_eq!(w.paths_asked().await.len(), asked);
+    assert!(!w.tools_dir().join(format!("{id}.earlier")).exists());
+
+    // An earlier copy beside a folder in place is stale, and is cleared.
+    let stale = w.tools_dir().join(format!("{id}.earlier"));
+    std::fs::create_dir_all(stale.join("ffmpeg")).unwrap();
+    std::fs::write(stale.join("ffmpeg/ffmpeg.exe"), b"old").unwrap();
+    assert_eq!(w.fetch(&Own::default(), &roomy()).await, Ok(()));
+    assert!(!stale.exists());
+    assert_eq!(tree(&home), files);
+}

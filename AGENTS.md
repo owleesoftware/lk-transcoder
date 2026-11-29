@@ -421,8 +421,14 @@ goes however the job ends. A job of a kind the app does not know is still
   archive whose SHA-256 differs is deleted and never unpacked; unpacking
   writes only the files the lock names (a path that leaves the folder, is
   absolute or has a name Windows reserves refuses the archive), into
-  `<lock id>.part/`, which becomes the folder by one rename. Once a new
-  folder is ready, the folders of earlier pins are removed. "Works" means
+  `<lock id>.part/`, which becomes the folder by one rename. A folder in
+  place is first moved aside to `<lock id>.earlier` (outside the part
+  folder); when the new folder cannot be renamed in and the earlier one
+  cannot be put back either, it stays aside, and the next fetch puts it
+  back before anything else (or removes it, when a folder is in place by
+  then). Once a new folder is ready, the folders of earlier pins are
+  removed. A fetch with nothing to download (both tools are folders of
+  one's own) answers at once. "Works" means
   `ffmpeg -version`, `ffprobe -version`, `vips --version` and
   `vipsheader --version` each exit 0 and `ffmpeg -hide_banner -encoders`
   lists `libx264` and `libx265`.
