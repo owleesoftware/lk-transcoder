@@ -79,6 +79,8 @@ struct Stream {
     width: Option<u64>,
     height: Option<u64>,
     pix_fmt: Option<String>,
+    /// `<width>:<height>` of one pixel; `0:1` when unknown.
+    sample_aspect_ratio: Option<String>,
     /// As the format's.
     duration: Option<String>,
     color_range: Option<String>,
@@ -127,6 +129,20 @@ impl Stream {
         self.side_data_list
             .iter()
             .find(|d| d.side_data_type.as_deref() == Some(kind))
+    }
+}
+
+/// None when a sample aspect ratio is square (`1:1`, or `0:1`, unknown);
+/// otherwise the ratio as a refusal names it.
+fn not_square(ratio: &str) -> Option<String> {
+    let numbers = ratio
+        .split_once(':')
+        .and_then(|(w, h)| Some((w.parse::<u64>().ok()?, h.parse::<u64>().ok()?)));
+    match numbers {
+        Some((0, _)) => None,
+        Some((w, h)) if w == h => None,
+        Some((w, h)) => Some(format!("{w}:{h}")),
+        None => Some(quoted(ratio)),
     }
 }
 
@@ -221,9 +237,10 @@ fn seconds(value: Option<&str>) -> Option<f64> {
         .filter(|d| d.is_finite() && *d > 0.0)
 }
 
+/// A side of at least 2: a side of 1 could only be enlarged to an even one.
 fn side(value: Option<u64>) -> Result<u32, JobError> {
     value
-        .filter(|v| (1..=MAX_SIDE).contains(v))
+        .filter(|v| (2..=MAX_SIDE).contains(v))
         .map(|v| v as u32)
         .ok_or_else(unreadable)
 }
@@ -272,6 +289,9 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
     if !matches!(pixel_format, "yuv420p" | "yuvj420p") {
         return refuse(format!("Pixel format {}", quoted(pixel_format)));
     }
+    if let Some(ratio) = video.sample_aspect_ratio.as_deref().and_then(not_square) {
+        return refuse(format!("Pixels that are not square ({ratio})"));
+    }
     let audio: Vec<&Stream> = answer.streams.iter().filter(|s| s.is("audio")).collect();
     if audio.len() > 1 {
         return refuse(format!("{} audio streams", audio.len()));
@@ -313,7 +333,7 @@ fn input_arg(path: &Path) -> OsString {
 /// that no tag of the file (which may be megabytes) makes the answer longer
 /// than what `run` keeps.
 const ENTRIES: &str = "format=format_name,duration\
-    :stream=codec_type,codec_name,width,height,pix_fmt,duration,\
+    :stream=codec_type,codec_name,width,height,pix_fmt,sample_aspect_ratio,duration,\
     color_range,color_primaries,color_transfer,color_space\
     :stream_disposition=attached_pic\
     :stream_tags=rotate\
@@ -390,7 +410,9 @@ fn push(args: &mut Vec<OsString>, words: &[&str]) {
     args.extend(words.iter().map(OsString::from));
 }
 
-/// Every argument of one encode, the program's name left out. The pixels are
+/// Every argument of one encode, the program's name left out. `0:V:0` is the
+/// first video stream that is not a cover picture, as the probe reads it
+/// (`0:v:0` would take a cover listed first). The pixels are
 /// left as stored (`-noautorotate`) and the source's display matrix goes with
 /// the stream; every frame keeps its time; the audio is copied; the
 /// container's tags are kept; data streams, subtitles and chapters are
@@ -416,7 +438,7 @@ pub fn encode_args(
         &mut args,
         &[
             "-map",
-            "0:v:0",
+            "0:V:0",
             "-map",
             "0:a:0?",
             "-dn",

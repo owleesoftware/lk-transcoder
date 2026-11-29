@@ -4,7 +4,7 @@ mod support;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use clips::{
@@ -111,7 +111,7 @@ fn encode_args_table() {
         out,
     ));
     let expected = "-hide_banner -nostdin -y -noautorotate -i /data/cache/3f2a9c \
-        -map 0:v:0 -map 0:a:0? -dn -sn -map_chapters -1 -map_metadata 0 \
+        -map 0:V:0 -map 0:a:0? -dn -sn -map_chapters -1 -map_metadata 0 \
         -c:v libx264 -preset medium -crf 27 -pix_fmt yuv420p \
         -fps_mode passthrough -enc_time_base demux -c:a copy \
         -movflags +faststart+use_metadata_tags -write_tmcd 0 \
@@ -335,14 +335,18 @@ fn audio_packets(file: &Path) -> String {
 }
 
 /// The time of each video packet, in order of presentation.
+/// The time of each displayed frame of the first real video stream, from
+/// the first: the muxer moves a result's start to zero, so the times relative
+/// to the first frame are what is kept, not the absolute start. A packet an
+/// edit list hides is not a displayed frame.
 fn frame_times(file: &Path) -> Vec<f64> {
-    let mut times: Vec<f64> = run_ffprobe(&[
+    let times: Vec<f64> = run_ffprobe(&[
         "-v",
         "error",
         "-select_streams",
-        "v:0",
+        "V:0",
         "-show_entries",
-        "packet=pts_time",
+        "frame=best_effort_timestamp_time",
         "-of",
         "csv=p=0",
         file.to_str().unwrap(),
@@ -350,8 +354,8 @@ fn frame_times(file: &Path) -> Vec<f64> {
     .lines()
     .map(|line| line.trim().parse().expect("a time"))
     .collect();
-    times.sort_by(f64::total_cmp);
-    times
+    let first = times.first().copied().unwrap_or(0.0);
+    times.iter().map(|t| t - first).collect()
 }
 
 #[tokio::test]
@@ -461,13 +465,32 @@ async fn a_mirrored_clip_keeps_its_matrix() {
 #[tokio::test]
 async fn frame_times_survive() {
     let clips = Clips::new();
-    let source = clips.uneven_frames();
-    let outcome = make(&clips, &source, &settings(1920, 1080, Codec::H264)).await;
-    let (before, after) = (frame_times(&source), frame_times(&result_of(&outcome).path));
-    assert_eq!(before.len(), after.len(), "{before:?}\n{after:?}");
-    for (b, a) in before.iter().zip(&after) {
-        assert!((b - a).abs() < 0.001, "{before:?}\n{after:?}");
+    // 30 then 15 frames a second; and a stream copy cut from the middle, whose
+    // edit list hides its first 15 packets.
+    for (source, frames) in [(clips.uneven_frames(), 45), (clips.trimmed(), 75)] {
+        let outcome = make(&clips, &source, &settings(1920, 1080, Codec::H264)).await;
+        let (before, after) = (frame_times(&source), frame_times(&result_of(&outcome).path));
+        assert_eq!(before.len(), frames, "{source:?}: {before:?}");
+        assert_eq!(after.len(), frames, "{source:?}: {after:?}");
+        for (b, a) in before.iter().zip(&after) {
+            assert!((b - a).abs() < 0.001, "{source:?}:\n{before:?}\n{after:?}");
+        }
     }
+}
+
+#[tokio::test]
+async fn a_cover_picture_first_is_not_the_video() {
+    let clips = Clips::new();
+    let source = clips.cover_first();
+    let outcome = make(&clips, &source, &settings(320, 320, Codec::H264)).await;
+    let made = result_of(&outcome);
+    let probed = probe(&made.path);
+    let stream = video(&probed);
+    assert_eq!(stream["codec_name"], "h264");
+    assert_eq!(sides(&stream), (320, 180));
+    assert_eq!(stream["disposition"]["attached_pic"], 0);
+    assert_eq!(frame_times(&made.path).len(), 60);
+    assert_eq!(streams(&probed, "audio").len(), 1, "{probed}");
 }
 
 #[tokio::test]
@@ -672,27 +695,30 @@ async fn cancel_kills_the_encode() {
     let work = clips.dir().join("work");
     std::fs::create_dir(&work).expect("the work directory");
     let cancel = CancellationToken::new();
-    let fire = cancel.clone();
-    let fired = Arc::new(Mutex::new(None));
-    let at = fired.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        *at.lock().unwrap() = Some(Instant::now());
-        fire.cancel();
-    });
+    // Fired at the encode's first progress above zero, so that the encode
+    // itself is what is killed, not the probe before it.
+    let fired: Mutex<Option<(Instant, f32)>> = Mutex::new(None);
+    let on_progress = |share: f32| {
+        let mut fired = fired.lock().unwrap();
+        if share > 0.0 && fired.is_none() {
+            *fired = Some((Instant::now(), share));
+            cancel.cancel();
+        }
+    };
     let result = make_video(
         &clips::tools(),
         &source,
         &settings(1920, 1080, Codec::Hevc),
         None,
         &work,
-        &|_| {},
+        &on_progress,
         &cancel,
     )
     .await;
     let ended = Instant::now();
     assert!(matches!(result, Err(JobError::Cancelled)), "{result:?}");
-    let fired = fired.lock().unwrap().expect("the cancel fired");
+    let (fired, share) = fired.lock().unwrap().expect("the cancel fired");
+    assert!(share < 1.0, "fired only at the end: {share}");
     assert!(
         ended - fired < Duration::from_secs(1),
         "{:?}",

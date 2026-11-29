@@ -306,7 +306,15 @@ root: this repository is public and its build must never read a workspace's
   `heif-compression` on anything but HEIF); a PNG or JPEG without the tag
   still answers `orientation` 1.
 - FFmpeg 9.1 takes every argument of the video encode as the plan wrote it
-  (`encode_args` in `crates/engine/src/video.rs`). What it does with them:
+  (`encode_args` in `crates/engine/src/video.rs`) but one: `-map 0:v:0`
+  counts a cover picture as a video stream, and a cover listed first (its
+  `udta` box ahead of the tracks) is then mapped and the encode fails, where
+  the probe skips covers; the encode maps `0:V:0`, the first video that is
+  not a cover. The encode keeps each displayed frame's time relative to the
+  first frame, and the step between the video and the audio; the muxer moves
+  the start to zero, so the absolute start is not kept, and packets an edit
+  list hides are not encoded (the tests compare displayed frames, never
+  packets). What it does with the rest:
   `-noautorotate` leaves the pixels as stored and copies the source's display
   matrix to the result by itself, a mirrored one too, through a `scale`
   filter as well; without it the pixels are turned and the matrix is gone.

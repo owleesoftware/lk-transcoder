@@ -363,6 +363,105 @@ impl Clips {
         out
     }
 
+    /// H.264 whose pixels are a third wider than tall (a sample aspect ratio
+    /// of 4:3), no audio.
+    pub fn non_square(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(words(&["-vf", "setsar=4/3"]));
+        args.extend(words(&X264));
+        let out = self.make("mp4", args);
+        check(&probe(&out), &out, "video", "sample_aspect_ratio", "4:3");
+        out
+    }
+
+    /// The base with a cover picture that ffprobe lists first, as stream 0,
+    /// ahead of the H.264 and the AAC. FFmpeg writes the cover in the `udta`
+    /// box after the tracks, where it is listed last, so the boxes of `moov`
+    /// are put in the order `mvhd`, `udta`, the rest. `moov` keeps its size,
+    /// so no offset into `mdat` moves.
+    pub fn cover_first(&self) -> PathBuf {
+        let cover = self.jpeg();
+        let base = self.base();
+        let covered = self.name("mp4");
+        ffmpeg(
+            &words(&[
+                "-i",
+                s(&cover),
+                "-i",
+                s(&base),
+                "-map",
+                "0",
+                "-map",
+                "1:v",
+                "-map",
+                "1:a",
+                "-c",
+                "copy",
+                "-disposition:v:0",
+                "attached_pic",
+            ]),
+            &covered,
+        );
+        let mut bytes = std::fs::read(&covered).expect("the clip");
+        let (moov, moov_size) = boxes(&bytes, 0, bytes.len())
+            .into_iter()
+            .find(|b| &b.0 == b"moov")
+            .map(|b| (b.1, b.2))
+            .expect("a moov box");
+        let children = boxes(&bytes, moov + 8, moov + moov_size);
+        let rank = |kind: &[u8; 4]| match kind {
+            b"mvhd" => 0,
+            b"udta" => 1,
+            _ => 2,
+        };
+        let mut ordered = children.clone();
+        ordered.sort_by_key(|b| rank(&b.0));
+        let body: Vec<u8> = ordered
+            .iter()
+            .flat_map(|b| bytes[b.1..b.1 + b.2].to_vec())
+            .collect();
+        bytes.splice(moov + 8..moov + moov_size, body);
+        let out = self.name("mp4");
+        std::fs::write(&out, &bytes).expect("written");
+        let probed = probe(&out);
+        let first = &probed["streams"][0];
+        assert_eq!(first["disposition"]["attached_pic"], 1, "{out:?}");
+        assert_eq!(probed["streams"][1]["codec_name"], "h264", "{out:?}");
+        out
+    }
+
+    /// The last 2.5 seconds of a 4-second H.264 with AAC, cut with a stream
+    /// copy from 1.5 seconds in: the copy starts at the key frame before, at
+    /// 1 second, and an edit list hides the first half second, so 15 of its
+    /// packets are never displayed.
+    pub fn trimmed(&self) -> PathBuf {
+        let mut args = lavfi("testsrc2=size=640x360:rate=30:duration=4");
+        args.extend(lavfi("sine=frequency=440:sample_rate=48000:duration=4"));
+        args.extend(words(&X264));
+        args.extend(words(&["-g", "30", "-c:a", "aac"]));
+        let long = self.make("mp4", args);
+        let out = self.name("mp4");
+        ffmpeg(&words(&["-ss", "1.5", "-i", s(&long), "-c", "copy"]), &out);
+        let count = |entry: &str| {
+            run_ffprobe(&[
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                entry,
+                "-of",
+                "csv=p=0",
+                s(&out),
+            ])
+            .lines()
+            .count()
+        };
+        assert_eq!(count("packet=pts_time"), 90, "{out:?}");
+        assert_eq!(count("frame=best_effort_timestamp_time"), 75, "{out:?}");
+        out
+    }
+
     /// H.264 whose first second is at 30 frames a second and the next at 15:
     /// 45 frames, each kept at its own time.
     pub fn uneven_frames(&self) -> PathBuf {
@@ -500,6 +599,23 @@ fn ffmpeg(args: &[String], out: &Path) {
         "ffmpeg {args:?}: {}",
         String::from_utf8_lossy(&ran.stderr)
     );
+}
+
+/// The boxes of an MP4 between `start` and `end`: each one's type, offset
+/// and size (32-bit sizes only, as FFmpeg writes a small file).
+fn boxes(bytes: &[u8], start: usize, end: usize) -> Vec<([u8; 4], usize, usize)> {
+    let mut found = Vec::new();
+    let mut at = start;
+    while at + 8 <= end {
+        let size = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        assert!(
+            size >= 8 && at + size <= end,
+            "a box of size {size} at {at}"
+        );
+        found.push((bytes[at + 4..at + 8].try_into().unwrap(), at, size));
+        at += size;
+    }
+    found
 }
 
 /// The container's duration in seconds.

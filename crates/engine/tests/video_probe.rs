@@ -185,8 +185,11 @@ fn read_probe_table() {
     );
 
     // Numbers out of bounds, or not numbers, are not a video.
-    let broken: [fn(&mut serde_json::Value); 9] = [
+    let broken: [fn(&mut serde_json::Value); 11] = [
         |v| v["streams"][0]["width"] = 0.into(),
+        // A side under 2 cannot be encoded at an even size without enlarging.
+        |v| v["streams"][0]["width"] = 1.into(),
+        |v| v["streams"][0]["height"] = 1.into(),
         |v| v["streams"][0]["height"] = 65536.into(),
         |v| v["streams"][0]["width"] = "640".into(),
         |v| v["streams"][0]["width"] = (-640).into(),
@@ -231,6 +234,39 @@ fn read_probe_table() {
     assert_eq!(refusal(read_probe(&twelve)), "12-bit video");
     let semi = plain_with(|v| v["streams"][0]["pix_fmt"] = "p010le".into());
     assert_eq!(refusal(read_probe(&semi)), "10-bit video");
+
+    // Pixels that are not square: the limits are measured on stored pixels.
+    // Absent, 1:1 and 0:1 (unknown) are square.
+    let sar = |ratio: &str| plain_with(|v| v["streams"][0]["sample_aspect_ratio"] = ratio.into());
+    for square in ["1:1", "0:1", "3:3"] {
+        assert_eq!(read_probe(&sar(square)).unwrap().width, 640, "{square}");
+    }
+    assert_eq!(
+        refusal(read_probe(&sar("4:3"))),
+        "Pixels that are not square (4:3)"
+    );
+    assert_eq!(
+        refusal(read_probe(&sar("4:3\n<b>/C:\\x"))),
+        "Pixels that are not square (43bCx)"
+    );
+    assert_eq!(
+        refusal(read_probe(&sar(&format!("{}:1", "9".repeat(60))))),
+        format!("Pixels that are not square ({})", "9".repeat(40))
+    );
+    // After the pixel format, before the audio.
+    let both = plain_with(|v| {
+        v["streams"][0]["pix_fmt"] = "yuv422p".into();
+        v["streams"][0]["sample_aspect_ratio"] = "4:3".into();
+    });
+    assert_eq!(refusal(read_probe(&both)), "Pixel format yuv422p");
+    let with_opus = plain_with(|v| {
+        v["streams"][0]["sample_aspect_ratio"] = "4:3".into();
+        v["streams"][1]["codec_name"] = "opus".into();
+    });
+    assert_eq!(
+        refusal(read_probe(&with_opus)),
+        "Pixels that are not square (4:3)"
+    );
 }
 
 #[test]
@@ -279,6 +315,7 @@ async fn refusals_name_what_was_found() {
         ),
         (clips.rotated(45), "Rotation 45 degrees"),
         (clips.jpeg(), "Not an MP4 or MOV file (jpeg_pipe)"),
+        (clips.non_square(), "Pixels that are not square (4:3)"),
         (clips.file("empty.mp4", b""), UNREADABLE),
     ];
     for (file, detail) in refused {
