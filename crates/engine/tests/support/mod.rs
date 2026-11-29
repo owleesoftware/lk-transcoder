@@ -140,8 +140,7 @@ impl Pictures {
             "60",
         ]);
         let three = self.name("v");
-        let bands = format!("{} {} {}", s(&one), s(&one), s(&one));
-        vips(&["bandjoin", &bands, s(&three)]);
+        vips(&["bandjoin", &image_list(&[&one, &one, &one]), s(&three)]);
         let bytes = self.name("v");
         vips(&["cast", s(&three), s(&bytes), "uchar"]);
         let out = self.name("v");
@@ -208,7 +207,7 @@ impl Pictures {
             &(w / 2).to_string(),
         ]);
         let out = self.name("png");
-        vips(&["bandjoin", &format!("{} {}", s(&rgb), s(&alpha)), s(&out)]);
+        vips(&["bandjoin", &image_list(&[&rgb, &alpha]), s(&out)]);
         out
     }
 
@@ -314,6 +313,17 @@ fn crc32(bytes: &[u8]) -> u32 {
 
 fn s(path: &Path) -> &str {
     path.to_str().expect("a temporary path in UTF-8")
+}
+
+/// An image-array argument of `vips`: the paths in one string, split at the
+/// spaces. libvips reads `\` in it as an escape, so a Windows path is
+/// written with `/`, which Windows takes as well.
+fn image_list(paths: &[&Path]) -> String {
+    paths
+        .iter()
+        .map(|path| s(path).replace('\\', "/"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn vips(args: &[&str]) {

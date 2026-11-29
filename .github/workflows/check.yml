@@ -59,7 +59,7 @@ jobs:
       - name: cargo test with the bundled tools
         env:
           LK_TRANSCODER_TOOLS: ${{ github.workspace }}\src-tauri\tools
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
       - run: bun run check
 

@@ -63,7 +63,7 @@ jobs:
       - name: Test the engine with the bundled tools
         env:
           LK_TRANSCODER_TOOLS: ${{ github.workspace }}\src-tauri\tools
-        run: cargo test -p lk-transcoder-engine --locked
+        run: cargo test -p lk-transcoder-engine --locked --no-fail-fast
 
       - name: Build, sign and publish
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
