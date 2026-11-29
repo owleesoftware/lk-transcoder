@@ -51,6 +51,42 @@ pub struct Config {
     pub tools: Tools,
     /// 5 seconds outside tests.
     pub check_in_every: Duration,
+    /// Asked before each check-in.
+    pub tools_present: ToolsPresent,
+}
+
+/// Whether the tools are all there, which the app answers (from
+/// `toolbox::present`, a look at the files that runs no tool). It is asked
+/// before each check-in: while it says no, no check-in is made and it is
+/// asked again after `check_in_every`.
+#[derive(Clone)]
+pub struct ToolsPresent(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl ToolsPresent {
+    pub fn new(present: impl Fn() -> bool + Send + Sync + 'static) -> ToolsPresent {
+        ToolsPresent(Arc::new(present))
+    }
+
+    /// Always yes: tools the app does not watch (the tests' own).
+    pub fn always() -> ToolsPresent {
+        ToolsPresent::new(|| true)
+    }
+
+    fn ask(&self) -> bool {
+        (self.0)()
+    }
+}
+
+impl Default for ToolsPresent {
+    fn default() -> ToolsPresent {
+        ToolsPresent::always()
+    }
+}
+
+impl std::fmt::Debug for ToolsPresent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ToolsPresent")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -94,6 +130,9 @@ pub struct Status {
     /// The limits of this device, as kept in `settings.json`; a value that
     /// is absent is no limit.
     pub limits: Limits,
+    /// The tools were not all there before the last check-in due, which was
+    /// not made: no work is asked for until they are back.
+    pub tools_missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -241,7 +280,10 @@ const LOCK_PATIENCE: Duration = Duration::from_secs(1);
 /// Unix in general) a child process that this process is starting right then
 /// holds a copy of its open files until the child's program runs. So a lock
 /// that is taken is tried again for up to a second.
-fn lock_data_dir(data_dir: &Path) -> Result<std::fs::File, StartError> {
+///
+/// The engine takes it as it starts; the app takes it itself for the fetch of
+/// the tools (`toolbox::fetch`), which runs while no engine does.
+pub fn lock_data_dir(data_dir: &Path) -> Result<std::fs::File, StartError> {
     std::fs::create_dir_all(data_dir).map_err(StartError::Unusable)?;
     let file = std::fs::File::options()
         .read(true)
@@ -304,6 +346,7 @@ impl Engine {
             gpu_given_up: false,
             force_software: kept.force_software,
             limits: kept.limits,
+            tools_missing: false,
         };
         let (status_tx, status_rx) = watch::channel(status);
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
@@ -331,6 +374,7 @@ impl Engine {
             waits: tuning.waits,
             gpu_search: tuning.gpu,
             every: config.check_in_every,
+            tools_present: config.tools_present,
             app_version: config.app_version,
             status: status_tx,
             paused: false,
@@ -503,6 +547,7 @@ struct Loop {
     waits: Waits,
     gpu_search: GpuSearch,
     every: Duration,
+    tools_present: ToolsPresent,
     app_version: String,
     status: watch::Sender<Status>,
     paused: bool,
@@ -636,7 +681,15 @@ impl Loop {
                     after_end = None;
                 }
                 () = sleep_until(next_at), if in_flight.is_none() => {
-                    in_flight = Some(self.send_check_in(in_hand.as_ref()));
+                    // Tools that are gone stop the asking for work; the job
+                    // in hand ends as it would have.
+                    if self.tools_present.ask() {
+                        self.publish(|s| s.tools_missing = false);
+                        in_flight = Some(self.send_check_in(in_hand.as_ref()));
+                    } else {
+                        self.publish(|s| s.tools_missing = true);
+                        next_at = Instant::now() + self.every;
+                    }
                 }
                 _ = refresh.tick(), if in_hand.is_some() => self.copy_progress(&mut in_hand),
                 _ = sweeps.tick() => self.sweep(in_hand.as_ref().map(|h| h.job.asset.object_id)),

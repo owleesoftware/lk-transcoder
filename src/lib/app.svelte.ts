@@ -82,6 +82,52 @@ export interface Status {
 	forceSoftware: boolean;
 	/** The limits of the device; one that is absent is no limit. */
 	limits: Partial<Limits>;
+	/** The tools were not all there before the last check-in due, which was not made. */
+	toolsMissing: boolean;
+}
+
+/** Where the tools gate stands. */
+export type ToolsState =
+	| { state: 'checking' }
+	/**
+	 * `reason`: a file of a folder of one's own is not there (`name` is the
+	 * file's name), a tool did not start (`name` is the tool), or FFmpeg lacks
+	 * an encoder (`name` is the encoder); `null` when the download is simply
+	 * not there. `bytes`: what Download would fetch.
+	 */
+	| { state: 'missing'; reason: 'file' | 'tool' | 'encoder' | null; name: string | null; bytes: number }
+	| { state: 'downloading'; done: number; total: number }
+	/** `needs`, with `noSpace`: the bytes the disk must have free. */
+	| { state: 'failed'; reason: 'unreachable' | 'notTheFile' | 'noSpace' | 'unpack'; needs?: number };
+
+export interface Pin {
+	/** `ffmpeg` or `libvips`. */
+	name: string;
+	version: string;
+	licence: string;
+	/** The host and path of its address. */
+	from: string;
+}
+
+/** The two folders of one's own, in the order the screens show them. */
+export const DIR_KEYS = ['ffmpegDir', 'vipsDir'] as const;
+export type DirKey = (typeof DIR_KEYS)[number];
+
+/** The tools: the gate's state, the pins (none with tools the app does not download) and the folders of one's own (`null`: the download). */
+export type ToolsView = (ToolsState | { state: 'ready' }) & {
+	pins: Pin[];
+	ffmpegDir: string | null;
+	vipsDir: string | null;
+};
+
+/** The folder of a pin's tool. */
+export function dirOf(pin: Pin): DirKey {
+	return pin.name === 'ffmpeg' ? 'ffmpegDir' : 'vipsDir';
+}
+
+/** Bytes in decimal megabytes, whole. */
+export function megabytes(n: number): number {
+	return Math.round(n / 1_000_000);
 }
 
 export interface View {
@@ -90,7 +136,12 @@ export interface View {
 	version: string;
 	/** Why Connect is shown, as a word. */
 	notice: string | null;
+	/** Anything but `ready` is shown before Connect or Work. */
+	tools: ToolsView;
 }
+
+/** What the window shows, in this order of precedence. */
+export type Page = 'checking' | 'update' | 'tools' | 'connect' | 'work';
 
 /** The back end's commands and two events. */
 export interface Backend {
@@ -113,6 +164,13 @@ export interface Backend {
 	quit(): Promise<void>;
 	/** The question on close was answered "Keep working". */
 	keepWorking(): Promise<void>;
+	/** Downloads the tools; resolves when the download has ended. */
+	fetchTools(): Promise<void>;
+	cancelFetchTools(): Promise<void>;
+	/** Keeps both folders (`null`: the download); `null` once kept, else the word `folder` or `settings`. */
+	setToolsDirs(ffmpegDir: string | null, vipsDir: string | null): Promise<string | null>;
+	/** The system's folder picker: the folder chosen, or `null`. */
+	chooseFolder(): Promise<string | null>;
 	onView(handler: (view: View) => void): Promise<() => void>;
 	onCloseAsked(handler: () => void): Promise<() => void>;
 }
@@ -149,6 +207,17 @@ export class AppState {
 	#limitDrafts = $state<Partial<Record<LimitKey, string>>>({});
 	/** The fields whose last entry was not a whole number from 1 to 1,000,000. */
 	#limitErrors = $state<Partial<Record<LimitKey, boolean>>>({});
+
+	/** "I have them already" was pressed, open or closed; `null` until then. */
+	#foldersOpen = $state<boolean | null>(null);
+	/** What is typed in a folder field and not yet saved. */
+	#dirDrafts = $state<Partial<Record<DirKey, string>>>({});
+	/** The word the last save of the folders answered. */
+	dirsError = $state<string | null>(null);
+	/** The most of the download shown: the percent never goes back. */
+	#percentShown = 0;
+	/** The bytes the last view said a download fetches. */
+	#toolsBytes = $state(0);
 
 	#backend: Backend;
 	#heard = false;
@@ -194,7 +263,125 @@ export class AppState {
 		}
 		if (view.status?.forceSoftware === this.#forceSoftware) this.#forceSoftware = null;
 		if (view.status && sameLimits(allLimits(view.status.limits), this.#limits)) this.#limits = null;
+		if (view.tools.state === 'missing') this.#toolsBytes = view.tools.bytes;
+		if (view.tools.state === 'downloading') this.#toolsBytes = view.tools.total;
 		this.view = view;
+	}
+
+	/** What the window shows: the update check, then Update required, then the tools, then Connect or Work. */
+	get page(): Page | null {
+		if (this.checking) return 'checking';
+		if (this.required) return 'update';
+		if (!this.view) return null;
+		if (this.view.tools.state !== 'ready') return 'tools';
+		if (this.view.screen === 'work') return this.view.status ? 'work' : null;
+		return 'connect';
+	}
+
+	get tools(): ToolsView | null {
+		return this.view?.tools ?? null;
+	}
+
+	/** The whole percent of the download, at most 100, never less than shown before. */
+	get toolsPercent(): number {
+		const tools = this.tools;
+		if (tools?.state !== 'downloading') {
+			this.#percentShown = 0;
+			return 0;
+		}
+		const now = tools.total > 0 ? Math.min(100, Math.floor((tools.done * 100) / tools.total)) : 100;
+		this.#percentShown = Math.max(this.#percentShown, now);
+		return this.#percentShown;
+	}
+
+	/** What Download fetches, in decimal megabytes; after a failure, what the last download was to fetch. */
+	get toolsMegabytes(): number {
+		const tools = this.tools;
+		if (tools?.state === 'missing') return megabytes(tools.bytes);
+		if (tools?.state === 'downloading') return megabytes(tools.total);
+		return megabytes(this.#toolsBytes);
+	}
+
+	/** The sentence of the live region of the Tools screen. */
+	get toolsMessage(): string {
+		const tools = this.tools;
+		if (tools?.state === 'failed') {
+			if (tools.reason === 'noSpace') return text.tools.noSpace(megabytes(tools.needs ?? 0));
+			return text.tools.failed[tools.reason] ?? text.tools.failed.unreachable;
+		}
+		if (tools?.state === 'missing' && tools.reason && tools.name) {
+			const sentences = {
+				file: text.tools.notThere,
+				tool: text.tools.didNotStart,
+				encoder: text.tools.noEncoder
+			};
+			return sentences[tools.reason](tools.name);
+		}
+		return '';
+	}
+
+	/** Whether the folder fields are open: once pressed, as pressed; before, when a folder is set. */
+	get foldersOpen(): boolean {
+		return this.#foldersOpen ?? Boolean(this.tools?.ffmpegDir || this.tools?.vipsDir);
+	}
+
+	toggleFolders() {
+		this.#foldersOpen = !this.foldersOpen;
+	}
+
+	/** What a folder field shows: what is typed, else the folder kept. */
+	dirText(key: DirKey): string {
+		return this.#dirDrafts[key] ?? this.tools?.[key] ?? '';
+	}
+
+	editDir(key: DirKey, typed: string) {
+		this.#dirDrafts[key] = typed;
+	}
+
+	/** Saves what is typed in a folder field (when it loses focus, or on Enter), with the other folder. */
+	async commitDir(key: DirKey) {
+		const typed = this.#dirDrafts[key];
+		if (typed === undefined) return;
+		const folder = typed.trim() || null;
+		if (folder === (this.tools?.[key] ?? null)) {
+			delete this.#dirDrafts[key];
+			return;
+		}
+		await this.#saveDirs(key, folder);
+	}
+
+	/** The system's folder picker for `key`; the folder chosen is saved. */
+	async chooseFolder(key: DirKey) {
+		const chosen = await this.#backend.chooseFolder();
+		if (chosen) await this.#saveDirs(key, chosen);
+	}
+
+	/** Empties `key`'s folder: the download is used. */
+	async useDownload(key: DirKey) {
+		await this.#saveDirs(key, null);
+	}
+
+	async #saveDirs(key: DirKey, folder: string | null) {
+		const next = { ffmpegDir: this.tools?.ffmpegDir ?? null, vipsDir: this.tools?.vipsDir ?? null, [key]: folder };
+		this.dirsError = null;
+		const word = await this.#backend.setToolsDirs(next.ffmpegDir, next.vipsDir);
+		// Saved, the view says the folder; refused, the field goes back.
+		delete this.#dirDrafts[key];
+		this.dirsError = word;
+	}
+
+	/** The sentence under the folder fields. */
+	get dirsMessage(): string {
+		if (!this.dirsError) return '';
+		return this.dirsError === 'folder' ? text.tools.notWhole : text.settings.softwareFailed;
+	}
+
+	fetchTools() {
+		void this.#backend.fetchTools();
+	}
+
+	cancelFetchTools() {
+		void this.#backend.cancelFetchTools();
 	}
 
 	get screen(): View['screen'] | null {

@@ -1,9 +1,9 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: ten commands (one of them, `show_licences`, from
-//! `licences`), the two of the update check (`update`), the events, and the
-//! window's close.
+//! between the two: fourteen commands (one of them, `show_licences`, from
+//! `licences`; `choose_folder`, the system's folder picker), the two of the
+//! update check (`update`), the events, and the window's close.
 
 pub mod app;
 pub mod host;
@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 use engine::settings::Limits;
 use engine::tools::Tools;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 
-use crate::app::{App, View};
+use crate::app::{App, Downloads, ToolSource, View};
 use crate::host::SystemHost;
 use crate::licences::SystemOpener;
 use crate::store::{CredentialStore, Keyring};
@@ -106,6 +107,49 @@ async fn show_licences(handle: AppHandle) -> Result<(), String> {
     licences::show_licences(&resources, &SystemOpener)
 }
 
+/// Downloads the tools; returns when the download has ended (its progress
+/// is in the view).
+#[tauri::command]
+async fn fetch_tools(app: State<'_, App>) -> Result<(), ()> {
+    app.fetch_tools().await;
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_fetch_tools(app: State<'_, App>) {
+    app.cancel_fetch_tools();
+}
+
+/// Keeps the folders of one's own copy of the tools (`null` or empty is the
+/// app's download); the error is the word `folder` or `settings`.
+#[tauri::command]
+async fn set_tools_dirs(
+    app: State<'_, App>,
+    ffmpeg_dir: Option<String>,
+    vips_dir: Option<String>,
+) -> Result<(), String> {
+    app.set_tools_dirs(ffmpeg_dir, vips_dir).await
+}
+
+/// The system's folder picker, over the window: the folder chosen, or
+/// `null`. The page gives no path; it saves the answer through
+/// `set_tools_dirs`.
+#[tauri::command]
+async fn choose_folder(handle: AppHandle) -> Result<Option<String>, ()> {
+    let (chosen, answer) = tokio::sync::oneshot::channel();
+    let mut picker = handle.dialog().file();
+    if let Some(window) = handle.get_webview_window("main") {
+        picker = picker.set_parent(&window);
+    }
+    picker.pick_folder(move |folder| {
+        let _ = chosen.send(folder);
+    });
+    let folder = answer.await.ok().flatten();
+    Ok(folder
+        .and_then(|folder| folder.into_path().ok())
+        .map(|path| path.to_string_lossy().into_owned()))
+}
+
 #[tauri::command]
 async fn clear_cache(app: State<'_, App>) -> Result<u64, ()> {
     Ok(app.clear_cache().await)
@@ -179,12 +223,18 @@ fn close_requested(handle: &AppHandle) {
 }
 
 /// The tools beside the app in a release build; in a debug build those of
-/// `LK_TRANSCODER_TOOLS`, or the ones on the path.
-fn tools(handle: &AppHandle) -> tauri::Result<Tools> {
+/// `LK_TRANSCODER_TOOLS`, or the ones on the path, with no gate, unless
+/// `LK_TRANSCODER_TOOLS_GATE` is set: then the toolbox's, behind the gate, as
+/// a person meets them.
+fn tools(handle: &AppHandle) -> tauri::Result<ToolSource> {
     if cfg!(debug_assertions) {
-        Ok(Tools::from_env())
+        if std::env::var_os("LK_TRANSCODER_TOOLS_GATE").is_some_and(|v| !v.is_empty()) {
+            Ok(ToolSource::Toolbox(Arc::new(Downloads)))
+        } else {
+            Ok(Tools::from_env().into())
+        }
     } else {
-        Ok(Tools::in_dir(&tools_dir(&handle.path().resource_dir()?)))
+        Ok(Tools::in_dir(&tools_dir(&handle.path().resource_dir()?)).into())
     }
 }
 
@@ -220,6 +270,9 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             focus(handle);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // Only for `choose_folder`, from Rust: the window is granted none of
+        // the plugin's own commands.
+        .plugin(tauri_plugin_dialog::init())
         .manage(Quitting::default())
         .manage(Asked::default())
         .manage(Updates::default())
@@ -263,6 +316,10 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             set_paused,
             set_force_software,
             set_limits,
+            fetch_tools,
+            cancel_fetch_tools,
+            set_tools_dirs,
+            choose_folder,
             show_licences,
             clear_cache,
             disconnect,

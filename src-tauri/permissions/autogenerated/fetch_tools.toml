@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fetch-tools"
+description = "Enables the fetch_tools command without any pre-configured scope."
+commands.allow = ["fetch_tools"]
+
+[[permission]]
+identifier = "deny-fetch-tools"
+description = "Denies the fetch_tools command without any pre-configured scope."
+commands.deny = ["fetch_tools"]

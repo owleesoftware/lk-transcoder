@@ -4,8 +4,10 @@
 
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, test } from 'vitest';
-import { AppState, type Backend, type Limits, type Status, type View } from '$lib/app.svelte';
+import { AppState, type Backend, type Limits, type Status, type ToolsView, type View } from '$lib/app.svelte';
 import Settings from './Settings.svelte';
+
+const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null };
 
 const status: Status = {
 	name: 'Studio PC',
@@ -20,7 +22,8 @@ const status: Status = {
 	lookingForGpu: false,
 	gpuGivenUp: false,
 	forceSoftware: false,
-	limits: { maxMegapixels: 50 }
+	limits: { maxMegapixels: 50 },
+	toolsMissing: false
 };
 
 let shown: ReturnType<typeof mount> | null = null;
@@ -41,7 +44,7 @@ function open() {
 		}
 	} as Backend;
 	const app = new AppState(backend);
-	const view: View = { screen: 'work', status, version: '0.1.0', notice: null };
+	const view: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY };
 	app.view = view;
 	shown = mount(Settings, { target: document.body, props: { app, status, version: '0.1.0' } });
 	flushSync();

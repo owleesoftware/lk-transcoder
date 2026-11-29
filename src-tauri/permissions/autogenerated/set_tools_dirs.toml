@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-tools-dirs"
+description = "Enables the set_tools_dirs command without any pre-configured scope."
+commands.allow = ["set_tools_dirs"]
+
+[[permission]]
+identifier = "deny-set-tools-dirs"
+description = "Denies the set_tools_dirs command without any pre-configured scope."
+commands.deny = ["set_tools_dirs"]

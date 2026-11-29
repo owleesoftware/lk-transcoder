@@ -11,7 +11,7 @@ use engine::api::{Asset, Job, Kind};
 use engine::download::Pacing;
 use engine::engine::{
     CheckInCall, CheckInFuture, Config, Connection, Engine, GpuSearch, Handle, JobCall, JobFuture,
-    Status, Tuning,
+    Status, ToolsPresent, Tuning,
 };
 use engine::host::Host;
 use engine::job::{JobContext, Progress, Stage, Waits};
@@ -199,6 +199,7 @@ impl World {
             data_dir: self.dir.path().to_owned(),
             tools: support::tools(),
             check_in_every: Duration::from_millis(50),
+            tools_present: ToolsPresent::always(),
         }
     }
 
@@ -726,6 +727,7 @@ async fn server_away_waits_double_to_a_minute() {
         data_dir: dir.path().to_owned(),
         tools: support::tools(),
         check_in_every: Duration::from_secs(2),
+        tools_present: ToolsPresent::always(),
     };
     let start = tokio::time::Instant::now();
     let h = Engine::start_with(
@@ -905,6 +907,7 @@ fn config_at(server: &str, data_dir: &Path) -> Config {
         data_dir: data_dir.to_owned(),
         tools: support::tools(),
         check_in_every: Duration::from_secs(2),
+        tools_present: ToolsPresent::always(),
     }
 }
 
@@ -1695,5 +1698,65 @@ async fn status_says_the_limits() {
     .unwrap();
     let h = Engine::start_with(w.config(), w.host.clone(), no_gpu()).expect("the engine starts");
     assert_eq!(h.status().borrow().limits, limits);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_vanishes_stops_the_asking() {
+    let w = world().await;
+    w.check_ins(|_, _| answer(None, false)).await;
+    let present = Arc::new(AtomicBool::new(true));
+    let mut config = w.config();
+    config.tools_present = ToolsPresent::new({
+        let present = present.clone();
+        move || present.load(Ordering::SeqCst)
+    });
+    let h = Engine::start_with(
+        config,
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            ..no_gpu()
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "the first check-in", |s| {
+        s.name.is_some()
+    })
+    .await;
+    assert!(!s.tools_missing);
+    let shown: Value = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["toolsMissing"], false);
+
+    // Gone: no further check-in, and the status says so.
+    present.store(false, Ordering::SeqCst);
+    let s = until(&h, Duration::from_secs(5), "the tools missing", |s| {
+        s.tools_missing
+    })
+    .await;
+    let shown: Value = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["toolsMissing"], true);
+    // A check-in sent just before the tools went may still be answered.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked = w.check_in_bodies().await.len();
+    // Ten times the check-ins' interval.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(w.check_in_bodies().await.len(), asked, "no check-in");
+    assert!(h.status().borrow().tools_missing);
+
+    // Back: the check-ins resume.
+    present.store(true, Ordering::SeqCst);
+    until(&h, Duration::from_secs(5), "the tools back", |s| {
+        !s.tools_missing
+    })
+    .await;
+    let started = Instant::now();
+    while w.check_in_bodies().await.len() < asked + 2 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "check-ins resume"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     h.stop().await;
 }

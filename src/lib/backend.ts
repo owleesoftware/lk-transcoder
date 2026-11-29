@@ -48,6 +48,27 @@ export const backend: Backend = {
 	disconnect: () => invoke('disconnect'),
 	quit: () => invoke('quit'),
 	keepWorking: () => invoke('keep_working'),
+	fetchTools: async () => {
+		// Its end is in the view.
+		await invoke('fetch_tools').catch(() => {});
+	},
+	cancelFetchTools: () => invoke('cancel_fetch_tools'),
+	setToolsDirs: async (ffmpegDir, vipsDir) => {
+		try {
+			await invoke('set_tools_dirs', { ffmpegDir, vipsDir });
+			return null;
+		} catch (word) {
+			return word === 'folder' ? 'folder' : 'settings';
+		}
+	},
+	// The page gives no path: the folder comes back from the system's picker.
+	chooseFolder: async () => {
+		try {
+			return await invoke<string | null>('choose_folder');
+		} catch {
+			return null;
+		}
+	},
 	onView: (handler) => listen<View>('view', (event) => handler(event.payload)),
 	onCloseAsked: (handler) => listen('close-asked', () => handler())
 };

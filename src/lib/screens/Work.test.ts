@@ -1,6 +1,6 @@
 import { render } from 'svelte/server';
 import { describe, expect, test, vi } from 'vitest';
-import { AppState, type Backend, type Finished, type Status, type View } from '$lib/app.svelte';
+import { AppState, type Backend, type Finished, type Status, type ToolsView, type View } from '$lib/app.svelte';
 import Work from './Work.svelte';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -17,6 +17,8 @@ function done(file: string, encoder?: string): Finished {
 	};
 }
 
+const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null };
+
 const status: Status = {
 	name: 'Studio PC',
 	server: 'api.example.org',
@@ -30,12 +32,13 @@ const status: Status = {
 	lookingForGpu: false,
 	gpuGivenUp: false,
 	forceSoftware: false,
-	limits: {}
+	limits: {},
+	toolsMissing: false
 };
 
 function page(shown: Status): string {
 	const app = new AppState({} as Backend);
-	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null };
+	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY };
 	app.view = view;
 	const { body } = render(Work, { props: { app, status: shown } });
 	return body.replace(/<!--.*?-->/g, '');

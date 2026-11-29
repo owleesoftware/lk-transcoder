@@ -18,6 +18,36 @@ export const text = {
 		button: 'Connect',
 		busy: 'Connecting…'
 	},
+	tools: {
+		heading: 'Two tools to download',
+		body: (megabytes: number) =>
+			`Lightkeeper Transcoder converts pictures with libvips and videos with FFmpeg. They are free software made by others. This app downloads them from their makers, once: ${megabytes} MB.`,
+		/** The name a tool is shown by, for the name of its pin. */
+		names: { ffmpeg: 'FFmpeg', libvips: 'libvips' } as Record<string, string>,
+		pin: (name: string, version: string, licence: string, from: string) =>
+			`${name} ${version} · ${licence} · ${from}`,
+		download: 'Download',
+		cancel: 'Cancel',
+		tryAgain: 'Try again',
+		downloading: (percent: number) => `Downloading… ${percent}%`,
+		checking: 'Checking…',
+		failed: {
+			unreachable: 'The download failed. Check the connection and try again.',
+			notTheFile: 'The file was not the one expected. Try again later, or use a copy of your own.',
+			unpack: 'The files could not be unpacked.'
+		} as Record<string, string>,
+		noSpace: (megabytes: number) => `Needs ${megabytes} MB free on this disk.`,
+		haveThem: 'I have them already',
+		ffmpegDir: 'Folder with ffmpeg.exe and ffprobe.exe',
+		vipsDir: 'Folder with vips.exe and vipsheader.exe',
+		choose: 'Choose folder…',
+		useDownload: 'Use the downloaded copy',
+		dirsHint: 'Leave empty to use the copies this app downloads.',
+		notThere: (file: string) => `${file} is not in that folder.`,
+		didNotStart: (tool: string) => `${tool} did not start.`,
+		noEncoder: (encoder: string) => `That FFmpeg has no ${encoder} encoder.`,
+		notWhole: 'Enter the whole path of a folder, or leave it empty.'
+	},
 	tabs: { work: 'Work', settings: 'Settings' },
 	work: {
 		connectedTo: (server: string, account: string) => `Connected to ${server} as ${account}`,
@@ -34,6 +64,10 @@ export const text = {
 		failed: (sentence: string) => `Failed: ${sentence}`
 	},
 	settings: {
+		tools: 'Tools',
+		downloaded: (name: string, version: string) => `${name} ${version}, downloaded`,
+		fromFolder: (name: string, folder: string) => `${name} from ${folder}`,
+		downloadAgain: 'Download again',
 		encoder: 'Video encoder',
 		gpuFound: (name: string) => `${name} found on this PC`,
 		gpuGivenUp: (name: string, times: number) =>
@@ -59,7 +93,7 @@ export const text = {
 		clearing: 'Clearing…',
 		version: (version: string) => `Version ${version}`,
 		licence:
-			'Copyright (C) 2026 Owlee Software Ltd. This app is free software: you may share and change it under the GNU General Public License, version 3 or later. It comes with no warranty. The licence, and those of FFmpeg, libvips and the other parts it includes, are in the licences folder.',
+			'Copyright (C) 2026 Owlee Software Ltd. This app is free software: you may share and change it under the GNU General Public License, version 3 or later. It comes with no warranty. The licence, and those of the parts it includes, are in the licences folder. FFmpeg and libvips are separate programs that this app downloads from their makers; their licences come with them.',
 		showLicences: 'Show licences',
 		licencesFailed: 'The folder could not be opened.',
 		disconnect: 'Disconnect',

@@ -1,30 +1,113 @@
-//! Everything the commands do, with no Tauri type in it: the key in its
-//! store, the engine started and stopped, the app's settings, and the one
-//! `View` the screens draw.
+//! Everything the commands do, with no Tauri type in it: the tools gate, the
+//! key in its store, the engine started and stopped, the app's settings, and
+//! the one `View` the screens draw.
 //!
-//! Starting, connecting, clearing the cache, disconnecting and quitting run
-//! one at a time, so a new engine never starts on the data directory while an
-//! old one is still stopping.
+//! Starting, connecting, fetching the tools, changing their folders, clearing
+//! the cache, disconnecting and quitting run one at a time, so a new engine
+//! never starts on the data directory while an old one is still stopping, and
+//! the tools are never fetched while an engine runs.
+//!
+//! The gate: with a `Toolbox`, no engine is started until the tools pass its
+//! probe. Until then the view's `tools` says why (`missing`), and a download
+//! is asked for (`fetch_tools`) or folders of one's own are given
+//! (`set_tools_dirs`). The download holds the data folder's lock, the one
+//! each engine takes as it starts, for its whole length; no engine runs
+//! meanwhile. A tool that vanishes while the engine runs stops its check-ins
+//! (the engine asks before each one), and once no job is in hand the engine
+//! is stopped and the gate looks again.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine::api::{ApiError, Credentials, pair};
 use engine::code::{CodeError, parse_code};
-use engine::engine::{Config, Connection, Engine, GpuSearch, Handle, Status, Tuning};
+use engine::engine::{
+    Config, Connection, Engine, GpuSearch, Handle, Status, ToolsPresent, Tuning, lock_data_dir,
+};
 use engine::host::Host;
 use engine::settings::{self, Limits};
+use engine::toolbox::{self, FetchError, Missing, Own, Pin};
 use engine::tools::Tools;
 use serde::Serialize;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::store::CredentialStore;
 
 /// How often the engine checks in.
 const CHECK_IN_EVERY: Duration = Duration::from_secs(5);
+/// How often folders of one's own that did not pass are looked at again.
+const LOOK_EVERY: Duration = Duration::from_secs(5);
+
+/// A future of the toolbox, boxed.
+pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// What the gate asks of the tools: the engine's `toolbox`, which tests
+/// replace.
+pub trait Toolbox: Send + Sync {
+    fn pins(&self) -> Vec<Pin> {
+        toolbox::pins()
+    }
+
+    fn locate(&self, data_dir: &Path, own: &Own) -> Tools {
+        toolbox::locate(data_dir, own)
+    }
+
+    fn present(&self, tools: &Tools) -> Result<(), Missing> {
+        toolbox::present(tools)
+    }
+
+    fn probe<'a>(
+        &'a self,
+        tools: &'a Tools,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), Missing>> {
+        Box::pin(toolbox::probe(tools, cancel))
+    }
+
+    /// Called with the data folder's lock held.
+    fn fetch<'a>(
+        &'a self,
+        data_dir: &'a Path,
+        own: &'a Own,
+        host: &'a dyn Host,
+        version: &'a str,
+        progress: &'a (dyn Fn(u64, u64) + Sync),
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<(), FetchError>> {
+        Box::pin(toolbox::fetch(
+            data_dir, own, host, version, progress, cancel,
+        ))
+    }
+
+    /// How often folders of one's own that did not pass are looked at again.
+    fn look_every(&self) -> Duration {
+        LOOK_EVERY
+    }
+}
+
+/// The app's toolbox: the pinned downloads of `tools.lock.json`.
+pub struct Downloads;
+
+impl Toolbox for Downloads {}
+
+/// Where the engine's tools come from.
+pub enum ToolSource {
+    /// These, with no gate: the tests' and a debug build's (the environment's).
+    Fixed(Tools),
+    /// The toolbox's, behind the gate.
+    Toolbox(Arc<dyn Toolbox>),
+}
+
+impl From<Tools> for ToolSource {
+    fn from(tools: Tools) -> ToolSource {
+        ToolSource::Fixed(tools)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,6 +126,107 @@ pub struct View {
     pub version: String,
     /// Why Connect is shown, as a word (`unauthorized`, `data_dir`, `unreadable`), or `None`.
     pub notice: Option<String>,
+    /// The tools gate: anything but `ready` is shown before Connect or Work.
+    pub tools: ToolsView,
+}
+
+/// The tools: where the gate stands, the pins and the folders of one's own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolsView {
+    #[serde(flatten)]
+    pub state: ToolsState,
+    /// None with fixed tools.
+    pub pins: Vec<PinView>,
+    /// As the person gave them; `None` is the app's own download.
+    pub ffmpeg_dir: Option<String>,
+    pub vips_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum ToolsState {
+    Checking,
+    /// `reason` is `file`, `tool` or `encoder`, and `name` the file (its
+    /// name only), the tool or the encoder; both `None` when the download is
+    /// simply not there. `bytes` is what a download would fetch.
+    Missing {
+        reason: Option<&'static str>,
+        name: Option<String>,
+        bytes: u64,
+    },
+    Downloading {
+        done: u64,
+        total: u64,
+    },
+    /// `reason` is `unreachable`, `notTheFile`, `noSpace` (with `needs`,
+    /// the bytes the disk must have free) or `unpack`.
+    Failed {
+        reason: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        needs: Option<u64>,
+    },
+    Ready,
+}
+
+/// A pin as the Tools screen shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PinView {
+    /// `ffmpeg` or `libvips`.
+    pub name: String,
+    pub version: String,
+    pub licence: String,
+    /// The host and path of its address.
+    pub from: String,
+}
+
+impl From<&Pin> for PinView {
+    fn from(pin: &Pin) -> PinView {
+        let from = url::Url::parse(&pin.url)
+            .map(|url| format!("{}{}", url.host_str().unwrap_or_default(), url.path()))
+            .unwrap_or_default();
+        PinView {
+            name: pin.name.to_owned(),
+            version: pin.version.clone(),
+            licence: pin.licence.clone(),
+            from,
+        }
+    }
+}
+
+/// The word of a download that failed.
+fn failed(error: &FetchError) -> ToolsState {
+    let (reason, needs) = match error {
+        FetchError::NoSpace { needs, .. } => ("noSpace", Some(*needs)),
+        FetchError::Unreachable(_) => ("unreachable", None),
+        FetchError::NotTheFile => ("notTheFile", None),
+        FetchError::Unpack(_) | FetchError::Cancelled => ("unpack", None),
+    };
+    ToolsState::Failed { reason, needs }
+}
+
+/// A folder as it is shown: as given.
+fn shown(dir: &Option<PathBuf>) -> Option<String> {
+    dir.as_ref().map(|dir| dir.to_string_lossy().into_owned())
+}
+
+/// A folder as given: empty is none, and only a whole path is taken.
+fn folder(given: Option<String>) -> Result<Option<PathBuf>, String> {
+    match given
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        None => Ok(None),
+        Some(text) => {
+            let path = PathBuf::from(text);
+            if path.is_absolute() {
+                Ok(Some(path))
+            } else {
+                Err("folder".to_owned())
+            }
+        }
+    }
 }
 
 /// The engine that runs, with the task that copies its status into the view.
@@ -58,18 +242,31 @@ struct Running {
 struct Inner {
     store: Arc<dyn CredentialStore>,
     host: Arc<dyn Host>,
-    tools: Tools,
+    source: ToolSource,
+    /// The tools that passed the gate last, which an engine is started with.
+    ready: Mutex<Option<Tools>>,
     data_dir: PathBuf,
     version: String,
     /// How each engine started looks for a GPU: the trials, but in tests.
     gpu_search: GpuSearch,
     view: watch::Sender<View>,
-    /// Held by each step that starts, stops or uses the engine.
+    /// Held by each step that starts, stops or uses the engine, and by the
+    /// gate's looks and the download.
     lifecycle: tokio::sync::Mutex<()>,
     /// Read without waiting (`set_paused`, `busy`); changed under `lifecycle`.
     /// A view of the engine is published only while holding this lock.
     running: Mutex<Option<Running>>,
     runs: AtomicU64,
+    /// Cancelled by `quit`: the download and the probe under way end, and
+    /// none starts again.
+    closing: CancellationToken,
+    /// The download under way (which call it is, and its cancel).
+    fetching: Mutex<Option<(u64, CancellationToken)>>,
+    fetches: AtomicU64,
+    /// The probe under way, cancelled when the folders change.
+    probing: Mutex<CancellationToken>,
+    /// The task that looks again at folders of one's own has been started.
+    watching: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -81,7 +278,7 @@ impl App {
     pub fn new(
         store: Arc<dyn CredentialStore>,
         host: Arc<dyn Host>,
-        tools: Tools,
+        tools: impl Into<ToolSource>,
         data_dir: PathBuf,
         version: String,
     ) -> App {
@@ -94,22 +291,39 @@ impl App {
     pub fn new_with(
         store: Arc<dyn CredentialStore>,
         host: Arc<dyn Host>,
-        tools: Tools,
+        tools: impl Into<ToolSource>,
         data_dir: PathBuf,
         version: String,
         gpu_search: GpuSearch,
     ) -> App {
+        let source = tools.into();
+        let kept = settings::load(&data_dir);
+        let (state, pins) = match &source {
+            // The gate is passed: nothing is downloaded.
+            ToolSource::Fixed(_) => (ToolsState::Ready, Vec::new()),
+            ToolSource::Toolbox(toolbox) => (
+                ToolsState::Checking,
+                toolbox.pins().iter().map(PinView::from).collect(),
+            ),
+        };
         let (view, _) = watch::channel(View {
             screen: Screen::Connect,
             status: None,
             version: version.clone(),
             notice: None,
+            tools: ToolsView {
+                state,
+                pins,
+                ffmpeg_dir: shown(&kept.ffmpeg_dir),
+                vips_dir: shown(&kept.vips_dir),
+            },
         });
         App {
             inner: Arc::new(Inner {
                 store,
                 host,
-                tools,
+                source,
+                ready: Mutex::new(None),
                 data_dir,
                 version,
                 gpu_search,
@@ -117,25 +331,25 @@ impl App {
                 lifecycle: tokio::sync::Mutex::new(()),
                 running: Mutex::new(None),
                 runs: AtomicU64::new(0),
+                closing: CancellationToken::new(),
+                fetching: Mutex::new(None),
+                fetches: AtomicU64::new(0),
+                probing: Mutex::new(CancellationToken::new()),
+                watching: AtomicBool::new(false),
             }),
         }
     }
 
-    /// Starts the engine with the key kept, if there is one.
+    /// Looks for the tools, then starts the engine with the key kept, if
+    /// there is one.
     pub async fn start(&self) {
+        self.inner.watch_folders();
         let _turn = self.inner.lifecycle.lock().await;
         if self.inner.is_running() {
             return;
         }
-        match self.inner.store.load() {
-            Ok(Some(credentials)) => {
-                if self.inner.start_engine(credentials).is_err() {
-                    self.inner.show_connect(Some("data_dir"));
-                }
-            }
-            Ok(None) => self.inner.show_connect(None),
-            // The entry is there but cannot be read: a new code replaces it.
-            Err(_) => self.inner.show_connect(Some("unreadable")),
+        if let Some(tools) = self.inner.look().await {
+            self.inner.go_on(tools);
         }
     }
 
@@ -145,13 +359,17 @@ impl App {
 
     /// Parses the code, pairs, keeps the key, starts the engine. The error is
     /// a word: `connected` (an engine already runs, and is left alone),
-    /// `empty`, `no_token`, `bad_address`, `not_secure`, `invalid_code`,
-    /// `unreachable`, `store` or `data_dir`.
+    /// `tools` (they have not passed the gate), `empty`, `no_token`,
+    /// `bad_address`, `not_secure`, `invalid_code`, `unreachable`, `store` or
+    /// `data_dir`.
     pub async fn connect(&self, code: &str) -> Result<(), String> {
         let _turn = self.inner.lifecycle.lock().await;
         if self.inner.is_running() {
             return Err("connected".to_owned());
         }
+        let Some(tools) = self.inner.ready().clone() else {
+            return Err("tools".to_owned());
+        };
         let code = parse_code(code).map_err(|e| code_word(&e).to_owned())?;
         let (credentials, _) = pair(&code).await.map_err(|e| pair_word(&e).to_owned())?;
         // Whatever was kept before, readable or not, gives way to the new key.
@@ -163,8 +381,92 @@ impl App {
         // The key stays kept when the engine cannot start: the next launch
         // tries again.
         self.inner
-            .start_engine(credentials)
+            .start_engine(credentials, tools)
             .map_err(|_| "data_dir".to_owned())
+    }
+
+    /// Downloads the tools that are not a folder of one's own (`Download`,
+    /// `Try again`, and `Download again` in Settings, which stops the engine
+    /// first), holding the data folder's lock, then looks at them and goes
+    /// on. Returns when the download has ended; its progress is in the view.
+    pub async fn fetch_tools(&self) {
+        let ToolSource::Toolbox(toolbox) = &self.inner.source else {
+            return;
+        };
+        let from_ready = self.inner.view.borrow().tools.state == ToolsState::Ready;
+        // Registered before waiting for the turn, so that a cancel reaches it
+        // however soon it comes.
+        let id = self.inner.fetches.fetch_add(1, Ordering::SeqCst);
+        let cancel = self.inner.closing.child_token();
+        *self.inner.fetching() = Some((id, cancel.clone()));
+        let _turn = self.inner.lifecycle.lock().await;
+        let state = self.inner.view.borrow().tools.state.clone();
+        // A second press while the first fetched: the tools are there.
+        let done_meanwhile = state == ToolsState::Ready && !from_ready;
+        if !cancel.is_cancelled() && !done_meanwhile {
+            self.inner.leave_work().await;
+            let fetched = self.inner.fetch(toolbox.as_ref(), &cancel).await;
+            match fetched {
+                Ok(()) | Err(FetchError::Cancelled) => {
+                    if let Some(tools) = self.inner.look().await {
+                        self.inner.go_on(tools);
+                    }
+                }
+                Err(error) => self.inner.set_state(failed(&error)),
+            }
+        }
+        let mut fetching = self.inner.fetching();
+        if fetching.as_ref().is_some_and(|(of, _)| *of == id) {
+            *fetching = None;
+        }
+    }
+
+    /// Ends the download under way: the gate then shows what is missing.
+    pub fn cancel_fetch_tools(&self) {
+        if let Some((_, cancel)) = self.inner.fetching().as_ref() {
+            cancel.cancel();
+        }
+    }
+
+    /// Keeps the folders of one's own copy of FFmpeg and of libvips in
+    /// `settings.json` (empty or `None` is the app's download), then the gate
+    /// looks again at once: the engine is stopped and started again with the
+    /// new tools, or not while they do not pass. The error is a word: `folder`
+    /// (not a whole path) or `settings` (it was not saved); either way nothing
+    /// changed.
+    pub async fn set_tools_dirs(
+        &self,
+        ffmpeg_dir: Option<String>,
+        vips_dir: Option<String>,
+    ) -> Result<(), String> {
+        let (ffmpeg_dir, vips_dir) = (folder(ffmpeg_dir)?, folder(vips_dir)?);
+        // A probe or a download of the folders before ends at once: they are
+        // no longer the ones asked for.
+        self.inner.probing().cancel();
+        self.cancel_fetch_tools();
+        let _turn = self.inner.lifecycle.lock().await;
+        let kept = {
+            // Held while saving, as the other settings are, so that a change
+            // of one of them meanwhile is not lost.
+            let running = self.inner.running();
+            let mut kept = settings::load(&self.inner.data_dir);
+            if kept.ffmpeg_dir == ffmpeg_dir && kept.vips_dir == vips_dir && running.is_some() {
+                return Ok(());
+            }
+            kept.ffmpeg_dir = ffmpeg_dir;
+            kept.vips_dir = vips_dir;
+            settings::save(&self.inner.data_dir, &kept).map_err(|_| "settings".to_owned())?;
+            kept
+        };
+        self.inner.publish(|view| {
+            view.tools.ffmpeg_dir = shown(&kept.ffmpeg_dir);
+            view.tools.vips_dir = shown(&kept.vips_dir);
+        });
+        self.inner.leave_work().await;
+        if let Some(tools) = self.inner.look().await {
+            self.inner.go_on(tools);
+        }
+        Ok(())
     }
 
     /// Says in the next check-in whether the app takes new work.
@@ -237,8 +539,10 @@ impl App {
             .is_some_and(|s| s.job.is_some())
     }
 
-    /// Stops the engine: the job in hand is cancelled and reports nothing.
+    /// Stops the engine: the job in hand is cancelled and reports nothing. A
+    /// download or a probe of the tools under way ends at once.
     pub async fn quit(&self) {
+        self.inner.closing.cancel();
         let _turn = self.inner.lifecycle.lock().await;
         self.inner.stop_engine().await;
     }
@@ -261,54 +565,299 @@ fn pair_word(error: &ApiError) -> &'static str {
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Inner {
     fn running(&self) -> std::sync::MutexGuard<'_, Option<Running>> {
-        self.running.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.running)
+    }
+
+    fn ready(&self) -> std::sync::MutexGuard<'_, Option<Tools>> {
+        lock(&self.ready)
+    }
+
+    fn fetching(&self) -> std::sync::MutexGuard<'_, Option<(u64, CancellationToken)>> {
+        lock(&self.fetching)
+    }
+
+    fn probing(&self) -> std::sync::MutexGuard<'_, CancellationToken> {
+        lock(&self.probing)
     }
 
     fn is_running(&self) -> bool {
         self.running().is_some()
     }
 
-    /// Publishes a view when it differs from the one shown.
-    fn publish(&self, view: View) {
+    /// Publishes a change of the view, when it changes something.
+    fn publish(&self, change: impl FnOnce(&mut View)) {
         self.view.send_if_modified(|shown| {
-            let changed = *shown != view;
-            *shown = view;
-            changed
+            let before = shown.clone();
+            change(shown);
+            *shown != before
         });
     }
 
     fn show_connect(&self, notice: Option<&str>) {
-        self.publish(View {
-            screen: Screen::Connect,
-            status: None,
-            version: self.version.clone(),
-            notice: notice.map(str::to_owned),
+        self.publish(|view| {
+            view.screen = Screen::Connect;
+            view.status = None;
+            view.notice = notice.map(str::to_owned);
         });
     }
 
-    fn work(&self, status: Status) -> View {
-        View {
-            screen: Screen::Work,
-            status: Some(status),
-            version: self.version.clone(),
-            notice: None,
+    fn show_work(&self, status: Status, gone: Option<ToolsState>) {
+        self.publish(|view| {
+            view.screen = Screen::Work;
+            view.status = Some(status);
+            view.notice = None;
+            if let Some(gone) = gone {
+                view.tools.state = gone;
+            }
+        });
+    }
+
+    fn set_state(&self, state: ToolsState) {
+        self.publish(|view| view.tools.state = state);
+    }
+
+    /// The folders of one's own, as kept.
+    fn own(&self) -> Own {
+        let kept = settings::load(&self.data_dir);
+        Own {
+            ffmpeg_dir: kept.ffmpeg_dir,
+            vips_dir: kept.vips_dir,
         }
+    }
+
+    /// The bytes of the pins a download would fetch: those whose tool is not
+    /// a folder of one's own.
+    fn bytes_wanted(&self, own: &Own) -> u64 {
+        let ToolSource::Toolbox(toolbox) = &self.source else {
+            return 0;
+        };
+        toolbox
+            .pins()
+            .iter()
+            .filter(|pin| match pin.name {
+                "ffmpeg" => own.ffmpeg_dir.is_none(),
+                "libvips" => own.vips_dir.is_none(),
+                _ => true,
+            })
+            .map(|pin| pin.size)
+            .fold(0, u64::saturating_add)
+    }
+
+    /// What the gate shows for `missing`. A file of the download that is not
+    /// there has no reason: the download is asked for. A file of a folder of
+    /// one's own is named by its name alone; the folder is shown as given.
+    fn missing(&self, missing: &Missing, own: &Own) -> ToolsState {
+        let (reason, name) = match missing {
+            Missing::File(path) => {
+                let mine = [&own.ffmpeg_dir, &own.vips_dir]
+                    .into_iter()
+                    .flatten()
+                    .any(|dir| path.parent() == Some(dir.as_path()));
+                match path.file_name() {
+                    Some(name) if mine => (Some("file"), Some(name.to_string_lossy().into_owned())),
+                    _ => (None, None),
+                }
+            }
+            Missing::DoesNotRun { tool, .. } => (Some("tool"), Some(tool.clone())),
+            Missing::Encoder(encoder) => (Some("encoder"), Some(encoder.clone())),
+        };
+        ToolsState::Missing {
+            reason,
+            name,
+            bytes: self.bytes_wanted(own),
+        }
+    }
+
+    /// What the gate shows while the engine says its tools are missing.
+    fn gone(&self) -> ToolsState {
+        let own = self.own();
+        let found = match (&self.source, self.ready().clone()) {
+            (ToolSource::Toolbox(toolbox), Some(tools)) => toolbox.present(&tools),
+            _ => Ok(()),
+        };
+        match found {
+            Err(missing) => self.missing(&missing, &own),
+            Ok(()) => ToolsState::Missing {
+                reason: None,
+                name: None,
+                bytes: self.bytes_wanted(&own),
+            },
+        }
+    }
+
+    /// Under `lifecycle`, with no engine running: where the tools are, and
+    /// whether they pass (`present`, then the probe). Answers the tools that
+    /// pass; the view says what the gate found. A probe cancelled here (by a
+    /// change of folders or a quit) answers nothing and changes nothing.
+    async fn look(&self) -> Option<Tools> {
+        let toolbox = match &self.source {
+            ToolSource::Fixed(tools) => {
+                *self.ready() = Some(tools.clone());
+                self.set_state(ToolsState::Ready);
+                return Some(tools.clone());
+            }
+            ToolSource::Toolbox(toolbox) => toolbox.clone(),
+        };
+        let own = self.own();
+        let tools = toolbox.locate(&self.data_dir, &own);
+        let cancel = self.closing.child_token();
+        *self.probing() = cancel.clone();
+        let probed = match toolbox.present(&tools) {
+            Ok(()) => toolbox.probe(&tools, &cancel).await,
+            Err(missing) => Err(missing),
+        };
+        if cancel.is_cancelled() {
+            return None;
+        }
+        match probed {
+            Ok(()) => {
+                *self.ready() = Some(tools.clone());
+                self.set_state(ToolsState::Ready);
+                Some(tools)
+            }
+            Err(missing) => {
+                *self.ready() = None;
+                self.set_state(self.missing(&missing, &own));
+                None
+            }
+        }
+    }
+
+    /// Under `lifecycle`, the gate passed with `tools`, no engine running:
+    /// the engine is started with the key kept, or Connect is shown.
+    fn go_on(self: &Arc<Self>, tools: Tools) {
+        match self.store.load() {
+            Ok(Some(credentials)) => {
+                if self.start_engine(credentials, tools).is_err() {
+                    self.show_connect(Some("data_dir"));
+                }
+            }
+            Ok(None) => self.show_connect(None),
+            // The entry is there but cannot be read: a new code replaces it.
+            Err(_) => self.show_connect(Some("unreadable")),
+        }
+    }
+
+    /// Under `lifecycle`: stops the engine, if one runs, for the gate to look
+    /// again; the gate says "checking" meanwhile.
+    async fn leave_work(&self) {
+        if !self.is_running() {
+            return;
+        }
+        self.stop_engine().await;
+        self.publish(|view| {
+            view.screen = Screen::Connect;
+            view.status = None;
+            view.notice = None;
+            view.tools.state = ToolsState::Checking;
+        });
+    }
+
+    /// Under `lifecycle`, no engine running: downloads the tools, holding the
+    /// data folder's lock, with the progress in the view (at each whole
+    /// percent).
+    async fn fetch(
+        &self,
+        toolbox: &dyn Toolbox,
+        cancel: &CancellationToken,
+    ) -> Result<(), FetchError> {
+        let own = self.own();
+        let total = self.bytes_wanted(&own);
+        self.set_state(ToolsState::Downloading { done: 0, total });
+        // The lock the engine takes as it starts: no engine and no other copy
+        // of the app uses the folder while the files are written.
+        let Ok(_lock) = lock_data_dir(&self.data_dir) else {
+            return Err(FetchError::Unpack(
+                "The data folder cannot be locked".into(),
+            ));
+        };
+        let percent = AtomicU64::new(0);
+        let progress = |done: u64, total: u64| {
+            let now = done.saturating_mul(100).checked_div(total).unwrap_or(100);
+            if percent.swap(now, Ordering::Relaxed) != now {
+                self.set_state(ToolsState::Downloading { done, total });
+            }
+        };
+        toolbox
+            .fetch(
+                &self.data_dir,
+                &own,
+                self.host.as_ref(),
+                &self.version,
+                &progress,
+                cancel,
+            )
+            .await
+    }
+
+    /// Starts, once, the task that looks again every few seconds at folders
+    /// of one's own that did not pass.
+    fn watch_folders(self: &Arc<Self>) {
+        let ToolSource::Toolbox(toolbox) = &self.source else {
+            return;
+        };
+        if self.watching.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let every = toolbox.look_every();
+        let inner = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(app) = inner.upgrade() else {
+                    return;
+                };
+                if app.closing.is_cancelled() {
+                    return;
+                }
+                if !app.folders_due() {
+                    continue;
+                }
+                let _turn = app.lifecycle.lock().await;
+                if app.folders_due()
+                    && !app.is_running()
+                    && let Some(tools) = app.look().await
+                {
+                    app.go_on(tools);
+                }
+            }
+        });
+    }
+
+    /// Whether the gate shows `missing` with a folder of one's own set.
+    fn folders_due(&self) -> bool {
+        let view = self.view.borrow();
+        matches!(view.tools.state, ToolsState::Missing { .. })
+            && (view.tools.ffmpeg_dir.is_some() || view.tools.vips_dir.is_some())
     }
 
     /// Under `lifecycle`, with no engine running.
     fn start_engine(
         self: &Arc<Self>,
         credentials: Credentials,
+        tools: Tools,
     ) -> Result<(), engine::engine::StartError> {
+        let tools_present = match &self.source {
+            ToolSource::Fixed(_) => ToolsPresent::always(),
+            ToolSource::Toolbox(toolbox) => {
+                let (toolbox, tools) = (toolbox.clone(), tools.clone());
+                ToolsPresent::new(move || toolbox.present(&tools).is_ok())
+            }
+        };
         let handle = Engine::start_with(
             Config {
                 credentials,
                 app_version: self.version.clone(),
                 data_dir: self.data_dir.clone(),
-                tools: self.tools.clone(),
+                tools,
                 check_in_every: CHECK_IN_EVERY,
+                tools_present,
             },
             self.host.clone(),
             Tuning {
@@ -319,7 +868,7 @@ impl Inner {
         let run = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
         let status = handle.status();
         let mut running = self.running();
-        self.publish(self.work(status.borrow().clone()));
+        self.show_work(status.borrow().clone(), None);
         let forward = tokio::spawn(forward(Arc::downgrade(self), run, status));
         *running = Some(Running {
             run,
@@ -354,6 +903,19 @@ impl Inner {
         let _ = self.store.clear();
         self.show_connect(Some("unauthorized"));
     }
+
+    /// The tools of the engine `run` are gone and it has no job in hand: it
+    /// is stopped and the gate looks again.
+    async fn tools_gone(self: Arc<Self>, run: u64) {
+        let _turn = self.lifecycle.lock().await;
+        if self.running().as_ref().map(|r| r.run) != Some(run) {
+            return;
+        }
+        self.leave_work().await;
+        if let Some(tools) = self.look().await {
+            self.go_on(tools);
+        }
+    }
 }
 
 /// Stops the engine and waits for its loop to end. The handle has no other
@@ -378,12 +940,20 @@ async fn forward(inner: std::sync::Weak<Inner>, run: u64, mut status: watch::Rec
             app.unauthorized(run).await;
             return;
         }
+        // The tools are gone: the Tools screen is shown, and the engine is
+        // stopped once the job in hand has ended as it would have. On a
+        // task of its own, since stopping the engine ends this one.
+        if current.tools_missing && current.job.is_none() {
+            tokio::spawn(app.clone().tools_gone(run));
+            return;
+        }
         {
             let running = app.running();
             if running.as_ref().map(|r| r.run) != Some(run) {
                 return;
             }
-            app.publish(app.work(current));
+            let gone = current.tools_missing.then(|| app.gone());
+            app.show_work(current, gone);
         }
         drop(app);
         if status.changed().await.is_err() {

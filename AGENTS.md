@@ -86,10 +86,11 @@ Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: ten commands (`view`, `connect`, `set_paused`,
-  `set_force_software`, `set_limits`, `show_licences`, `clear_cache`,
+  the thin layer: fourteen commands (`view`, `connect`, `set_paused`,
+  `set_force_software`, `set_limits`, `fetch_tools`, `cancel_fetch_tools`,
+  `set_tools_dirs`, `choose_folder`, `show_licences`, `clear_cache`,
   `disconnect`, `quit`, `keep_working`), the update's two
-  (`update_check`, `update_install`, from `src-tauri/src/update.rs`), twelve
+  (`update_check`, `update_install`, from `src-tauri/src/update.rs`), sixteen
   in all, the events `view` and `close-asked`, and the window's close.
   Each command has its own permission (`src-tauri/build.rs`);
   `capabilities/default.json` grants those and the listening to events,
@@ -578,6 +579,11 @@ print it. Plain `cargo test` skips the test.
 
 `bun run tauri dev` opens the window on the Vite server at
 `http://localhost:1420`. The port is fixed: the run fails if it is taken.
+A debug build passes the tools gate (its tools are those of
+`LK_TRANSCODER_TOOLS` or the path); `LK_TRANSCODER_TOOLS_GATE=1 bun run tauri
+dev` puts it behind the gate as a person meets it, so the Tools screen shows
+(on a Mac it never passes: the downloaded programs are Windows's, and a folder
+of one's own is looked into for `ffmpeg.exe` and the like).
 Vite and SvelteKit read env files only from `env/` (absent), never from the
 root: this repository is public and its build must never read a workspace's
 `.env`.
