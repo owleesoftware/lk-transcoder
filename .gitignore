@@ -18,6 +18,6 @@ src-tauri/gen/
 # (nothing bundles this folder any more)
 src-tauri/tools/
 # The pictures of scripts/smoke.ps1
-screens/
+/screens/
 # The licences folder of the installer, written by scripts/licences.mjs
 src-tauri/licences/

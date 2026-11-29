@@ -104,6 +104,28 @@ describe('tools_screen_in_a_document', () => {
 		expect(progress).toBeNull();
 	});
 
+	test('the two live regions are one group that adds no gap while empty', () => {
+		open(MISSING);
+		const section = document.querySelector('section')!;
+		const group = document.getElementById('tools-live')!;
+		expect(group.parentElement).toBe(section);
+		// Both regions are in the group, in the page and empty.
+		for (const id of ['tools-message', 'tools-held']) {
+			const region = document.getElementById(id)!;
+			expect(region.parentElement, id).toBe(group);
+			expect(region.textContent, id).toBe('');
+			expect(region.matches(':empty'), id).toBe(true);
+		}
+		// One item of the section's column between Download and "I have them
+		// already", not two: the group cancels the section's gap before it,
+		// and a region takes a gap back only once it has a sentence.
+		const items = [...section.children].map((e) => e.id || e.tagName.toLowerCase());
+		expect(items.filter((i) => i === 'tools-message' || i === 'tools-held')).toEqual([]);
+		expect(items.indexOf('tools-live')).toBe(items.indexOf('button') + 1);
+		expect(group.classList).toContain('-mt-6');
+		for (const region of group.children) expect(region.classList).toContain('not-empty:mt-6');
+	});
+
 	test('the progress bar is a progress bar with a label', () => {
 		open({ state: 'downloading', done: 1, total: 4 });
 		const progress = document.querySelector('progress')!;

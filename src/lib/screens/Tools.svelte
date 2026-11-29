@@ -38,10 +38,15 @@
 			</Button>
 		{/if}
 	{/if}
-	<!-- Why the tools are not ready. Always in the page (empty, it takes no
-	     room) and only its text changes, so that it is read out when it comes. -->
-	<p id="tools-message" role="alert" class="text-sm font-bold text-error-ink">{app.toolsMessage}</p>
-	<p id="tools-held" role="status" class="text-sm text-muted">{app.toolsHeldMessage}</p>
+	<!-- Why the tools are not ready, and why they cannot be changed now. Always
+	     in the page and only their text changes, so that it is read out when
+	     it comes. Empty, they take no room and add no gap: the group cancels
+	     the column's gap before it, and a region takes one back only once it
+	     has a sentence. -->
+	<div id="tools-live" class="-mt-6 flex flex-col">
+		<p id="tools-message" role="alert" class="text-sm font-bold text-error-ink not-empty:mt-6">{app.toolsMessage}</p>
+		<p id="tools-held" role="status" class="text-sm text-muted not-empty:mt-6">{app.toolsHeldMessage}</p>
+	</div>
 	{#if tools && tools.state !== 'checking' && !downloading}
 		<div class="flex flex-col gap-4">
 			<div>

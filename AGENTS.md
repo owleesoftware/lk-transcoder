@@ -577,14 +577,24 @@ goes however the job ends. A job of a kind the app does not know is still
   `THIRD-PARTY.md` or `THIRD-PARTY-NOTICES.txt` is missing there or a
   `tools` folder (or any of the four programs) is installed; starts the app
   and waits up to 60 seconds for a window titled "Lightkeeper Transcoder",
-  12 more for the page, and saves a picture of the screen as
+  12 more for the page, and saves a picture of the app's window (its
+  rectangle on the screen, frame and title bar included) as
   `screens/first-start.png` (a first start shows the Tools screen, "Two
   tools to download"; a picture of one colour fails, as a runner with no
   desktop would give); starts the app again and sees that second process
-  end while the first stays; closes the window, which ends the app; and
-  uninstalls silently. Each step that fails ends it with a sentence that
-  names it; however it ends, nothing of the app is left running and its
-  data folder is removed. `screens/` is uploaded as the artifact `screens`
+  end, with exit code 0, while the first stays; closes the window, which
+  ends the app; and uninstalls silently. Each step that fails ends it with
+  a sentence that names it; however it ends, nothing of the app is left
+  running and its data folder is removed. The installed app is a release
+  build, so it makes its real update check against the public
+  `latest.json` before the Tools screen: while no release exists the
+  answer is a 404, which is no answer, and the app goes on. Once a release
+  exists with a higher version than the pull request's, the installed
+  build stops at Update required instead: the smoke test still passes (the
+  window appears, and nothing is installed without a click), but its
+  picture shows Update required, not the Tools screen. A pull request that
+  should show the Tools screen then needs its version raised above the
+  latest release's. `screens/` is uploaded as the artifact `screens`
   (kept 7 days) even when the smoke test failed. The script is for a
   runner, not a person's PC: it uninstalls the app and deletes its data
   folder. To install a pull request's build: `gh run download <run id>

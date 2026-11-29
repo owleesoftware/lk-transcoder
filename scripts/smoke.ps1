@@ -9,10 +9,10 @@ The smoke test of the installed app, run by the `installer` job of
    and no tools folder is installed;
 3. starts the app and waits up to 60 seconds for a top-level window titled
    "Lightkeeper Transcoder", then a few seconds more for the page to draw;
-4. takes a picture of the screen, screens/first-start.png (a first start
-   shows the Tools screen);
-5. starts the app a second time and sees that second process end while the
-   first stays;
+4. takes a picture of the app's window (its rectangle on the screen),
+   screens/first-start.png (a first start shows the Tools screen);
+5. starts the app a second time and sees that second process end, with exit
+   code 0, while the first stays;
 6. closes the window, which ends the app, and uninstalls silently.
 
 Each step that fails ends the script with a sentence that names it. However
@@ -55,6 +55,21 @@ public static class SmokeWindows {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("dwmapi.dll")]
+    static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Rect rect, int size);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
+
+    /// The window's rectangle on the screen, as drawn: the frame Windows
+    /// draws around it, without the invisible borders for resizing.
+    public static Rect Bounds(IntPtr window) {
+        Rect rect;
+        if (DwmGetWindowAttribute(window, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out rect, Marshal.SizeOf(typeof(Rect))) != 0) {
+            GetWindowRect(window, out rect);
+        }
+        return rect;
+    }
 
     /// The visible top-level windows of the process `pid`, with their titles.
     public static List<KeyValuePair<IntPtr, string>> Of(uint pid) {
@@ -212,19 +227,24 @@ try {
     Start-Sleep -Seconds $DrawWait
     if ($first.HasExited) { Fail "The app ended with exit code $($first.ExitCode) after its window appeared." }
 
-    Step 'Take a picture of the screen'
+    Step "Take a picture of the app's window"
     [SmokeWindows]::SetForegroundWindow($window) | Out-Null
     Start-Sleep -Milliseconds 500
+    $bounds = [SmokeWindows]::Bounds($window)
+    $width = $bounds.Right - $bounds.Left
+    $height = $bounds.Bottom - $bounds.Top
+    Write-Host "The window is $width by $height at ($($bounds.Left), $($bounds.Top))."
+    if ($width -le 0 -or $height -le 0) { Fail "The window's rectangle is empty ($width by $height)." }
     $picture = Join-Path $Screens 'first-start.png'
     try {
-        $bitmap = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
+        $bitmap = [System.Drawing.Bitmap]::new($width, $height)
         $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-        $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+        $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, [System.Drawing.Size]::new($width, $height))
         $bitmap.Save((Join-Path (Resolve-Path $Screens) 'first-start.png'), [System.Drawing.Imaging.ImageFormat]::Png)
     } catch {
-        Fail "No picture of the screen could be taken: $($_.Exception.Message)"
+        Fail "No picture of the window could be taken: $($_.Exception.Message)"
     }
-    # A screen with nothing to take (no desktop, a locked session) comes out
+    # A window with nothing to take (no desktop, a locked session) comes out
     # as one colour.
     $colours = [System.Collections.Generic.HashSet[int]]::new()
     for ($x = 0; $x -lt $bitmap.Width; $x += [math]::Max(1, [int]($bitmap.Width / 40))) {
@@ -235,7 +255,7 @@ try {
     $graphics.Dispose()
     $bitmap.Dispose()
     Write-Host "Saved $picture ($((Get-Item $picture).Length) bytes, $($colours.Count) colours among the points sampled)."
-    if ($colours.Count -le 1) { Fail 'The picture of the screen is a single colour: the runner has no desktop to take a picture of.' }
+    if ($colours.Count -le 1) { Fail 'The picture of the window is a single colour: the runner has no desktop to take a picture of.' }
 
     Step 'Start the app a second time'
     $second = Start-Process -FilePath $exe -PassThru
@@ -243,6 +263,7 @@ try {
         Fail "The second start was still running after $SecondWait seconds: one copy at a time did not hold."
     }
     Write-Host "The second process ended, with exit code $($second.ExitCode)."
+    if ($second.ExitCode -ne 0) { Fail "The second start ended with exit code $($second.ExitCode), not 0." }
     Start-Sleep -Seconds 2
     if ($first.HasExited) { Fail "The first copy ended (exit code $($first.ExitCode)) when the second started." }
     Write-Host 'The first copy is still running.'
