@@ -10,10 +10,11 @@ this repo. This file holds only facts about this repository.
 
 ## Build
 
-- `bun install` once, `node scripts/fetch-tools.mjs`, then
-  `bun run tauri build` on Windows: it builds the front end into `build/` and
-  the NSIS installer (the only bundle target), with `src-tauri/tools/` as its
-  resources. A release is built by the workflow (below), not by hand.
+- `bun install` once, then `bun run tauri build` on Windows: it builds the
+  front end into `build/` and the NSIS installer (the only bundle target),
+  whose one resource is the licences folder (below). The installer carries no
+  FFmpeg or libvips: the app downloads them (see "The tools"). A release is
+  built by the workflow (below), not by hand.
 - The Rust toolchain is pinned in `rust-toolchain.toml`, the packages in
   `package.json` (exact versions); `Cargo.lock` and `bun.lock` are committed.
 - The workspace has two crates: `crates/engine` (package
@@ -34,12 +35,12 @@ All five before every commit:
 They need Rust (the version in `rust-toolchain.toml`, installed by `rustup`)
 and bun on the path. The image tests run libvips: they take `vips` and
 `vipsheader` from `$LK_TRANSCODER_TOOLS` when it is set (`vips/bin/` under
-it, as the app bundles them), else from the path (`brew install vips` on a
+it, as the toolbox lays them out), else from the path (`brew install vips` on a
 Mac), and fail, never skip, without them. They make their own pictures; the
 kept files are `crates/engine/tests/fixtures/animated.webp` (three frames of
 noise, made with `vips` and `img2webp`) and `hevc.heic` (64 by 48 of
 Gaussian noise, made with `vips gaussnoise`, `bandjoin`, `cast` and
-`copy ...[compression=hevc,strip]`, because the bundled Windows libvips has
+`copy ...[compression=hevc,strip]`, because the pinned Windows libvips has
 no HEVC encoder). Every test is written to run on a Mac and on Windows
 (Windows is proven by the `check` workflow, below), and none reaches the
 network. Where a test needs the system, it asks in a way of each: the
@@ -88,7 +89,9 @@ Tests that run no encode take nothing.
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
   the thin layer: fourteen commands (`view`, `connect`, `set_paused`,
   `set_force_software`, `set_limits`, `fetch_tools`, `cancel_fetch_tools`,
-  `set_tools_dirs`, `choose_folder`, `show_licences`, `clear_cache`,
+  `set_tools_dirs`, `choose_folder` (the system's folder picker, through
+  `tauri-plugin-dialog` from Rust; the page gives no path), `show_licences`,
+  `clear_cache`,
   `disconnect`, `quit`, `keep_working`), the update's two
   (`update_check`, `update_install`, from `src-tauri/src/update.rs`), sixteen
   in all, the events `view` and `close-asked`, and the window's close.
@@ -98,8 +101,8 @@ Tests that run no encode take nothing.
   asked from the back end).
 - `show_licences` (`src-tauri/src/licences.rs`) opens the installed
   `licences` folder in the file manager: the resource directory's
-  `licences`, simplified with `dunce` as the tools' path is, never a path
-  from the page (the command takes no argument, so its permission
+  `licences`, simplified with `dunce` (Windows gives it as `\\?\C:\...`),
+  never a path from the page (the command takes no argument, so its permission
   `allow-show-licences` reaches that folder only). It starts
   `%SystemRoot%\explorer.exe` with the folder as its one argument through
   `std::process::Command` (no crate or plugin added; `open` on a Mac and
@@ -386,102 +389,135 @@ goes however the job ends. A job of a kind the app does not know is still
   of the three encoders, the Windows runner's has them and no hardware), so
   only a PC with such a GPU proves them.
 
-## The bundled tools
+## The tools
 
-- The installer carries FFmpeg (a GPL build of `GyanD/codexffmpeg`) and
-  libvips (the `web` build of `libvips/build-win64-mxe`) for Windows x64.
-  `tools.lock.json` pins each archive by address and SHA-256 and names the
-  files taken from it and where they go under `src-tauri/tools/` (ignored by
-  git): `ffmpeg/ffmpeg.exe`, `ffmpeg/ffprobe.exe`, `vips/bin/` whole (the
-  programs need the libraries beside them), and `licences/` with each
-  archive's own licence files. The FFmpeg
-  builder publishes a `.sha256` file for each package, and the lock's hash
-  matches it. libvips publishes no checksum for its Windows archives: the
-  lock's hash was compared with the digest GitHub shows for the release
-  asset. The libvips archive holds no licence file but libvips's own; its
-  libraries and their licences are listed in the build's repository (the
-  table "libvips-web dependencies" of its `README.md` at the release's tag),
-  and, with those it leaves out and their texts, in `third-party/libvips/`.
-- The installer carries `licences\` beside the app (the resource `licences/`
-  of `tauri.conf.json`, the tools being `tools/ffmpeg/` and `tools/vips/`):
-  `node scripts/licences.mjs` writes it into `src-tauri/licences/` (ignored by
-  git). It holds the app's `LICENSE` and `LICENSE-EXCEPTION.md` (the
-  additional permission, under the GPL's section 7, to link Microsoft's Edge
-  WebView2 Loader, which `webview2-com-sys` links into the Windows app, whose
-  source code Microsoft does not publish and which is not part of Windows;
-  Owlee Software Ltd grants it as the copyright holder, and the README names
-  it beside the licence) and `THIRD-PARTY.md` (what is bundled, under which
-  licence, and where its source is), all three copied from the top of the
-  repository so that a build never installs a stale one; the tools' licence
-  files; for each build, `ffmpeg/` and `libvips/`, `libraries/<name>/...` with
-  the licence texts of every library built into it
-  (`libvips/libraries/crates/...` for the 127 crates inside `librsvg-2-2.dll`)
-  and a generated `LIBRARIES.txt` (each library's version, licence, how it is
-  linked, its source at that version, a note and its texts; plain text, lines
-  of at most 100 characters but an address); the typefaces' licences
-  (`typefaces/`); and a generated `THIRD-PARTY-NOTICES.txt` (whose header
-  names the copyright holder, the licence, the exception, `THIRD-PARTY.md`,
-  the builds' folders and `typefaces/`) of every crate linked into the Windows
-  app (`cargo metadata --filter-platform x86_64-pc-windows-msvc`, normal
-  dependencies, no procedural macros), every npm package the page bundles (the
-  dependencies of `package.json` with theirs, and the packages of the client
-  build's modules, which the plugin in `vite.config.ts` writes to
-  `target/front-end-packages.json`) and the Rust standard library. It runs in
-  `beforeBuildCommand`, after `bun run build`, so `bun run tauri build` and
-  both workflows run it; it needs the tools fetched first. The same input
-  gives the same bytes (sorted, no dates). About 440 files and 6 MB; the
-  longest path, from the folder, is 92 characters.
-- The libraries' lists and texts are kept in `third-party/`, byte for byte
-  (`.gitattributes`: `-text`): `ffmpeg/libraries.json` and
-  `libvips/libraries.json` (with `crates`), each `texts` entry naming its file
-  under `texts/`, where it was taken from and its SHA-256, and
-  `app/extra.json` with `app/texts/`: licence files in a crate's subfolders,
-  the texts of crates that ship none (with `webview2-com-sys`, Microsoft's
-  `LICENSE.txt` and `NOTICE.txt` of `Microsoft.Web.WebView2` 1.0.3800.47,
-  whose `WebView2LoaderStatic.lib` is, byte for byte, the crate's; a new
-  `webview2-com-sys` needs the SDK version its `update-bindings` names,
-  checked the same way), tailwindcss (its CSS is in the page; the plugin
-  records only JavaScript) and the Rust standard library of
-  `rust-toolchain.toml`. The `note`, `licence` and list fields are written for
-  the person who reads `LIBRARIES.txt`: impersonal, a fact or a plain "not
-  known"; a text, its `sha256` and its `from` are never edited. A test checks
-  that `LIBRARIES.txt` holds no working notes ("my reading", "HEAD request"
-  and the like) and that `THIRD-PARTY.md` states the credits FreeType and the
-  IJG (mozjpeg) ask for. A test checks every text against its SHA-256, and the
-  script checks them again as it copies. The script stops, naming it, at a
-  crate or npm package with no licence expression or no licence text from any
-  of these, at a library of a build with none, and at an entry of `extra.json`
-  for a crate or package the app does not have at that version, or a standard
-  library of another toolchain.
-- `node scripts/fetch-tools.mjs` downloads each archive to a temporary
-  directory and refuses it, naming it, when its SHA-256 is not the lock's;
-  only when all match does it unpack the listed files (an entry with `..`,
-  an absolute path, a `:`, a name ending in a dot or a space, or a reserved
-  Windows name such as `CON` or `NUL` refuses the archive; a download may
-  take 10 minutes) into a directory that then takes the
-  place of `src-tauri/tools/`. A stamp of the lock's hash beside them makes a
-  later run do nothing. It needs Node 24 and nothing else: it reads `.zip`
-  itself with `node:zlib`, so a pinned archive must be a `.zip` (no `.7z`,
-  no Zip64). On a Mac it runs too; the files are Windows programs and are not
-  run there.
+- The installer carries no FFmpeg or libvips. The app downloads them, at the
+  user's request, from their makers' own releases: FFmpeg (a GPL build of
+  `GyanD/codexffmpeg`) and libvips (the `web` build of
+  `libvips/build-win64-mxe`), for Windows x64. Why: decision 0005 in the
+  brain ("The app downloads FFmpeg and libvips; it does not carry them").
+  `tools.lock.json` pins each archive and nothing else does: its address
+  (`https` only), `sha256`, `size` (bytes of the archive), `unpacked` (bytes
+  of the files taken from it), `licence` (the words the Tools screen shows)
+  and `files`, the files taken and where they go: `ffmpeg/ffmpeg.exe`,
+  `ffmpeg/ffprobe.exe`, `vips/bin/` whole (the programs need the libraries
+  beside them), and `licences/<tool>/` with each archive's own licence files.
+  The engine reads it with `include_str!` (`crates/engine/src/toolbox.rs`),
+  and `scripts/fetch-tools.mjs` reads the same file.
+- The toolbox (`toolbox.rs`): the tools live in
+  `<data_dir>/tools/<lock id>/` (the data folder is
+  `%LOCALAPPDATA%\software.owlee.lightkeeper.transcoder`; the lock id is the
+  first 12 hex digits of the SHA-256 of `tools.lock.json` as compiled in, so
+  new pins are a new folder), with `ready.json` written last. A download
+  sends no credential and its `User-Agent` is `lk-transcoder/<version>`; it
+  is given up when no byte arrives for 60 seconds and tried three times. An
+  archive whose SHA-256 differs is deleted and never unpacked; unpacking
+  writes only the files the lock names (a path that leaves the folder, is
+  absolute or has a name Windows reserves refuses the archive), into
+  `<lock id>.part/`, which becomes the folder by one rename. Once a new
+  folder is ready, the folders of earlier pins are removed. "Works" means
+  `ffmpeg -version`, `ffprobe -version`, `vips --version` and
+  `vipsheader --version` each exit 0 and `ffmpeg -hide_banner -encoders`
+  lists `libx264` and `libx265`.
+- The gate (`App` in `src-tauri/src/app.rs`): after the update check and
+  before pairing, the app looks for its tools; until they are ready the
+  engine is not started (no check-in, no job), and the page shows the Tools
+  screen (`src/lib/screens/Tools.svelte`), "Two tools to download": what will
+  be downloaded, from whom, under which licence, how large, and one button
+  (Download, Cancel, Try again), with "I have them already" for folders of
+  one's own. A tool that vanishes later stops the asking for work before the
+  next check-in and brings the screen back; the job in hand ends as it would
+  have. A release build is always behind the gate (`ToolSource::Toolbox`,
+  `tools()` in `src-tauri/src/lib.rs`); a debug build and the tests take
+  fixed tools (`ToolSource::Fixed`, see "Run").
+- A copy of one's own: Settings and the Tools screen have a folder for
+  FFmpeg (`ffmpeg.exe` and `ffprobe.exe`) and one for libvips (`vips.exe`
+  and `vipsheader.exe`), the settings `ffmpegDir` and `vipsDir` (empty or
+  missing is the app's download). A folder that is set is probed like a
+  download and is never downloaded into; while it does not pass, the screen
+  says which file or encoder is missing and looks again every 5 seconds.
+- `node scripts/fetch-tools.mjs` fetches the same archives for the tests and
+  the workflows, into `target/tools/` (no resource of the installer, so a
+  stale copy is never bundled; `--out` chooses another folder). It
+  downloads each archive to a temporary directory and refuses it, naming
+  it, when its SHA-256 or its size is not the lock's, or the files it
+  unpacks are not `unpacked` bytes; only when all match does it unpack them
+  (the same refusals of a path as the toolbox's; a download may take 10
+  minutes) into a directory that then takes the place of `target/tools/`. A
+  stamp of the lock's hash beside them makes a later run do nothing. It
+  needs Node 24 and nothing else: it reads `.zip` itself with `node:zlib`, so
+  a pinned archive must be a `.zip` (no `.7z`, no Zip64). On a Mac it runs
+  too; the files are Windows programs and are not run there. The tests take
+  them through `LK_TRANSCODER_TOOLS` (see "Test").
 - `node scripts/check-tools.mjs` runs the fetched tools, on Windows only:
   `ffmpeg -encoders` must list `libx264`, `libx265`, `h264_nvenc`,
   `hevc_nvenc`, `h264_qsv`, `hevc_qsv`, `h264_amf` and `hevc_amf`, and
-  `ffprobe -version` and `vips --version` must answer. Its parsing is tested on a Mac
-  (`scripts/check-tools.test.ts`); the real runs are the workflows'.
-- To move to a newer release of a tool: change its entry in `tools.lock.json`
-  (version, address, the SHA-256 worked out from the downloaded file and
-  compared with the publisher's own where there is one, the paths inside the
-  archive, listed with `unzip -l`), update `THIRD-PARTY.md`, and change the
-  build's list and texts in `third-party/` with it: every library of the new
-  build, its version, licence, how it is linked, its source at that version
-  and its texts with their SHA-256 (a new Rust toolchain or a moved crate
-  changes `app/extra.json` the same way; the script refuses an entry left
-  behind). Run `node scripts/fetch-tools.mjs`, and open a pull request: the
-  `check` workflow runs `check-tools.mjs` and the tests against the bundled
-  libvips and FFmpeg on Windows.
+  `ffprobe -version` and `vips --version` must answer. Its parsing is tested
+  on a Mac (`scripts/check-tools.test.ts`); the real runs are the workflows'.
+- To move to a newer release of a tool: change its entry in
+  `tools.lock.json`: `version`, `url`, `sha256` (worked out from the
+  downloaded file and compared with the publisher's own where there is one:
+  the FFmpeg builder publishes a `.sha256` file for each package; libvips
+  publishes none for its Windows archives, so the hash is compared with the
+  digest GitHub shows for the release asset), `size` (the archive's bytes),
+  `unpacked` (the sum of the bytes of the files `files` names, which
+  `fetch-tools.mjs` reports when it differs) and the paths inside the
+  archive (listed with `unzip -l`). Update `THIRD-PARTY.md` (a test checks
+  that it names each pin's address, SHA-256, version and licence). Run
+  `node scripts/fetch-tools.mjs`, and open a pull request: the `check`
+  workflow runs `check-tools.mjs` and the tests against the new tools. New pins are a new lock id, so an
+  installed app that updates downloads them once, and removes the earlier
+  copies when the new ones are ready.
 - The tools are run with no console window on Windows
   (`CREATE_NO_WINDOW` in `crates/engine/src/tools.rs`).
+
+## The licences folder
+
+- The installer carries `licences\` beside the app (the one resource,
+  `licences/`, of `tauri.conf.json`): `node scripts/licences.mjs` writes it
+  into `src-tauri/licences/` (ignored by git). It holds the app's `LICENSE`
+  and `LICENSE-EXCEPTION.md` (the additional permission, under the GPL's
+  section 7, to link Microsoft's Edge WebView2 Loader, which
+  `webview2-com-sys` links into the Windows app, whose source code Microsoft
+  does not publish and which is not part of Windows; Owlee Software Ltd
+  grants it as the copyright holder, and the README names it beside the
+  licence) and `THIRD-PARTY.md` (what the installer carries, and the two
+  builds the app downloads: each one's version, licence, address and
+  SHA-256, and that their licence files are unpacked with them in
+  `tools\<id>\licences` under the data folder), all three copied from the
+  top of the repository so that a build never installs a stale one; the
+  typefaces' licences (`typefaces/`); and a generated
+  `THIRD-PARTY-NOTICES.txt` (whose header names the copyright holder, the
+  licence, the exception, `THIRD-PARTY.md`, `typefaces/` and that the
+  installer does not carry FFmpeg or libvips) of every crate linked into the
+  Windows app (`cargo metadata --filter-platform x86_64-pc-windows-msvc`,
+  normal dependencies, no procedural macros), every npm package the page
+  bundles (the dependencies of `package.json` with theirs, and the packages
+  of the client build's modules, which the plugin in `vite.config.ts` writes
+  to `target/front-end-packages.json`) and the Rust standard library. It
+  runs in `beforeBuildCommand`, after `bun run build`, so
+  `bun run tauri build` and both workflows run it; it needs no tools. The
+  same input gives the same bytes (sorted, no dates). Nothing of FFmpeg or
+  libvips is in it.
+- The texts the app's packages do not ship are kept in `third-party/app/`,
+  byte for byte (`.gitattributes`: `-text`): `extra.json` with `texts/`:
+  licence files in a crate's subfolders, the texts of crates that ship none
+  (with `webview2-com-sys`, Microsoft's `LICENSE.txt` and `NOTICE.txt` of
+  `Microsoft.Web.WebView2` 1.0.3800.47, whose `WebView2LoaderStatic.lib` is,
+  byte for byte, the crate's; a new `webview2-com-sys` needs the SDK version
+  its `update-bindings` names, checked the same way), tailwindcss (its CSS
+  is in the page; the plugin records only JavaScript) and the Rust standard
+  library of `rust-toolchain.toml`. Each `texts` entry names its file under
+  `texts/`, where it was taken from and its SHA-256; a text, its `sha256`
+  and its `from` are never edited, and the `note` and `licence` fields are
+  written for the person who reads the notices: impersonal, a fact or a
+  plain "not known". A test checks every text against its SHA-256 (and that
+  no text is kept that no entry names), and the script checks them again as
+  it reads them. The script stops, naming it, at a crate or npm package with
+  no licence expression or no licence text from any of these, and at an
+  entry of `extra.json` for a crate or package the app does not have at
+  that version, or a standard library of another toolchain (a new Rust
+  toolchain or a moved crate changes `extra.json`).
 
 ## Updates and releases
 
@@ -513,24 +549,25 @@ goes however the job ends. A job of a kind the app does not know is still
   `requireSignedVersion` refuses an update whose signature was made for
   another version than the one announced.
 - What runs where. On this Mac: the five checks, `scripts/e2e.sh`, and
-  `node scripts/fetch-tools.mjs` (download and check only). On GitHub, on
+  `node scripts/fetch-tools.mjs` (download and check only). Only Windows
+  runs the tools (the `check` workflow). On GitHub, on
   `windows-latest`: `.github/workflows/check.yml` on every pull request and
   every push to `main` (read-only, no secret), with two jobs. `check`: the
-  tools fetched and checked, `cargo fmt --check`, clippy and
-  `cargo test --workspace` with `--locked` and `LK_TRANSCODER_TOOLS` set to
-  the bundled tools, the image tests once more with that path prefixed with
-  `\\?\` (the form Tauri's resource directory takes on Windows, which the
-  app simplifies with `dunce`), `bun run check`, `bun run test` (these
-  three run even when a step before them failed, so one run shows both).
-  `installer`: the NSIS installer built as the release builds it, but with
+  tools fetched into `target/tools` and checked, `cargo fmt --check`, clippy
+  and `cargo test --workspace` with `--locked` and `LK_TRANSCODER_TOOLS` set
+  to `target\tools`, the image tests once more with that path prefixed with
+  `\\?\`, `bun run check`, `bun run test` (these three run even when a
+  step before them failed, so one run shows both). `installer`: the NSIS
+  installer built as the release builds it, but with
   `bundle.createUpdaterArtifacts` set to false on the command line (no
   signing key, so the placeholder key does not matter), installed silently
   on the runner (`/S` and `/D=`, which starts no app) to list the installed
-  `licences` folder's top two levels and fail when a file it must hold is
-  missing, uploaded as the
-  workflow artifact `installer`, kept 7 days. To install a pull request's
-  build: `gh run download <run id> --repo owleesoftware/lk-transcoder
-  --name installer`, then run the `-setup.exe` it holds. And
+  `licences` folder's top two levels and fail when `LICENSE`,
+  `LICENSE-EXCEPTION.md`, `THIRD-PARTY.md` or `THIRD-PARTY-NOTICES.txt` is
+  missing or a `tools` folder is installed, uploaded as the workflow
+  artifact `installer`, kept 7 days. To install a pull request's build:
+  `gh run download <run id> --repo owleesoftware/lk-transcoder --name
+  installer`, then run the `-setup.exe` it holds. And
   `.github/workflows/release.yml` on a version tag only. A pull request is
   merged only with the `check` workflow green.
 - A release: raise the version in `src-tauri/tauri.conf.json`, in the
@@ -539,10 +576,9 @@ goes however the job ends. A job of a kind the app does not know is still
   `windows-latest`: it checks that the tag is `v` and the version, that the
   three places of the version agree, that the tag's commit is on `main` and
   that the key is not the placeholder (`scripts/check-release.mjs`), fetches
-  and checks the tools, runs the engine's tests (every file under
-  `crates/engine/tests`) with the bundled libvips and FFmpeg
-  (`LK_TRANSCODER_TOOLS`), then `tauri-apps/tauri-action` builds the
-  installer, signs the update and uploads the installer, its signature and
+  and checks the tools into `target/tools`, runs the engine's tests (every
+  file under `crates/engine/tests`) with those (`LK_TRANSCODER_TOOLS`),
+  then `tauri-apps/tauri-action` builds the installer (no tools in it), signs the update and uploads the installer, its signature and
   `latest.json` to a draft release. The last step makes the draft public
   only once those three are there (`check-release.mjs assets`), so
   "latest" never points at half a release. Every action is pinned to a

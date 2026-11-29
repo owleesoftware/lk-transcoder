@@ -5,15 +5,6 @@
 // - LICENSE, the app's own, LICENSE-EXCEPTION.md, the additional permission
 //   to link Microsoft's WebView2 loader, and THIRD-PARTY.md, from the top of
 //   the repository, so that a build never installs a stale copy;
-// - the licence files of the bundled programs, as fetched with them into
-//   src-tauri/tools/licences/;
-// - for each of the two builds the app carries, FFmpeg's and libvips's,
-//   <build>/libraries/<name>/... with the licence texts of every library built
-//   into it (and, for libvips, libraries/crates/... for the Rust crates inside
-//   librsvg), and <build>/LIBRARIES.txt, which lists each library with its
-//   version, licence, how it is linked, where its source is at that version,
-//   a note and its texts. Both come from third-party/<build>/libraries.json and
-//   the texts beside it, each checked against the SHA-256 the JSON gives;
 // - typefaces/<name>.txt, the licence of each typeface the page bundles;
 // - THIRD-PARTY-NOTICES.txt: every Rust crate linked into the Windows app and
 //   every npm package bundled into its page, each with its version, its
@@ -25,6 +16,10 @@
 //   standard library's texts. A package with no licence expression, or no
 //   licence text from any of these, stops the script, named; so does an entry
 //   of extra.json for something the app does not link at that version.
+//
+// The installer carries no tools: the app downloads FFmpeg and libvips at the
+// user's request, and their licence files are unpacked with them under the
+// app's data folder, so nothing of theirs is written here.
 //
 // The same input gives the same bytes: everything is sorted, nothing is dated.
 //
@@ -46,7 +41,6 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
 	copyFileSync,
-	cpSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
@@ -82,50 +76,14 @@ holds the source it was built from.
 This file lists the Rust crates compiled into the app and the npm packages
 bundled into its page, each with its version, its licence (the expression its
 authors give), where its source is, and the licence and notice files it ships,
-as it ships them. The programs the installer carries beside the app (FFmpeg
-and libvips) and the libraries built into them are described in THIRD-PARTY.md
-in this folder, with their licences in ffmpeg/ and libvips/; the typefaces'
-licences are in typefaces/.
+as it ships them. The typefaces' licences are in typefaces/. The installer
+does not carry FFmpeg or libvips: the app downloads them at the user's
+request from their makers' own releases, as THIRD-PARTY.md in this folder
+describes, and their licence files are unpacked with them.
 `;
-
-/** The two builds the installer carries, as folders of third-party/ and of the licences folder. */
-const BUILDS = {
-	ffmpeg: {
-		title: 'Libraries of the FFmpeg build',
-		about: [
-			'Each block below is a library built into ffmpeg.exe and ffprobe.exe: its name and version, its',
-			'licence, how it is linked, where its source is at that version, a note, and its licence texts,',
-			'which are in the libraries folder beside this file. The whole build is under the GNU General',
-			'Public License, version 3 or later.',
-			'',
-			'Some versions are not known: the build does not record them. The note of each such library says',
-			'VERSION NOT PINNED and names the release its texts were taken from. The scripts its builder ran',
-			'to make this build are not published. libpng and zstd may be in the build and are not listed:',
-			'the programs do not show either way.'
-		]
-	},
-	libvips: {
-		title: 'Libraries of the libvips build',
-		about: [
-			'Each block below is a library of the libvips build, whose programs and libraries are its bin',
-			'folder: its name and version, its licence, how it is linked, where its source is at that',
-			'version, a note, and its licence texts, which are in the libraries folder beside this file.',
-			'After them come the Rust crates built into librsvg-2-2.dll, their texts in libraries/crates.',
-			'',
-			"The list of those crates was worked out from librsvg's own Cargo.lock at this version, not read",
-			'from the build, so a crate may be wrongly in or out. The crates and libraries the Rust standard',
-			"library itself depends on have no texts here. The build's base, MXE (kleisauke/mxe), is pinned",
-			'by a branch, llvm-mingw-20261105; the commit named here, ed10e008aa5926ab4aa9fb1226aee9e889f1aa1f,',
-			"is that branch's head on the day it was read (2026-11-29)."
-		]
-	}
-};
 
 /** The app's own files at the top of the folder, from the repository's top. */
 const OWN = ['LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY.md'];
-
-/** The longest line of LIBRARIES.txt, but for a word (an address) longer than that. */
-const WIDTH = 100;
 
 /** The names of the licence and notice files at the top of `dir`, sorted. */
 export function licenceFiles(dir) {
@@ -245,83 +203,6 @@ function thirdPartyText(dir, text, whose) {
 		throw new Error(`${whose}: the text ${text.file} is not the one its JSON names (SHA-256).`);
 	}
 	return bytes;
-}
-
-/** `text` as lines of at most WIDTH characters, the first indented by `first`, the rest by `rest`. */
-function wrap(text, first, rest) {
-	const lines = [];
-	let line = first;
-	for (const word of String(text).split(/\s+/).filter(Boolean)) {
-		if (line.trim() !== '' && line.length + 1 + word.length > WIDTH) {
-			lines.push(line);
-			line = rest + word;
-		} else {
-			line += line.trim() === '' ? word : ` ${word}`;
-		}
-	}
-	lines.push(line);
-	return lines;
-}
-
-/** `label: value`, indented by two spaces, its further lines by four. */
-const field = (label, value) => wrap(`${label}: ${value}`, '  ', '    ');
-
-/** The block of LIBRARIES.txt of one library. */
-function libraryBlock(library) {
-	return [
-		...wrap(`${library.name} ${library.version}`, '', '  '),
-		...field('Licence', library.licence),
-		...field('Linked', library.linked),
-		...field('Source', library.source),
-		...(library.note ? field('Note', library.note) : []),
-		'  Texts:',
-		...library.texts.map((t) => `    libraries/${t.file}`)
-	].join('\n');
-}
-
-/** The text of <build>/LIBRARIES.txt. */
-function librariesText(about, json) {
-	const { build } = json;
-	const parts = [
-		[about.title, '='.repeat(about.title.length)].join('\n'),
-		[
-			...wrap(`Build: ${build.name}`, '', '  '),
-			`Archive: ${build.archive}`,
-			`SHA-256: ${build.sha256}`
-		].join('\n'),
-		about.about.join('\n'),
-		`Libraries (${json.libraries.length})`,
-		...[...json.libraries].sort(byName).map(libraryBlock)
-	];
-	if (json.crates?.length) {
-		parts.push(`Rust crates built into librsvg-2-2.dll (${json.crates.length})`);
-		parts.push(...[...json.crates].sort(byName).map(libraryBlock));
-	}
-	return `${parts.join('\n\n')}\n`;
-}
-
-/** The text of LIBRARIES.txt of `build` (`ffmpeg` or `libvips`), from its libraries.json. */
-export function librariesFile(build, json) {
-	return librariesText(BUILDS[build], json);
-}
-
-/** Writes <build>/libraries/ and <build>/LIBRARIES.txt into `out`; answers how many libraries. */
-function writeBuild(name, dir, out) {
-	const json = readJson(join(dir, 'libraries.json'));
-	const all = [...json.libraries, ...(json.crates ?? [])];
-	for (const library of all) {
-		const whose = `The library ${library.name} ${library.version} of the ${name} build`;
-		if (!library.licence) throw new Error(`${whose} has no licence expression.`);
-		if (!library.texts?.length) throw new Error(`${whose} has no licence text.`);
-		for (const text of library.texts) {
-			const bytes = thirdPartyText(join(dir, 'texts'), text, whose);
-			const target = join(out, name, 'libraries', text.file);
-			mkdirSync(dirname(target), { recursive: true });
-			writeFileSync(target, bytes);
-		}
-	}
-	writeFileSync(join(out, name, 'LIBRARIES.txt'), librariesText(BUILDS[name], json));
-	return all.length;
 }
 
 const key = (name, version) => `${name} ${version}`;
@@ -444,10 +325,7 @@ function notices(crates, packages, std, found, stdFiles) {
 }
 
 /** Writes the folder `out` anew; see the top of this file. */
-export function writeLicences({ metadata, rootCrate, web, bundled, toolsLicences, thirdParty, app, rustVersion, out }) {
-	if (!existsSync(toolsLicences)) {
-		throw new Error("The bundled tools' licences are missing: run node scripts/fetch-tools.mjs first.");
-	}
+export function writeLicences({ metadata, rootCrate, web, bundled, thirdParty, app, rustVersion, out }) {
 	for (const file of OWN) {
 		if (!existsSync(join(app, file))) throw new Error(`The app's ${file} is missing.`);
 	}
@@ -472,10 +350,7 @@ export function writeLicences({ metadata, rootCrate, web, bundled, toolsLicences
 
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(out, { recursive: true });
-	cpSync(toolsLicences, out, { recursive: true });
 	for (const file of OWN) copyFileSync(join(app, file), join(out, file));
-	let libraries = 0;
-	for (const build of Object.keys(BUILDS)) libraries += writeBuild(build, join(thirdParty, build), out);
 	const typefaces = packages.filter((p) => /^@fontsource(-variable)?\//.test(p.name));
 	if (typefaces.length > 0) mkdirSync(join(out, 'typefaces'));
 	for (const typeface of typefaces) {
@@ -483,7 +358,7 @@ export function writeLicences({ metadata, rootCrate, web, bundled, toolsLicences
 		writeFileSync(join(out, 'typefaces', `${basename(typeface.name)}.txt`), licence.text);
 	}
 	writeFileSync(join(out, 'THIRD-PARTY-NOTICES.txt'), notices(crates, packages, std, found, stdFiles));
-	return { crates: crates.length, packages: packages.length, libraries };
+	return { crates: crates.length, packages: packages.length };
 }
 
 function main() {
@@ -506,14 +381,13 @@ function main() {
 		rootCrate: 'lk-transcoder',
 		web: repo,
 		bundled: readJson(list),
-		toolsLicences: join(repo, 'src-tauri', 'tools', 'licences'),
 		thirdParty: join(repo, 'third-party'),
 		app: repo,
 		rustVersion: toolchain[1],
 		out: join(repo, 'src-tauri', 'licences')
 	});
 	console.log(
-		`Wrote src-tauri/licences/ (${written.crates} crates, ${written.packages} npm packages, ${written.libraries} libraries of the two builds).`
+		`Wrote src-tauri/licences/ (${written.crates} crates, ${written.packages} npm packages).`
 	);
 }
 

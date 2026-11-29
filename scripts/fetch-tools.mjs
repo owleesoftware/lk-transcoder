@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Fetches the tools the Windows app bundles: each archive of tools.lock.json is
+// Fetches the tools of tools.lock.json for the tests and the workflows (the
+// installer carries none: the app downloads them itself): each archive is
 // downloaded to a temporary directory and its SHA-256 and size compared with
 // the lock's. The app reads the same lock (its `size` and `unpacked` for the
 // free space and the progress, its `licence` for the words it shows), so the
@@ -12,7 +13,7 @@
 // Node's standard library only: the archives are .zip files, read here with
 // node:zlib (stored and deflated entries; no Zip64, no encryption).
 //
-//   node scripts/fetch-tools.mjs [--lock tools.lock.json] [--out src-tauri/tools]
+//   node scripts/fetch-tools.mjs [--lock tools.lock.json] [--out target/tools]
 
 import { createHash } from 'node:crypto';
 import {
@@ -42,7 +43,7 @@ const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9¹²³]|lpt[
 class Refusal extends Error {}
 
 function options(argv) {
-	const named = { lock: join(repo, 'tools.lock.json'), out: join(repo, 'src-tauri', 'tools') };
+	const named = { lock: join(repo, 'tools.lock.json'), out: join(repo, 'target', 'tools') };
 	for (let i = 0; i < argv.length; i += 2) {
 		const key = argv[i]?.replace(/^--/, '');
 		if (!(key in named) || argv[i + 1] === undefined) {

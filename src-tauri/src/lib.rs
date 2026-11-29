@@ -221,28 +221,24 @@ fn close_requested(handle: &AppHandle) {
     }
 }
 
-/// The tools beside the app in a release build; in a debug build those of
-/// `LK_TRANSCODER_TOOLS`, or the ones on the path, with no gate, unless
-/// `LK_TRANSCODER_TOOLS_GATE` is set: then the toolbox's, behind the gate, as
-/// a person meets them.
-fn tools(handle: &AppHandle) -> tauri::Result<ToolSource> {
-    if cfg!(debug_assertions) {
-        if std::env::var_os("LK_TRANSCODER_TOOLS_GATE").is_some_and(|v| !v.is_empty()) {
-            Ok(ToolSource::Toolbox(Arc::new(Downloads)))
-        } else {
-            Ok(Tools::from_env().into())
-        }
+/// Where the engine's tools come from. A release build always takes the
+/// toolbox's, behind the gate: the installer carries no tools, and the app
+/// downloads them. A debug build takes those of `LK_TRANSCODER_TOOLS`, or the
+/// ones on the path, with no gate, unless `LK_TRANSCODER_TOOLS_GATE` is set:
+/// then the toolbox's, as a person meets them.
+fn tools() -> ToolSource {
+    let gate = std::env::var_os("LK_TRANSCODER_TOOLS_GATE");
+    if behind_the_gate(cfg!(debug_assertions), gate.as_deref()) {
+        ToolSource::Toolbox(Arc::new(Downloads))
     } else {
-        Ok(Tools::in_dir(&tools_dir(&handle.path().resource_dir()?)).into())
+        Tools::from_env().into()
     }
 }
 
-/// `tools` in the resource directory. On Windows that directory comes
-/// canonicalized, as `\\?\C:\...`: the prefix is dropped from a drive's
-/// path that does not need it, so the tools are run from the path they have
-/// always been run from.
-fn tools_dir(resource_dir: &std::path::Path) -> std::path::PathBuf {
-    dunce::simplified(resource_dir).join("tools")
+/// Whether the tools come from the toolbox, behind the gate: always in a
+/// release build, and in a debug build when `gate` is set and not empty.
+fn behind_the_gate(debug: bool, gate: Option<&std::ffi::OsStr>) -> bool {
+    !debug || gate.is_some_and(|v| !v.is_empty())
 }
 
 /// Shows the main window and brings it to the front.
@@ -280,7 +276,7 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             let app = App::new(
                 store,
                 Arc::new(SystemHost::new()),
-                tools(&handle)?,
+                tools(),
                 handle.path().app_local_data_dir()?,
                 tauri_app.package_info().version.to_string(),
             );
@@ -368,32 +364,18 @@ mod tests {
     }
 
     #[test]
-    fn the_tools_directory_is_plain_where_it_can_be() {
-        use std::path::Path;
+    fn a_release_build_is_always_behind_the_gate() {
+        use std::ffi::OsStr;
 
-        use super::tools_dir;
+        use super::behind_the_gate;
 
-        // A path with no prefix is only joined.
-        let plain = Path::new("resources");
-        assert_eq!(tools_dir(plain), plain.join("tools"));
-        // Windows's resource directory comes canonicalized, with `\\?\`: it
-        // goes from a drive's path, where it is not needed, and stays where it
-        // is (a name Windows cannot open without it). `dunce` leaves a share's
-        // path (`\\?\UNC\...`) as it is, on purpose: the app is installed
-        // on a drive.
-        if cfg!(windows) {
-            for (given, expected) in [
-                (r"\\?\C:\Program Files\App", r"C:\Program Files\App\tools"),
-                (
-                    r"\\?\UNC\server\share\App",
-                    r"\\?\UNC\server\share\App\tools",
-                ),
-                (r"\\?\C:\App\CON", r"\\?\C:\App\CON\tools"),
-                (r"\\?\C:\App\name.", r"\\?\C:\App\name.\tools"),
-            ] {
-                assert_eq!(tools_dir(Path::new(given)), Path::new(expected), "{given}");
-            }
-        }
+        // A release build takes its tools from the toolbox, whatever is set.
+        assert!(behind_the_gate(false, None));
+        assert!(behind_the_gate(false, Some(OsStr::new(""))));
+        // A debug build only when asked to.
+        assert!(!behind_the_gate(true, None));
+        assert!(!behind_the_gate(true, Some(OsStr::new(""))));
+        assert!(behind_the_gate(true, Some(OsStr::new("1"))));
     }
 
     #[test]
@@ -428,6 +410,12 @@ mod tests {
         // No licence page: its words ask the user to accept the licence,
         // which the GPL does not ask; the licence is installed instead.
         assert!(bundle.get("licenseFile").is_none());
+        // The installer carries the licences folder and no tools: the app
+        // downloads them.
+        assert_eq!(
+            bundle["resources"],
+            serde_json::json!({ "licences/": "licences/" })
+        );
         assert_eq!(config.bundle.license.as_deref(), Some("GPL-3.0-or-later"));
     }
 }

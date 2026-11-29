@@ -16,10 +16,12 @@ FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License in
 its section 7: to link Microsoft's Edge WebView2 Loader, which the Windows
 app links.
 
-The installer also carries FFmpeg and libvips, builds made by others that the
-app runs as separate programs and does not link. Each, and each library built
-into them, is under its own licence. `THIRD-PARTY.md` lists them with their
-licences and where the source of each is.
+The app runs FFmpeg and libvips, builds made by others, as separate programs
+and does not link them. The installer does not carry them: on first start, at
+the user's request, the app downloads the builds pinned in `tools.lock.json`
+from their makers' own releases, each under its own licence, or uses copies of
+the user's own. `THIRD-PARTY.md` names them, with their licences and
+addresses, and lists what the installer does carry.
 
 The Lightkeeper server and web client are not part of this repository; they
 talk to the app over HTTP only. How to build, test and run the app is in

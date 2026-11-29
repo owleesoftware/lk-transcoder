@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { librariesFile, licenceFiles, linkedCrates, writeLicences } from './licences.mjs';
+import { licenceFiles, linkedCrates, writeLicences } from './licences.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -95,16 +95,9 @@ function text(file: string, contents: string) {
 	return { file, from: `https://example.org/${file}`, sha256: sha256(contents) };
 }
 
-const LONG_NOTE =
-	'VERSION NOT PINNED. The build does not say which version of this library it contains, so the texts are those of the release named here, which is the one before the build was made.';
-
-/** A `third-party/` folder: two builds, and the app's extra texts. */
+/** A `third-party/` folder: the app's extra texts. */
 function thirdParty(extra: Partial<Record<string, unknown>> = {}) {
 	const texts: Record<string, string> = {
-		'third-party/ffmpeg/texts/ffmpeg/COPYING.GPLv3': 'the GPL of FFmpeg',
-		'third-party/ffmpeg/texts/x264/COPYING': 'the GPL of x264',
-		'third-party/libvips/texts/vips/LICENSE': 'the LGPL of libvips',
-		'third-party/libvips/texts/crates/cssparser-0.35.0/LICENSE': 'the MPL of cssparser',
 		'third-party/app/texts/bare-1.0.0/LICENSE': 'the BSD text of bare',
 		'third-party/app/texts/styles-4.0.0/LICENSE': 'the MIT text of styles',
 		'third-party/app/texts/rust-std-1.100.1/LICENSE-MIT': 'the MIT text of Rust'
@@ -112,51 +105,6 @@ function thirdParty(extra: Partial<Record<string, unknown>> = {}) {
 	const of = (path: string) => text(path.split('/texts/')[1], texts[path]);
 	tree({
 		...texts,
-		'third-party/ffmpeg/libraries.json': JSON.stringify({
-			build: { name: 'FFmpeg test build', archive: 'https://example.org/ffmpeg.zip', sha256: 'aa' },
-			libraries: [
-				{
-					name: 'x264',
-					version: 'not given',
-					licence: 'GPL-2.0-or-later',
-					source: 'https://example.org/x264/tree/0123456789abcdef0123456789abcdef01234567',
-					linked: 'static into ffmpeg.exe and ffprobe.exe',
-					note: LONG_NOTE,
-					texts: [of('third-party/ffmpeg/texts/x264/COPYING')]
-				},
-				{
-					name: 'ffmpeg',
-					version: '9.1',
-					licence: 'GPL-3.0-or-later',
-					source: 'https://example.org/ffmpeg/tree/n9.1',
-					linked: 'ffmpeg.exe and ffprobe.exe themselves',
-					texts: [of('third-party/ffmpeg/texts/ffmpeg/COPYING.GPLv3')]
-				}
-			]
-		}),
-		'third-party/libvips/libraries.json': JSON.stringify({
-			build: { name: 'libvips test build', version: '8.18.8', archive: 'https://example.org/vips.zip', sha256: 'bb' },
-			libraries: [
-				{
-					name: 'vips',
-					version: '8.18.8',
-					licence: 'LGPL-2.1-or-later',
-					source: 'https://example.org/libvips/tree/v8.18.8',
-					linked: 'libvips-42.dll',
-					texts: [of('third-party/libvips/texts/vips/LICENSE')]
-				}
-			],
-			crates: [
-				{
-					name: 'cssparser',
-					version: '0.35.0',
-					licence: 'MPL-2.0',
-					source: 'https://static.crates.io/crates/cssparser/cssparser-0.35.0.crate',
-					linked: 'static into librsvg-2-2.dll',
-					texts: [of('third-party/libvips/texts/crates/cssparser-0.35.0/LICENSE')]
-				}
-			]
-		}),
 		'third-party/app/extra.json': JSON.stringify({
 			licence_files_in_subfolders: [{ crate: 'linked', version: '1.0.0', paths: ['src/tables/LICENSE-UNICODE'] }],
 			crates_without_licence_file: [
@@ -188,7 +136,7 @@ function thirdParty(extra: Partial<Record<string, unknown>> = {}) {
 	});
 }
 
-/** The crates' and packages' own files, and the tools' licences. */
+/** The crates' and packages' own files, and the app's. */
 function packages() {
 	tree({
 		'crates/linked/Cargo.toml': '',
@@ -239,7 +187,6 @@ function packages() {
 		}),
 		'web/node_modules/compiler/LICENSE': 'the text of compiler',
 		'web/node_modules/styles/package.json': JSON.stringify({ name: 'styles', version: '4.0.0', license: 'MIT' }),
-		'tools/licences/ffmpeg/LICENSE': 'the GPL',
 		'app/LICENSE': 'the GPL of the app',
 		'app/THIRD-PARTY.md': '# Third-party programs',
 		'app/LICENSE-EXCEPTION.md': 'the permission to link the WebView2 loader'
@@ -255,7 +202,6 @@ function write(overrides: Record<string, unknown> = {}) {
 		web: join(root, 'web'),
 		// What the front end's build bundled: a dev dependency's runtime, by its folder.
 		bundled: ['node_modules/runtime'],
-		toolsLicences: join(root, 'tools', 'licences'),
 		thirdParty: join(root, 'third-party'),
 		app: join(root, 'app'),
 		rustVersion: '1.100.1',
@@ -303,19 +249,31 @@ describe('licences', () => {
 		]);
 	});
 
-	test('the folder holds the tools’ licences, the typefaces’ and the notices of every package', () => {
+	test('the folder holds the app’s own files, the typefaces’ licences and the notices of every package, and no tool’s', () => {
 		packages();
 		thirdParty();
 		const out = write();
 
-		expect(readFileSync(join(out, 'ffmpeg', 'LICENSE'), 'utf8')).toBe('the GPL');
+		// The installer carries no tools, so nothing of FFmpeg or libvips: their
+		// licences are unpacked with them, under the app's data folder.
+		expect(files(out)).toEqual([
+			'LICENSE',
+			'LICENSE-EXCEPTION.md',
+			'THIRD-PARTY-NOTICES.txt',
+			'THIRD-PARTY.md',
+			'typefaces/nunito.txt'
+		]);
 		expect(readFileSync(join(out, 'THIRD-PARTY.md'), 'utf8')).toBe('# Third-party programs');
 		expect(readdirSync(join(out, 'typefaces'))).toEqual(['nunito.txt']);
 		expect(readFileSync(join(out, 'typefaces', 'nunito.txt'), 'utf8')).toBe('the OFL text of Nunito');
 
 		const notices = readFileSync(join(out, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
-		// The header says where the typefaces' licences are.
-		expect(notices.slice(0, notices.indexOf('Rust crates ('))).toContain('typefaces');
+		// The header says where the typefaces' licences are, and that the app
+		// downloads FFmpeg and libvips rather than carrying them.
+		const header = notices.slice(0, notices.indexOf('Rust crates ('));
+		expect(header).toContain('typefaces');
+		expect(header.replace(/\s+/g, ' ')).toContain('The installer does not carry FFmpeg or libvips');
+		expect(header).not.toContain('ffmpeg/ and libvips/');
 		for (const text of [
 			'Copyright (C) 2026 Owlee Software Ltd',
 			'linked 1.0.0',
@@ -353,8 +311,6 @@ describe('licences', () => {
 	test('the app’s own licence, its exception and THIRD-PARTY.md are at the top of the folder', () => {
 		packages();
 		thirdParty();
-		// A THIRD-PARTY.md left in the tools by an older fetch is not the one installed.
-		tree({ 'tools/licences/THIRD-PARTY.md': 'a stale copy' });
 		const out = write();
 		expect(readFileSync(join(out, 'THIRD-PARTY.md'), 'utf8')).toBe('# Third-party programs');
 		expect(readFileSync(join(out, 'LICENSE'), 'utf8')).toBe('the GPL of the app');
@@ -381,52 +337,6 @@ describe('licences', () => {
 		expect(block('Rust standard library 1.100.1')).toContain('the MIT text of Rust');
 	});
 
-	test('each library’s texts are under libraries/<name>/, and LIBRARIES.txt has a block for each', () => {
-		packages();
-		thirdParty();
-		const out = write();
-		expect(files(join(out, 'ffmpeg'))).toEqual([
-			'LIBRARIES.txt',
-			'LICENSE',
-			'libraries/ffmpeg/COPYING.GPLv3',
-			'libraries/x264/COPYING'
-		]);
-		expect(readFileSync(join(out, 'ffmpeg', 'libraries', 'x264', 'COPYING'), 'utf8')).toBe('the GPL of x264');
-		expect(readFileSync(join(out, 'libvips', 'libraries', 'crates', 'cssparser-0.35.0', 'LICENSE'), 'utf8')).toBe(
-			'the MPL of cssparser'
-		);
-
-		const ffmpeg = readFileSync(join(out, 'ffmpeg', 'LIBRARIES.txt'), 'utf8');
-		const blocks = ffmpeg.split('\n\n');
-		const x264 = blocks.find((b) => b.startsWith('x264 not given'));
-		expect(x264, ffmpeg).toBeDefined();
-		expect(x264).toContain('Licence: GPL-2.0-or-later');
-		expect(x264).toContain('Linked: static into ffmpeg.exe and ffprobe.exe');
-		expect(x264).toContain('Source: https://example.org/x264/tree/0123456789abcdef0123456789abcdef01234567');
-		expect(x264).toContain('VERSION NOT PINNED.');
-		expect(x264).toContain('libraries/x264/COPYING');
-		// Sorted by name: ffmpeg before x264.
-		expect(ffmpeg.indexOf('\nffmpeg 9.1\n')).toBeGreaterThan(0);
-		expect(ffmpeg.indexOf('\nffmpeg 9.1\n')).toBeLessThan(ffmpeg.indexOf('\nx264 not given\n'));
-		expect(ffmpeg).toContain('https://example.org/ffmpeg.zip');
-		// What is not known is said.
-		expect(ffmpeg).toContain('are not published');
-
-		const vips = readFileSync(join(out, 'libvips', 'LIBRARIES.txt'), 'utf8');
-		expect(vips).toContain('\nvips 8.18.8\n');
-		expect(vips).toContain('\ncssparser 0.35.0\n');
-		expect(vips).toContain('Source: https://static.crates.io/crates/cssparser/cssparser-0.35.0.crate');
-		expect(vips).toContain('libraries/crates/cssparser-0.35.0/LICENSE');
-
-		// Plain text a person reads: no line longer than 100 characters but an address.
-		for (const line of [...ffmpeg.split('\n'), ...vips.split('\n')]) {
-			if (!line.includes('https://')) expect(line.length, line).toBeLessThanOrEqual(100);
-		}
-		// Same input, same bytes.
-		write();
-		expect(readFileSync(join(out, 'ffmpeg', 'LIBRARIES.txt'), 'utf8')).toBe(ffmpeg);
-	});
-
 	test('a package with no licence text from any source fails, by name', () => {
 		packages();
 		thirdParty({ crates_without_licence_file: [] });
@@ -446,8 +356,8 @@ describe('licences', () => {
 	test('a text that is not the one its JSON names, or an entry for something not there, fails', () => {
 		packages();
 		thirdParty();
-		writeFileSync(join(root, 'third-party', 'ffmpeg', 'texts', 'x264', 'COPYING'), 'changed');
-		expect(() => write()).toThrow('x264/COPYING');
+		writeFileSync(join(root, 'third-party', 'app', 'texts', 'bare-1.0.0', 'LICENSE'), 'changed');
+		expect(() => write()).toThrow('bare-1.0.0/LICENSE');
 		rmSync(join(root, 'third-party'), { recursive: true });
 		thirdParty({ licence_files_in_subfolders: [{ crate: 'linked', version: '0.9.0', paths: ['LICENSE-X'] }] });
 		expect(() => write()).toThrow('linked 0.9.0');
@@ -456,48 +366,37 @@ describe('licences', () => {
 		// The Rust library of another toolchain than rust-toolchain.toml's.
 		expect(() => write({ rustVersion: '1.101.0' })).toThrow('1.101.0');
 	});
-
-	test('without the tools’ licences the folder is not written', () => {
-		expect(() => write({ toolsLicences: join(root, 'nowhere') })).toThrow('node scripts/fetch-tools.mjs');
-	});
 });
 
 describe('third_party_lists', () => {
-	const read = (build: string) =>
-		JSON.parse(readFileSync(join(repo, 'third-party', build, 'libraries.json'), 'utf8'));
-
-	test('the lists speak to their reader: no working notes', () => {
-		for (const build of ['ffmpeg', 'libvips']) {
-			const text = librariesFile(build, read(build));
-			for (const phrase of ['my reading', 'my derivation', 'HEAD request', 'User-Agent', 'rsvg_crates']) {
-				expect(text, `${build}: ${phrase}`).not.toContain(phrase);
-			}
-		}
+	test('the working notes are not in the app’s list', () => {
 		const extra = readFileSync(join(repo, 'third-party', 'app', 'extra.json'), 'utf8');
 		for (const phrase of ['my reading', 'my derivation', 'HEAD request', 'User-Agent']) {
 			expect(extra, phrase).not.toContain(phrase);
 		}
 	});
 
-	test('cairo is passed on under its LGPL-2.1 option, and what is not known is said', () => {
-		const vips = librariesFile('libvips', read('libvips'));
-		const cairo = vips.split('\n\n').find((b) => b.startsWith('cairo '));
-		expect(cairo).toContain('Licence: LGPL-2.1-only OR MPL-1.1');
-		expect(cairo).toContain('LGPL-2.1 option');
-		const flat = (text: string) => text.replace(/\s+/g, ' ');
-		expect(flat(vips)).toContain("librsvg's own Cargo.lock");
-		expect(flat(vips)).toContain('pinned by a branch');
-		expect(flat(vips)).toContain('the Rust standard library itself depends on have no texts here');
-		const ffmpeg = flat(librariesFile('ffmpeg', read('ffmpeg')));
-		expect(ffmpeg).toContain('libpng and zstd may be in the build and are not listed');
-	});
-
-	test('THIRD-PARTY.md states the credits FreeType and the IJG ask for', () => {
-		const md = readFileSync(join(repo, 'THIRD-PARTY.md'), 'utf8').replace(/\s+/g, ' ');
-		expect(md).toContain(
-			'Portions of this software are copyright © 1996-2026 The FreeType Project (https://freetype.org). All rights reserved.'
-		);
-		expect(md).toContain('This software is based in part on the work of the Independent JPEG Group.');
+	test('THIRD-PARTY.md names each build the app downloads, as tools.lock.json pins it', () => {
+		const md = readFileSync(join(repo, 'THIRD-PARTY.md'), 'utf8');
+		const flat = md.replace(/\s+/g, ' ');
+		const lock = JSON.parse(readFileSync(join(repo, 'tools.lock.json'), 'utf8'));
+		expect(lock.archives.length).toBe(2);
+		for (const archive of lock.archives) {
+			expect(md, archive.url).toContain(archive.url);
+			expect(md, archive.sha256).toContain(archive.sha256);
+			expect(flat, archive.licence).toContain(archive.licence);
+			expect(flat, archive.version).toContain(`${archive.version}`);
+		}
+		expect(flat).toContain('does not carry FFmpeg or libvips');
+		expect(flat).toContain('checked against the SHA-256');
+		expect(md).toContain('tools\\<id>\\licences');
+		expect(flat).toContain('FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.');
+		expect(flat).toContain('Copyright (C) 2026 Owlee Software Ltd');
+		// Nothing of the two builds is installed with the app any more.
+		for (const gone of ['LIBRARIES.txt', 'Bundled:', 'ffmpeg/libraries', 'libvips/libraries']) {
+			expect(md, gone).not.toContain(gone);
+		}
+		expect(flat.toLowerCase()).not.toContain('legal advice');
 	});
 });
 
@@ -508,10 +407,6 @@ describe('third_party_texts', () => {
 		const add = (dir: string, list: { texts?: { file: string; sha256: string }[] }[]) => {
 			for (const entry of list) for (const t of entry.texts ?? []) found.push({ dir, ...t });
 		};
-		for (const build of ['ffmpeg', 'libvips']) {
-			const json = JSON.parse(readFileSync(join(repo, 'third-party', build, 'libraries.json'), 'utf8'));
-			add(join(repo, 'third-party', build, 'texts'), [...json.libraries, ...(json.crates ?? [])]);
-		}
 		const extra = JSON.parse(readFileSync(join(repo, 'third-party', 'app', 'extra.json'), 'utf8'));
 		add(join(repo, 'third-party', 'app', 'texts'), [
 			...extra.crates_without_licence_file,
@@ -539,7 +434,8 @@ describe('third_party_texts', () => {
 
 	test('every text is there, is not empty, and has the SHA-256 its JSON gives', () => {
 		const all = entries();
-		expect(all.length).toBeGreaterThan(400);
+		// Every text kept is named by an entry, and every entry's text is kept.
+		expect(all.length).toBe(files(join(repo, 'third-party', 'app', 'texts')).length);
 		for (const { dir, file, sha256: expected } of all) {
 			const path = join(dir, file);
 			expect(existsSync(path), file).toBe(true);

@@ -1,5 +1,6 @@
 # Builds and publishes a release when a version tag is pushed: the NSIS
-# installer, its update signature and latest.json, which installed apps read
+# installer (which carries no FFmpeg or libvips: the app downloads them), its
+# update signature and latest.json, which installed apps read
 # at startup. It runs on tags only, so a pull request never sees the secrets.
 # The release is made as a draft and made public in the last step, once its
 # three files are there: installed apps never see half a release.
@@ -64,13 +65,15 @@ jobs:
       - name: Check the tools' encoders
         run: node scripts/check-tools.mjs
 
-      # The engine's tests against the bundled libvips and FFmpeg
+      # The engine's tests against the fetched libvips and FFmpeg
       # (tests/support and tests/support/clips.rs read the variable): every
       # file under crates/engine/tests, the video ones too; the end-to-end
-      # test is ignored.
-      - name: Test the engine with the bundled tools
+      # test is ignored. The tools are fetched into target/tools for the tests
+      # only: the installer carries none (tauri.conf.json names no tools), and
+      # the app downloads them itself.
+      - name: Test the engine with the fetched tools
         env:
-          LK_TRANSCODER_TOOLS: ${{ github.workspace }}\src-tauri\tools
+          LK_TRANSCODER_TOOLS: ${{ github.workspace }}\target\tools
         run: cargo test -p lk-transcoder-engine --locked --no-fail-fast
 
       - name: Build, sign and upload to a draft release

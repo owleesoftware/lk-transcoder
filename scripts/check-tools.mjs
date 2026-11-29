@@ -5,7 +5,7 @@
 // the programs,
 // which are Windows ones, cannot run, and only the parsing is tested.
 //
-//   node scripts/check-tools.mjs [--out src-tauri/tools]
+//   node scripts/check-tools.mjs [--out target/tools]
 
 import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
@@ -52,7 +52,7 @@ function answer(program, args) {
 function main() {
 	const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 	const at = process.argv.indexOf('--out');
-	const out = at >= 0 ? resolve(process.argv[at + 1]) : join(repo, 'src-tauri', 'tools');
+	const out = at >= 0 ? resolve(process.argv[at + 1]) : join(repo, 'target', 'tools');
 	const problems = [];
 
 	const ffmpeg = answer(join(out, 'ffmpeg', 'ffmpeg.exe'), ['-hide_banner', '-encoders']);
@@ -73,7 +73,7 @@ function main() {
 	else if (!/^vips-\d/.test(vips.output.trim())) problems.push(`vips --version answered ${vips.output.trim()}`);
 
 	if (problems.length > 0) {
-		console.error(`The bundled tools are not fit to ship: ${problems.join('; ')}.`);
+		console.error(`The pinned tools are not what the app needs: ${problems.join('; ')}.`);
 		process.exitCode = 1;
 	} else {
 		console.log(
