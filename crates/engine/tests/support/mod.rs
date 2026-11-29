@@ -76,6 +76,11 @@ pub struct Pictures {
 
 impl Pictures {
     pub fn new() -> Pictures {
+        Pictures::new_in(&std::env::temp_dir())
+    }
+
+    /// Pictures made in a new directory inside `parent`.
+    pub fn new_in(parent: &Path) -> Pictures {
         let tools = tools();
         for tool in [&tools.vips, &tools.vipsheader] {
             let found = Command::new(tool)
@@ -85,7 +90,7 @@ impl Pictures {
             assert!(found, "{MISSING}");
         }
         Pictures {
-            dir: tempfile::tempdir().expect("a temporary directory"),
+            dir: tempfile::tempdir_in(parent).expect("a temporary directory"),
             next: AtomicU32::new(0),
         }
     }
@@ -140,7 +145,10 @@ impl Pictures {
             "60",
         ]);
         let three = self.name("v");
-        vips(&["bandjoin", &image_list(&[&one, &one, &one]), s(&three)]);
+        vips_in(
+            self.dir.path(),
+            &["bandjoin", &image_list(&[&one, &one, &one]), s(&three)],
+        );
         let bytes = self.name("v");
         vips(&["cast", s(&three), s(&bytes), "uchar"]);
         let out = self.name("v");
@@ -207,7 +215,10 @@ impl Pictures {
             &(w / 2).to_string(),
         ]);
         let out = self.name("png");
-        vips(&["bandjoin", &image_list(&[&rgb, &alpha]), s(&out)]);
+        vips_in(
+            self.dir.path(),
+            &["bandjoin", &image_list(&[&rgb, &alpha]), s(&out)],
+        );
         out
     }
 
@@ -311,6 +322,14 @@ impl Pictures {
         path
     }
 
+    /// `file` saved in libvips's own `.v` format, which keeps the fields of
+    /// the picture it was made from: its `vips-loader` says `jpegload`.
+    pub fn saved_as_vips(&self, file: &Path) -> PathBuf {
+        let out = self.name("v");
+        vips(&["copy", s(file), s(&out)]);
+        out
+    }
+
     /// A file of these bytes under this name.
     pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.dir.path().join(name);
@@ -339,15 +358,34 @@ fn s(path: &Path) -> &str {
     path.to_str().expect("a temporary path in UTF-8")
 }
 
-/// An image-array argument of `vips`: the paths in one string, split at the
-/// spaces. libvips reads `\` in it as an escape, so a Windows path is
-/// written with `/`, which Windows takes as well.
+/// An image-array argument of `vips`: the files in one string, split at the
+/// spaces, so a path with a space (a Windows profile named "First Last")
+/// cannot be in it. The files are named by their names alone, and `vips_in`
+/// runs `vips` in their directory.
 fn image_list(paths: &[&Path]) -> String {
     paths
         .iter()
-        .map(|path| s(path).replace('\\', "/"))
+        .map(|path| {
+            let name = path.file_name().expect("a file").to_str().expect("UTF-8");
+            assert!(!name.contains(' '), "{name}");
+            name.to_owned()
+        })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// `vips` run in `dir`, where the files of an `image_list` are.
+fn vips_in(dir: &Path, args: &[&str]) {
+    let out = Command::new(tools().vips)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect(MISSING);
+    assert!(
+        out.status.success(),
+        "vips {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 fn vips(args: &[&str]) {

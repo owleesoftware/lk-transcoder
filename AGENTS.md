@@ -104,7 +104,9 @@ writes it with `/bin/sh` or PowerShell.
   units.
 - The theme is copied from the web client by hand, to keep in step by hand:
   `src/app.css` is its `src/app.css` (comments about the web client's own
-  files taken out), and `Button`, `Field`, `Notice` and `Toggle` in
+  files taken out, and its `choice` utility, unused here, whose `data:` image
+  the window's policy blocks; the policy blocks inline styles too, so
+  `src/app.html`'s element for the page is styled by `.page-root` there), and `Button`, `Field`, `Notice` and `Toggle` in
   `src/lib/components/` are its components with their icons left out
   (`Toggle` also takes `describedby`). `static/grain.png` is this repo's own.
   The typefaces are the same `@fontsource-variable` packages, bundled, so no
@@ -274,6 +276,13 @@ root: this repository is public and its build must never read a workspace's
 - `make_image` writes each encode to `work/next.<ext>` and renames the one it
   keeps to `work/out.<ext>`, so the quality search keeps its best file while it
   tries others; only `out.<ext>` is left.
+- A failure's detail is sent to the server and shown in the app with the
+  data directory's path replaced by `<data folder>`: a tool's last line
+  often quotes a file, and the path holds the name of the system's account.
+- A signed address of the storage must be `https`; plain `http` to
+  `localhost` or `127.0.0.1` is taken only when the paired server's own
+  address is one of those two (`signed_address_allowed` in
+  `crates/engine/src/code.rs`).
 - `make_image` is bounded: a source of more than 300,000,000 pixels is
   refused before it is decoded (a 69-byte PNG can claim 65535 by 65535),
   each run of an image tool is killed after 10 minutes (`IMAGE_TOOL_LIMIT`,
@@ -286,7 +295,12 @@ root: this repository is public and its build must never read a workspace's
   then reads as `uhdrload` too; a WebP or AVIF result does not carry it.
 - The facts of an image are read with `vipsheader -f <field>`, one field a
   run, never from the listing of `vipsheader -a`: a metadata value (a PNG text
-  chunk, say) may hold newlines and forge a `name: value` line there. A field
+  chunk, say) may hold newlines and forge a `name: value` line there. Even
+  `-f` can be forged by a file in libvips's own `.v` format: it keeps the
+  fields of the picture it was saved from, so a `.v` saved from a JPEG
+  answers `vips-loader` with `jpegload`. Such a file (it begins with the
+  bytes `b6 a6 f2 08`, or the same reversed) is refused as "Not an image the
+  app can read" before any tool runs. A field
   the file does not have makes `-f` exit 1 with the last line
   `vips_image_get: field "<name>" not found` (`orientation` on an AVIF,
   `heif-compression` on anything but HEIF); a PNG or JPEG without the tag

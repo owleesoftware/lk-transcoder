@@ -300,23 +300,28 @@ async fn finish(
 ) -> Outcome {
     let (reason, detail) = match made {
         Ok(()) => return Outcome::Done,
-        Err(JobError::Unsupported(detail)) => (Reason::UnsupportedInput, detail),
-        Err(JobError::Encoder(detail)) => (Reason::EncoderError, detail),
-        Err(JobError::Download(detail)) => (Reason::DownloadFailed, detail),
-        Err(JobError::Upload(detail)) => (Reason::UploadFailed, detail),
-        Err(JobError::NoSpace(detail)) => (Reason::NoSpace, detail),
-        // The server failed the job itself (`output`, for one of its four codes).
-        Err(JobError::Refused(code)) => {
-            return Outcome::Failed {
-                reason: code,
-                detail: String::new(),
-                reported: true,
-            };
-        }
-        Err(JobError::Cancelled) => return Outcome::Cancelled,
-        Err(JobError::Gone) => return Outcome::Gone,
-        Err(JobError::Unauthorized) => return Outcome::Unauthorized,
+        Err(error) => match error {
+            JobError::Unsupported(detail) => (Reason::UnsupportedInput, detail),
+            JobError::Encoder(detail) => (Reason::EncoderError, detail),
+            JobError::Download(detail) => (Reason::DownloadFailed, detail),
+            JobError::Upload(detail) => (Reason::UploadFailed, detail),
+            JobError::NoSpace(detail) => (Reason::NoSpace, detail),
+            // The server failed the job itself (`output`, for one of its four codes).
+            JobError::Refused(code) => {
+                return Outcome::Failed {
+                    reason: code,
+                    detail: String::new(),
+                    reported: true,
+                };
+            }
+            JobError::Cancelled => return Outcome::Cancelled,
+            JobError::Gone => return Outcome::Gone,
+            JobError::Unauthorized => return Outcome::Unauthorized,
+        },
     };
+    // Sent to the server and shown in the app: never the account's name.
+    let data_dir = ctx.work_dir.parent().unwrap_or(&ctx.work_dir);
+    let detail = without_data_dir(&detail, data_dir);
     report(ctx, job, reason, detail, cancel, waits).await
 }
 
@@ -348,6 +353,34 @@ async fn report(
         Err(Stopped::Gone) => Outcome::Gone,
         Err(Stopped::Unauthorized) => Outcome::Unauthorized,
     }
+}
+
+/// `detail` with the data directory's path taken out: a tool's last line
+/// often quotes a file, and its path holds the name of the system's account.
+pub(crate) fn without_data_dir(detail: &str, data_dir: &Path) -> String {
+    const WORD: &str = "<data folder>";
+    let text = data_dir.to_string_lossy();
+    if text.is_empty() {
+        return detail.to_owned();
+    }
+    let forms = [text.to_string(), text.replace('\\', "/")];
+    let mut detail = detail.to_owned();
+    for form in &forms {
+        detail = detail.replace(form.as_str(), WORD);
+    }
+    // A detail cut at its last characters may end in the start of the path.
+    for form in &forms {
+        let cut = detail
+            .char_indices()
+            .map(|(at, _)| at)
+            .find(|&at| detail.len() - at >= 4 && form.starts_with(&detail[at..]));
+        if let Some(at) = cut {
+            detail.truncate(at);
+            detail.push_str(WORD);
+            break;
+        }
+    }
+    detail
 }
 
 /// The detail of a job whose run ended without an outcome (it panicked).
@@ -400,5 +433,51 @@ impl WorkDir {
 impl Drop for WorkDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_detail_never_names_the_data_directory() {
+        let dir = if cfg!(windows) {
+            Path::new(r"C:\Users\First Last\AppData\Local\software.owlee.lightkeeper.transcoder")
+        } else {
+            Path::new(
+                "/Users/first.last/Library/Application Support/software.owlee.lightkeeper.transcoder",
+            )
+        };
+        let text = dir.display().to_string();
+        let slashed = text.replace('\\', "/");
+        let cases = [
+            (
+                format!(
+                    "VipsForeignLoad: \"{text}{sep}originals{sep}abc\" is not a known file format",
+                    sep = std::path::MAIN_SEPARATOR
+                ),
+                format!(
+                    "VipsForeignLoad: \"<data folder>{sep}originals{sep}abc\" is not a known file format",
+                    sep = std::path::MAIN_SEPARATOR
+                ),
+            ),
+            // libvips may be given, and quote, the path with `/`.
+            (
+                format!("{slashed}/work/1/next.webp: write error"),
+                "<data folder>/work/1/next.webp: write error".to_owned(),
+            ),
+            (
+                format!("{text} and {text}"),
+                "<data folder> and <data folder>".to_owned(),
+            ),
+            ("vips said no".to_owned(), "vips said no".to_owned()),
+        ];
+        for (given, expected) in cases {
+            assert_eq!(without_data_dir(&given, dir), expected);
+        }
+        // A detail cut short in the middle of the path keeps no part of it.
+        let cut: String = format!("error: {text}").chars().take(30).collect();
+        assert_eq!(without_data_dir(&cut, dir), "error: <data folder>");
     }
 }

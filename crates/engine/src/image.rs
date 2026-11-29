@@ -76,6 +76,21 @@ fn ends_in_bracket(path: &Path) -> bool {
     path.as_os_str().to_string_lossy().ends_with(']')
 }
 
+/// The first bytes of libvips's own `.v` format, in either byte order.
+const VIPS_MAGIC: [[u8; 4]; 2] = [[0xb6, 0xa6, 0xf2, 0x08], [0x08, 0xf2, 0xa6, 0xb6]];
+
+/// Whether `file` is in libvips's own format. Such a file keeps the fields of
+/// the picture it was saved from, `vips-loader` among them, so it can pass
+/// for any loader: it is refused before a tool reads it. A file that cannot
+/// be read here is left to the tools to refuse.
+fn in_vips_format(file: &Path) -> bool {
+    use std::io::Read;
+    let mut start = [0u8; 4];
+    std::fs::File::open(file)
+        .and_then(|mut f| f.read_exact(&mut start))
+        .is_ok_and(|()| VIPS_MAGIC.contains(&start))
+}
+
 /// The facts come from `vipsheader -f <field>`, one field a run: a value is one
 /// line, so no metadata of the file (which may hold newlines) can pass for a
 /// field, as it could in the listing of `vipsheader -a`.
@@ -85,6 +100,9 @@ pub async fn read_facts(
     cancel: &CancellationToken,
 ) -> Result<ImageFacts, JobError> {
     let unreadable = || JobError::Unsupported(UNREADABLE.to_owned());
+    if in_vips_format(file) {
+        return Err(unreadable());
+    }
     let number = |value: Option<String>| -> Result<Option<u32>, JobError> {
         value
             .map(|v| v.parse::<u32>().map_err(|_| unreadable()))

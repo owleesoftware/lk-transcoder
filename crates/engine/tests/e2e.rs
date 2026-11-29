@@ -14,6 +14,7 @@ use engine::api::{ApiError, pair};
 use engine::code::parse_code;
 use engine::engine::{Config, Engine};
 use engine::host::Host;
+use engine::job::Stage;
 use engine::tools::Tools;
 use serde_json::json;
 use server::{Server, Setup};
@@ -40,6 +41,15 @@ fn header(tools: &Tools, file: &Path, field: &str) -> String {
         .expect("vipsheader to run");
     assert!(out.status.success(), "vipsheader -f {field}");
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// The variants made of an asset: its list holds the original too.
+async fn made_of(server: &Server, asset: &str) -> Vec<serde_json::Value> {
+    let variants = server.variants(asset).await;
+    variants
+        .into_iter()
+        .filter(|v| v["kind"] != "ORIGINAL")
+        .collect()
 }
 
 #[tokio::test]
@@ -148,6 +158,87 @@ async fn pairs_and_makes_an_image_variant() {
         }
         other => panic!("pairing again: {other:?}"),
     }
+
+    // A text file named `.jpg`: the job is failed with `fail`, on the real
+    // wire, and the server keeps it FAILED with the app's reason.
+    let words = pictures.file("notes.jpg", b"Only words, no picture.\n");
+    let notes = server
+        .upload(&root, "notes.jpg", "image/jpeg", &words)
+        .await;
+    assert_eq!(server.press(&root, &transcoder).await, 1);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let failed = loop {
+        let found = server
+            .jobs(&transcoder, "FAILED")
+            .await
+            .into_iter()
+            .find(|j| j["asset"]["id"] == notes.as_str());
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(Instant::now() < deadline, "no FAILED job within 30 seconds");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    println!("failed on the server");
+    assert_eq!(failed["reason"], "unsupported_input");
+    assert_eq!(failed["detail"], "Not an image the app can read");
+    let recent = engine.status().borrow().recent.clone();
+    assert_eq!(recent[0].result, "failed");
+    assert_eq!(recent[0].reason.as_deref(), Some("unsupported_input"));
+    assert!(made_of(&server, &notes).await.is_empty());
+
+    // A job cancelled by a person while the app has it: the app drops it,
+    // says so, and no variant appears. A large noise picture under a size it
+    // never fits keeps the encode running.
+    let slow_root = server.root("Transcoder e2e slow", &location).await;
+    let big = pictures.photo(6000, 4000);
+    let big_asset = server
+        .upload(&slow_root, "big.jpg", "image/jpeg", &big)
+        .await;
+    let slow = server
+        .recipe(json!({
+            "name": "slow", "kind": "IMAGE", "private": false,
+            "locationId": location, "suffix": "-slow",
+            "settings": { "maxWidth": 6000, "maxHeight": 4000, "maxBytes": 10_000, "format": "AVIF" },
+        }))
+        .await;
+    server.attach(&slow_root, &slow).await;
+    assert_eq!(server.press(&slow_root, &transcoder).await, 1);
+    let mut status = engine.status();
+    let in_hand = tokio::time::timeout(
+        Duration::from_secs(60),
+        status.wait_for(|s| s.job.as_ref().is_some_and(|j| j.stage == Stage::Encoding)),
+    )
+    .await
+    .expect("the slow job encoding within 60 seconds")
+    .expect("the engine's status")
+    .job
+    .clone()
+    .expect("a job in hand");
+    println!("encoding");
+    server.cancel_job(&in_hand.id.to_string()).await;
+    let ended = tokio::time::timeout(
+        Duration::from_secs(10),
+        status.wait_for(|s| s.job.is_none()),
+    )
+    .await
+    .expect("the job dropped within 10 seconds")
+    .expect("the engine's status")
+    .clone();
+    println!("cancelled");
+    assert_eq!(ended.recent[0].file, "big.jpg");
+    assert_eq!(ended.recent[0].result, "cancelled");
+    // Two check-ins later, still nothing was made of it.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(made_of(&server, &big_asset).await.is_empty());
+    assert!(
+        !server
+            .jobs(&transcoder, "RUNNING")
+            .await
+            .iter()
+            .any(|j| j["id"] == in_hand.id.to_string().as_str()),
+        "the cancelled job still runs on the server"
+    );
 
     engine.stop().await;
     println!("done");

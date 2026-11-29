@@ -233,10 +233,11 @@ async fn try_once(
         return Err(failed("The server's answers about the original disagree"));
     }
 
-    // The address is signed and secret: it goes over https only (http for the machine itself).
+    // The address is signed and secret: it goes over https only (http for the
+    // machine itself, when the server is on it too).
     let address = url::Url::parse(&source.url)
         .ok()
-        .filter(crate::code::is_secure);
+        .filter(|a| crate::code::signed_address_allowed(a, client.server()));
     let Some(address) = address else {
         return Err(failed("The storage's address is not secure"));
     };

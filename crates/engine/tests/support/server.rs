@@ -317,6 +317,26 @@ impl Server {
         response.bytes().await.expect("the bytes").to_vec()
     }
 
+    /// One page of `transcoder`'s jobs in `state` (WAITING, RUNNING, FAILED
+    /// or DONE), as people see them.
+    pub async fn jobs(&self, transcoder: &str, state: &str) -> Vec<Value> {
+        let answer = self
+            .ok(
+                200,
+                Method::GET,
+                &format!("/library/transcoders/{transcoder}/jobs?state={state}"),
+                None,
+            )
+            .await;
+        answer["jobs"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// Cancels a job, as a person does from the queue.
+    pub async fn cancel_job(&self, job: &str) {
+        self.ok(204, Method::DELETE, &format!("/library/jobs/{job}"), None)
+            .await;
+    }
+
     pub async fn transcoders(&self) -> Vec<Value> {
         let answer = self
             .ok(200, Method::GET, "/library/transcoders", None)

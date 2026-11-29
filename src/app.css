@@ -144,41 +144,12 @@
 }
 
 /*
- * A choice: a checkbox or a radio button, drawn here so it looks the same
- * in every browser. Chosen, it fills with the main colour.
+ * The element of src/app.html that SvelteKit draws the page in takes no box
+ * of its own. Here, not in the template: the window's policy blocks an inline
+ * style.
  */
-@utility choice {
-	@apply inline-block size-5 shrink-0 cursor-pointer appearance-none border-2 border-muted bg-field align-middle transition-[border-color,background-color,box-shadow] duration-150 outline-none;
-	border-radius: 0.4rem;
-
-	&[type='radio'] {
-		border-radius: 9999px;
-	}
-	&:hover {
-		@apply border-ink;
-	}
-	&:focus-visible {
-		@apply border-focus shadow-[0_0_24px_2px] shadow-focus/4;
-	}
-	&:checked {
-		@apply border-main bg-main;
-		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23111111' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
-		background-position: center;
-		background-repeat: no-repeat;
-	}
-	&[type='radio']:checked {
-		background-image: radial-gradient(circle, #111111 0 32%, transparent 36%);
-	}
-	&:checked:focus-visible {
-		@apply border-focus;
-	}
-	&:disabled {
-		@apply cursor-not-allowed opacity-50;
-	}
-	/* Its words set it too, so they take the hand as well. */
-	label:has(&:not(:disabled)) {
-		@apply cursor-pointer;
-	}
+.page-root {
+	display: contents;
 }
 
 /*

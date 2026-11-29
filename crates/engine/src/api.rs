@@ -412,6 +412,11 @@ impl Client {
         Client::with_timeout(credentials, REQUEST_LIMIT)
     }
 
+    /// The address of the server the app is paired with.
+    pub(crate) fn server(&self) -> &Url {
+        &self.credentials.server
+    }
+
     /// A shorter limit for tests.
     #[doc(hidden)]
     pub fn with_timeout(credentials: Credentials, limit: Duration) -> Client {

@@ -613,3 +613,61 @@ async fn a_tool_that_takes_too_long_is_ended() {
     let left = support::children(&[needle]);
     assert!(left.is_empty(), "still running: {left:?}");
 }
+
+#[tokio::test]
+async fn a_file_in_the_vips_format_is_refused_before_any_tool_runs() {
+    let pics = Pictures::new();
+    let work = pics.subdir("work");
+    let saved = pics.saved_as_vips(&pics.photo(64, 48));
+    assert_eq!(header(&saved)["vips-loader"], "jpegload", "the forgery");
+    let bytes = std::fs::read(&saved).unwrap();
+    assert_eq!(bytes[..4], [0xb6, 0xa6, 0xf2, 0x08]);
+    let named_jpeg = pics.file("saved.jpg", &bytes);
+    let mut reversed = vec![0x08, 0xf2, 0xa6, 0xb6];
+    reversed.extend_from_slice(&bytes[4..]);
+    let reversed = pics.file("other-order.jpg", &reversed);
+    // Tools that cannot run: a tool run would fail the job as `Encoder`.
+    let missing = engine::tools::Tools::in_dir(&pics.subdir("no-tools"));
+    for file in [&saved, &named_jpeg, &reversed] {
+        for tools in [support::tools(), missing.clone()] {
+            match read_facts(&tools, file, &CancellationToken::new()).await {
+                Err(JobError::Unsupported(detail)) => {
+                    assert_eq!(detail, "Not an image the app can read", "{file:?}");
+                }
+                other => panic!("{file:?}: {other:?}"),
+            }
+            let made = make_image(
+                &tools,
+                file,
+                &settings(800, 800, 100_000, ImageFormat::Webp),
+                &work,
+                &|_| {},
+                &CancellationToken::new(),
+            )
+            .await;
+            assert!(
+                matches!(&made, Err(JobError::Unsupported(d)) if d == "Not an image the app can read"),
+                "{file:?}: {made:?}"
+            );
+        }
+    }
+    assert!(
+        files_in(&work).is_empty(),
+        "left behind: {:?}",
+        files_in(&work)
+    );
+}
+
+#[test]
+fn pictures_are_made_in_a_directory_with_a_space() {
+    // A Windows profile named "First Last" puts one in the temporary directory.
+    let parent = tempfile::tempdir().unwrap();
+    let spaced = parent.path().join("First Last");
+    std::fs::create_dir(&spaced).unwrap();
+    let pics = Pictures::new_in(&spaced);
+    // Both join bands from a list of files, which libvips splits at spaces.
+    let photo = pics.photo(64, 48);
+    assert_eq!(header(&photo)["width"], "64");
+    let alpha = pics.with_alpha(40, 30);
+    assert_eq!(header(&alpha)["bands"], "4");
+}

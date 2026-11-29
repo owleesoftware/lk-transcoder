@@ -83,6 +83,7 @@ pub async fn send_result_with(
         storage_client().ok_or_else(|| JobError::Upload("The upload cannot start".into()))?;
     let sender = Sender {
         http: &http,
+        server: client.server(),
         file: &made.path,
         cancel,
         waits,
@@ -176,6 +177,8 @@ enum Answer {
 
 struct Sender<'a> {
     http: &'a reqwest::Client,
+    /// The paired server's address, which decides whether plain http is allowed.
+    server: &'a Url,
     file: &'a Path,
     cancel: &'a CancellationToken,
     waits: &'a Waits,
@@ -223,8 +226,12 @@ impl Sender<'_> {
         len: u64,
         answer: Answer,
     ) -> Result<Option<String>, String> {
-        // The address is signed and secret: it goes over https only (http for the machine itself).
-        let Some(address) = Url::parse(url).ok().filter(crate::code::is_secure) else {
+        // The address is signed and secret: it goes over https only (http for
+        // the machine itself, when the server is on it too).
+        let Some(address) = Url::parse(url)
+            .ok()
+            .filter(|a| crate::code::signed_address_allowed(a, self.server))
+        else {
             return Err("The storage's address is not secure".into());
         };
         let mut file = tokio::fs::File::open(self.file)
