@@ -153,6 +153,7 @@ impl Clips {
         let probed = probe(&out);
         check(&probed, &out, "video", "codec_name", "hevc");
         check(&probed, &out, "video", "pix_fmt", "yuv420p");
+        check(&probed, &out, "audio", "codec_name", "aac");
         out
     }
 
@@ -208,6 +209,22 @@ impl Clips {
         out
     }
 
+    /// H.264 in Matroska written as a live stream, as a browser's recorder
+    /// writes a WebM: the container has no duration. (A real WebM needs VP8
+    /// or VP9, whose encoder is not in every build; ffprobe names both
+    /// `matroska,webm`.)
+    pub fn live_matroska(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(words(&X264));
+        args.extend(words(&["-f", "matroska", "-live", "1"]));
+        let out = self.make("mkv", args);
+        let probed = probe(&out);
+        assert_eq!(probed["format"]["format_name"], "matroska,webm", "{out:?}");
+        assert!(probed["format"].get("duration").is_none(), "{out:?}");
+        check(&probed, &out, "video", "codec_name", "h264");
+        out
+    }
+
     /// H.264 with Opus audio, in an MP4 (FFmpeg's own Opus encoder).
     pub fn opus_audio(&self) -> PathBuf {
         let mut args = picture("640x360");
@@ -228,7 +245,9 @@ impl Clips {
         args.extend(words(&X264));
         args.extend(words(&["-c:a", "aac"]));
         let out = self.make("mp4", args);
-        assert_eq!(streams(&probe(&out), "audio").len(), 2, "{out:?}");
+        let audio = streams(&probe(&out), "audio");
+        assert_eq!(audio.len(), 2, "{out:?}");
+        assert!(audio.iter().all(|a| a["codec_name"] == "aac"), "{out:?}");
         out
     }
 
@@ -310,6 +329,38 @@ impl Clips {
             s(&out),
         ]);
         assert_eq!(counted.trim(), "45", "{out:?}");
+        let mut times: Vec<f64> = run_ffprobe(&[
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "packet=pts_time",
+            "-of",
+            "csv=p=0",
+            s(&out),
+        ])
+        .lines()
+        .map(|line| line.trim().parse().expect("a time"))
+        .collect();
+        times.sort_by(f64::total_cmp);
+        let gaps = |from: f64, to: f64| -> Vec<f64> {
+            times
+                .windows(2)
+                .filter(|w| w[0] >= from && w[1] < to)
+                .map(|w| w[1] - w[0])
+                .collect()
+        };
+        let near = |gaps: &[f64], gap: f64| gaps.iter().all(|g| (g - gap).abs() < 0.005);
+        let (first, second) = (gaps(0.0, 1.0), gaps(1.0, 2.0));
+        assert!(
+            first.len() == 29 && near(&first, 1.0 / 30.0),
+            "{out:?}: {first:?}"
+        );
+        assert!(
+            second.len() == 14 && near(&second, 1.0 / 15.0),
+            "{out:?}: {second:?}"
+        );
         out
     }
 

@@ -28,6 +28,9 @@ pub struct VideoFacts {
     pub width: u32,
     pub height: u32,
     /// 0, 90, 180 or 270: how far the picture is turned, clockwise, for display.
+    /// A display matrix may also mirror the picture, which these facts do not
+    /// carry: the encode keeps the source's own matrix and never writes a
+    /// rotation of its own from this value.
     pub rotation: u16,
     pub codec: Codec,
     /// `yuv420p` or `yuvj420p`.
@@ -37,7 +40,8 @@ pub struct VideoFacts {
     pub transfer: Option<String>,
     pub matrix: Option<String>,
     pub has_audio: bool,
-    /// Seconds.
+    /// Seconds, more than 0: the container's, which for a MOV whose audio or
+    /// data track outlasts the video is that longest track's.
     pub duration: f64,
 }
 
@@ -163,26 +167,37 @@ fn high_bits(pixel_format: &str) -> Option<u32> {
     })
 }
 
-/// A turn as ffprobe writes it, brought to the nearest quarter in 0..360.
+/// How far off a quarter a turn may be, in degrees: float noise.
+const TURN_NOISE: f64 = 0.01;
+
+/// A clockwise turn in 0..360 as 0, 90, 180 or 270; a turn that is not a
+/// quarter is refused, named in whole degrees.
 fn quarter(degrees: f64) -> Result<u16, JobError> {
     if !degrees.is_finite() {
         return Err(unreadable());
     }
-    let quarters = (degrees / 90.0).round().rem_euclid(4.0);
-    Ok(quarters as u16 * 90)
+    let degrees = degrees.rem_euclid(360.0);
+    let quarters = (degrees / 90.0).round();
+    if (degrees - quarters * 90.0).abs() > TURN_NOISE {
+        return Err(JobError::Unsupported(format!(
+            "Rotation {} degrees",
+            degrees.round()
+        )));
+    }
+    Ok(quarters.rem_euclid(4.0) as u16 * 90)
 }
 
-/// The clockwise turn: a display matrix's `rotation` is anticlockwise, the
-/// older tag `rotate` clockwise.
-fn rotation(video: &Stream) -> Result<u16, JobError> {
+/// The clockwise turn as ffprobe wrote it: a display matrix's `rotation` is
+/// anticlockwise, the older tag `rotate` clockwise. Not yet a quarter.
+fn turn(video: &Stream) -> Result<f64, JobError> {
     if let Some(matrix) = video.side_data("Display Matrix")
         && let Some(anticlockwise) = matrix.rotation
     {
-        return quarter(-anticlockwise);
+        return Ok(-anticlockwise);
     }
     match video.tags.as_ref().and_then(|t| t.rotate.as_deref()) {
-        Some(tag) => quarter(tag.trim().parse::<f64>().map_err(|_| unreadable())?),
-        None => Ok(0),
+        Some(tag) => tag.trim().parse::<f64>().map_err(|_| unreadable()),
+        None => Ok(0.0),
     }
 }
 
@@ -201,22 +216,22 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
     let format = answer.format.as_ref().ok_or_else(unreadable)?;
     let videos: Vec<&Stream> = answer.streams.iter().filter(|s| s.is_video()).collect();
     let video = *videos.first().ok_or_else(unreadable)?;
-    let width = side(video.width)?;
-    let height = side(video.height)?;
-    // A still picture (a JPEG) has no duration.
-    let duration = format
-        .duration
-        .as_deref()
-        .and_then(|d| d.trim().parse::<f64>().ok())
-        .filter(|d| d.is_finite() && *d >= 0.0)
-        .ok_or_else(unreadable)?;
-    let rotation = rotation(video)?;
 
     let refuse = |detail: String| Err(JobError::Unsupported(detail));
     let format_name = format.format_name.as_deref().ok_or_else(unreadable)?;
     if !format_name.split(',').any(|f| f == "mp4" || f == "mov") {
         return refuse(format!("Not an MP4 or MOV file ({})", quoted(format_name)));
     }
+    // Only an MP4 or MOV is read further.
+    let width = side(video.width)?;
+    let height = side(video.height)?;
+    let duration = format
+        .duration
+        .as_deref()
+        .and_then(|d| d.trim().parse::<f64>().ok())
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .ok_or_else(unreadable)?;
+    let turn = turn(video)?;
     if videos.len() > 1 {
         return refuse(format!("{} video streams", videos.len()));
     }
@@ -226,6 +241,7 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
         "hevc" => Codec::Hevc,
         other => return refuse(format!("Video codec {}", quoted(other))),
     };
+    let rotation = quarter(turn)?;
     if video.side_data("DOVI configuration record").is_some() {
         return refuse("Dolby Vision video".to_owned());
     }
@@ -277,7 +293,17 @@ fn input_arg(path: &Path) -> OsString {
     }
 }
 
-/// One run of `ffprobe -v error -print_format json -show_format -show_streams
+/// What the probe asks ffprobe for: only the fields `read_probe` reads, so
+/// that no tag of the file (which may be megabytes) makes the answer longer
+/// than what `run` keeps.
+const ENTRIES: &str = "format=format_name,duration\
+    :stream=codec_type,codec_name,width,height,pix_fmt,\
+    color_range,color_primaries,color_transfer,color_space\
+    :stream_disposition=attached_pic\
+    :stream_tags=rotate\
+    :stream_side_data=side_data_type,rotation";
+
+/// One run of `ffprobe -v error -print_format json -show_entries <ENTRIES>
 /// <file>`, read by `read_probe`. ffprobe failing is a file the app cannot read.
 pub async fn probe(
     tools: &Tools,
@@ -289,8 +315,8 @@ pub async fn probe(
         "error",
         "-print_format",
         "json",
-        "-show_format",
-        "-show_streams",
+        "-show_entries",
+        ENTRIES,
     ]
     .map(OsString::from)
     .to_vec();

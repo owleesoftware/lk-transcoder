@@ -126,21 +126,47 @@ fn read_probe_table() {
     // An older file holds only the tag `rotate`, turned clockwise.
     let tagged = plain_with(|v| v["streams"][0]["tags"]["rotate"] = "270".into());
     assert_eq!(read_probe(&tagged).unwrap().rotation, 270);
-    // A display matrix is turned anticlockwise, and brought to a quarter.
+    // A display matrix is turned anticlockwise; a hundredth of a degree off
+    // a quarter is float noise.
+    let turned = |matrix: f64| {
+        plain_with(|v| {
+            v["streams"][0]["side_data_list"] = serde_json::json!([
+                { "side_data_type": "Display Matrix", "rotation": matrix }
+            ]);
+        })
+    };
     for (matrix, rotation) in [
         (-90.0, 90),
+        (-90.004, 90),
         (90.0, 270),
         (180.0, 180),
         (-180.0, 180),
-        (-91.5, 90),
+        (-270.0, 270),
     ] {
-        let turned = plain_with(|v| {
-            v["streams"][0]["side_data_list"] = serde_json::json!([
-                { "side_data_type": "Display Matrix", "displaymatrix": "", "rotation": matrix }
-            ]);
-        });
-        assert_eq!(read_probe(&turned).unwrap().rotation, rotation, "{matrix}");
+        assert_eq!(
+            read_probe(&turned(matrix)).unwrap().rotation,
+            rotation,
+            "{matrix}"
+        );
     }
+    // A turn that is not a quarter is refused, named clockwise.
+    assert_eq!(refusal(read_probe(&turned(-45.0))), "Rotation 45 degrees");
+    assert_eq!(refusal(read_probe(&turned(-91.5))), "Rotation 92 degrees");
+    assert_eq!(refusal(read_probe(&turned(45.0))), "Rotation 315 degrees");
+    let tilted = plain_with(|v| v["streams"][0]["tags"]["rotate"] = "45".into());
+    assert_eq!(refusal(read_probe(&tilted)), "Rotation 45 degrees");
+    // In the table's order: after the codec, before Dolby Vision.
+    let vp9_tilted = plain_with(|v| {
+        v["streams"][0]["codec_name"] = "vp9".into();
+        v["streams"][0]["tags"]["rotate"] = "45".into();
+    });
+    assert_eq!(refusal(read_probe(&vp9_tilted)), "Video codec vp9");
+    let mut dolby: serde_json::Value = serde_json::from_str(&fixture("dolby-vision.json")).unwrap();
+    dolby["streams"][0]["tags"]["rotate"] = "45".into();
+    assert_eq!(
+        refusal(read_probe(&dolby.to_string())),
+        "Rotation 45 degrees"
+    );
 
     // Colour values that are unknown are none.
     let unknown = plain_with(|v| {
@@ -158,12 +184,13 @@ fn read_probe_table() {
     );
 
     // Numbers out of bounds, or not numbers, are not a video.
-    let broken: [fn(&mut serde_json::Value); 8] = [
+    let broken: [fn(&mut serde_json::Value); 9] = [
         |v| v["streams"][0]["width"] = 0.into(),
         |v| v["streams"][0]["height"] = 65536.into(),
         |v| v["streams"][0]["width"] = "640".into(),
         |v| v["streams"][0]["width"] = (-640).into(),
         |v| v["format"]["duration"] = "-1.0".into(),
+        |v| v["format"]["duration"] = "0.000000".into(),
         |v| v["format"]["duration"] = "inf".into(),
         |v| v["format"]["duration"] = "NaN".into(),
         |v| {
@@ -174,6 +201,18 @@ fn read_probe_table() {
         let text = plain_with(change);
         assert_eq!(refusal(read_probe(&text)), UNREADABLE, "{text}");
     }
+
+    // The container is named before the sides and the duration are read: a
+    // stream written live has no duration.
+    let live = plain_with(|v| {
+        v["format"]["format_name"] = "matroska,webm".into();
+        v["format"].as_object_mut().unwrap().remove("duration");
+        v["streams"][0]["width"] = 0.into();
+    });
+    assert_eq!(
+        refusal(read_probe(&live)),
+        "Not an MP4 or MOV file (matroska,webm)"
+    );
 
     // What the file names reaches the detail plain and short.
     let odd = plain_with(|v| {
@@ -233,7 +272,12 @@ async fn refusals_name_what_was_found() {
         (clips.mkv(), "Not an MP4 or MOV file (matroska,webm)"),
         (clips.opus_audio(), "Audio codec opus"),
         (clips.two_audio(), "2 audio streams"),
-        (clips.jpeg(), UNREADABLE),
+        (
+            clips.live_matroska(),
+            "Not an MP4 or MOV file (matroska,webm)",
+        ),
+        (clips.rotated(45), "Rotation 45 degrees"),
+        (clips.jpeg(), "Not an MP4 or MOV file (jpeg_pipe)"),
         (clips.file("empty.mp4", b""), UNREADABLE),
     ];
     for (file, detail) in refused {
