@@ -73,6 +73,12 @@ fn endless_avif() -> Value {
     json!({ "maxWidth": 6000, "maxHeight": 4000, "maxBytes": 1_000, "format": "AVIF" })
 }
 
+/// `slow_webp` for a photograph of 600 by 400: the same bytes for each
+/// pixel, so a few encodes still, each quick on a loaded machine.
+fn slow_small_webp() -> Value {
+    json!({ "maxWidth": 600, "maxHeight": 400, "maxBytes": 12_000, "format": "WEBP" })
+}
+
 fn small_webp() -> Value {
     json!({ "maxWidth": 800, "maxHeight": 800, "maxBytes": 100_000, "format": "WEBP" })
 }
@@ -966,7 +972,7 @@ impl CheckInCall for LateCancel {
             };
             if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
                 let mut first: Job = job(1);
-                first.settings = slow_webp();
+                first.settings = slow_small_webp();
                 return Ok(answer(false, Some(first)));
             }
             let names_the_first = body
@@ -985,7 +991,7 @@ impl CheckInCall for LateCancel {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_late_cancel_spares_the_next_job() {
     let w = world().await;
-    let size = w.serve(&w.pics.photo(3000, 2000)).await;
+    let size = w.serve(&w.pics.photo(600, 400)).await;
     let fake = Arc::new(LateCancel {
         calls: AtomicUsize::new(0),
         held: AtomicBool::new(false),
