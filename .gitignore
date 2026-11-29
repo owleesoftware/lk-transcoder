@@ -14,3 +14,5 @@ build/
 
 # Tauri
 src-tauri/gen/
+# The bundled tools, fetched by scripts/fetch-tools.mjs
+src-tauri/tools/

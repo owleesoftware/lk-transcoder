@@ -1,11 +1,13 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: seven commands, the events, and the window's close.
+//! between the two: seven commands, the two of the update check (`update`),
+//! the events, and the window's close.
 
 pub mod app;
 pub mod host;
 pub mod store;
+pub mod update;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use crate::app::{App, View};
 use crate::host::SystemHost;
 use crate::store::{CredentialStore, Keyring};
+use crate::update::Updates;
 
 /// The app's context: its configuration and the front end's files. The macro
 /// may be used once in a crate, so the tests take the context from here too.
@@ -94,6 +97,22 @@ fn keep_working(asked: State<'_, Asked>) {
     *asked.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// The newer version this one must update to, or nothing (nothing newer, or
+/// no answer within 10 seconds, or a debug build).
+#[tauri::command]
+async fn update_check(
+    handle: AppHandle,
+    updates: State<'_, Updates>,
+) -> Result<Option<String>, ()> {
+    Ok(updates.check(&handle).await)
+}
+
+/// Installs the newer version and restarts on it.
+#[tauri::command]
+async fn update_install(handle: AppHandle, updates: State<'_, Updates>) -> Result<(), String> {
+    updates.install(&handle).await
+}
+
 /// Stops the engine, then ends the app.
 fn end(handle: &AppHandle) {
     if handle.state::<Quitting>().0.swap(true, Ordering::SeqCst) {
@@ -146,8 +165,10 @@ pub fn run() {
 /// The app with the key kept in `store`.
 fn run_with(store: Arc<dyn CredentialStore>) {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Quitting::default())
         .manage(Asked::default())
+        .manage(Updates::default())
         .setup(|tauri_app| {
             let handle = tauri_app.handle().clone();
             let app = App::new(
@@ -166,7 +187,14 @@ fn run_with(store: Arc<dyn CredentialStore>) {
                     let _ = events.emit("view", view);
                 }
             });
-            tauri::async_runtime::spawn(async move { app.start().await });
+            // The engine starts only once the check has found nothing newer,
+            // so an old version never checks in.
+            tauri::async_runtime::spawn(async move {
+                let newer = handle.state::<Updates>().check(&handle).await;
+                if newer.is_none() {
+                    app.start().await;
+                }
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -182,7 +210,9 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             clear_cache,
             disconnect,
             quit,
-            keep_working
+            keep_working,
+            update_check,
+            update_install
         ])
         .build(context())
         .expect("the Tauri app failed to build")
@@ -234,5 +264,13 @@ mod tests {
         );
         assert_eq!(config.identifier, "software.owlee.lightkeeper.transcoder");
         assert_eq!(config.version.as_deref(), Some(engine::VERSION));
+        let updater = &config.plugins.0["updater"];
+        assert_eq!(
+            updater["endpoints"],
+            serde_json::json!([
+                "https://github.com/owleesoftware/lk-transcoder/releases/latest/download/latest.json"
+            ])
+        );
+        assert_eq!(updater["windows"]["installMode"], "passive");
     }
 }

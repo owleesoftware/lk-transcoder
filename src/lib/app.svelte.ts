@@ -2,7 +2,7 @@
 // hold between calls (the code being typed, the tab, the question on close).
 // The back end comes in as an argument, so tests pass a fake.
 
-import { connectMessage } from './text';
+import { connectMessage, text } from './text';
 
 export type Stage = 'downloading' | 'encoding' | 'uploading';
 export type Connection = 'connecting' | 'online' | 'unreachable' | 'unauthorized';
@@ -45,8 +45,12 @@ export interface View {
 	notice: string | null;
 }
 
-/** The back end's seven commands and two events. */
+/** The back end's commands and two events. */
 export interface Backend {
+	/** The newer version this one must update to, or `null`. */
+	updateCheck(): Promise<string | null>;
+	/** Installs it and restarts; rejects when it could not. */
+	updateInstall(): Promise<void>;
 	view(): Promise<View>;
 	/** `null` once connected, else the word that says why not. */
 	connect(code: string): Promise<string | null>;
@@ -63,6 +67,12 @@ export interface Backend {
 export type Tab = 'work' | 'settings';
 
 export class AppState {
+	/** Until the update check answers, nothing else is shown. */
+	checking = $state(true);
+	/** The newer version this one must update to: then only Update required is shown. */
+	required = $state<string | null>(null);
+	installing = $state(false);
+	installFailed = $state(false);
 	view = $state<View | null>(null);
 	tab = $state<Tab>('work');
 	code = $state('');
@@ -80,8 +90,19 @@ export class AppState {
 		this.#backend = backend;
 	}
 
-	/** Listens to the back end, then asks for the view; answers the way to stop listening. */
+	/**
+	 * Checks for an update; with nothing newer, listens to the back end and
+	 * asks for the view. Answers the way to stop listening.
+	 */
 	async init(): Promise<() => void> {
+		try {
+			this.required = await this.#backend.updateCheck();
+		} catch {
+			// A check that fails is no answer: the app goes on.
+			this.required = null;
+		}
+		this.checking = false;
+		if (this.required) return () => {};
 		const offView = await this.#backend.onView((view) => {
 			this.#heard = true;
 			this.#show(view);
@@ -128,6 +149,25 @@ export class AppState {
 	get notice(): string {
 		const word = this.view?.screen === 'connect' ? this.view.notice : null;
 		return word ? connectMessage(word) : '';
+	}
+
+	/** The sentence under the update's button. */
+	get updateMessage(): string {
+		return this.installFailed ? text.update.failed : '';
+	}
+
+	async installUpdate() {
+		if (this.installing) return;
+		this.installing = true;
+		this.installFailed = false;
+		try {
+			// On success the app restarts on the new version.
+			await this.#backend.updateInstall();
+		} catch {
+			this.installFailed = true;
+		} finally {
+			this.installing = false;
+		}
 	}
 
 	async connect() {

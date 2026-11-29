@@ -16,12 +16,26 @@ const connectView: View = { screen: 'connect', status: null, version: '0.1.0', n
 const workView: View = { screen: 'work', status, version: '0.1.0', notice: null };
 
 /** A backend that records the calls and lets the test send the events. */
-function fake(first: View, connectAnswer: string | null = null) {
+function fake(
+	first: View,
+	connectAnswer: string | null = null,
+	update: () => Promise<string | null> = async () => null
+) {
 	const calls: string[] = [];
+	let installs = 0;
 	let sendView: (view: View) => void = () => {};
 	let askClose: () => void = () => {};
 	const backend: Backend = {
-		view: async () => first,
+		updateCheck: update,
+		updateInstall: async () => {
+			calls.push('updateInstall');
+			installs += 1;
+			if (installs === 1) throw new Error('the download stopped');
+		},
+		view: async () => {
+			calls.push('view');
+			return first;
+		},
 		connect: async (code) => {
 			calls.push(`connect ${code}`);
 			return connectAnswer;
@@ -86,7 +100,7 @@ describe('app_state', () => {
 		f.askClose();
 		expect(app.closeAsked).toBe(true);
 		await app.quit();
-		expect(f.calls).toEqual(['keepWorking', 'quit']);
+		expect(f.calls).toEqual(['view', 'keepWorking', 'quit']);
 	});
 
 	test('a failed connect keeps the typed code and shows its sentence', async () => {
@@ -95,7 +109,7 @@ describe('app_state', () => {
 		await app.init();
 		app.code = 'https://api.example.org#spent';
 		await app.connect();
-		expect(f.calls).toEqual(['connect https://api.example.org#spent']);
+		expect(f.calls).toEqual(['view', 'connect https://api.example.org#spent']);
 		expect(app.code).toBe('https://api.example.org#spent');
 		expect(app.connecting).toBe(false);
 		expect(app.message).toBe(
@@ -109,5 +123,57 @@ describe('app_state', () => {
 		expect(app.notice).toBe(
 			'This transcoder is no longer connected. Get a new code under Queue in Lightkeeper.'
 		);
+	});
+});
+
+describe('update_gate', () => {
+	test('until the check answers, nothing but the check is shown', async () => {
+		let answer: (version: string | null) => void = () => {};
+		const f = fake(workView, null, () => new Promise((resolve) => (answer = resolve)));
+		const app = new AppState(f.backend);
+		const started = app.init();
+		expect(app.checking).toBe(true);
+		expect(app.screen).toBeNull();
+		answer(null);
+		await started;
+		expect(app.checking).toBe(false);
+		expect(app.screen).toBe('work');
+	});
+
+	test('a newer version shows only Update required, and the view is never asked for', async () => {
+		const f = fake(workView, null, async () => '0.2.0');
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.checking).toBe(false);
+		expect(app.required).toBe('0.2.0');
+		expect(app.screen).toBeNull();
+		expect(f.calls).toEqual([]);
+		f.sendView(workView);
+		expect(app.screen).toBeNull();
+	});
+
+	test('no newer version, or a check that fails, shows the app', async () => {
+		for (const update of [async () => null, () => Promise.reject(new Error('offline'))]) {
+			const f = fake(workView, null, update);
+			const app = new AppState(f.backend);
+			await app.init();
+			expect(app.required).toBeNull();
+			expect(app.screen).toBe('work');
+			expect(f.calls).toEqual(['view']);
+		}
+	});
+
+	test('an install that fails says so and offers the button again', async () => {
+		const f = fake(workView, null, async () => '0.2.0');
+		const app = new AppState(f.backend);
+		await app.init();
+		const installing = app.installUpdate();
+		expect(app.installing).toBe(true);
+		await installing;
+		expect(app.installing).toBe(false);
+		expect(app.updateMessage).toBe('The update could not be installed. Try again.');
+		await app.installUpdate();
+		expect(f.calls).toEqual(['updateInstall', 'updateInstall']);
+		expect(app.updateMessage).toBe('');
 	});
 });

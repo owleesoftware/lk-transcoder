@@ -1,4 +1,4 @@
-// The one module that talks to Tauri: the seven commands and the two events,
+// The one module that talks to Tauri: the app's commands and the two events,
 // as plain functions.
 
 import { invoke } from '@tauri-apps/api/core';
@@ -7,6 +7,8 @@ import type { Backend, View } from './app.svelte';
 import { isConnectWord } from './text';
 
 export const backend: Backend = {
+	updateCheck: () => invoke<string | null>('update_check'),
+	updateInstall: () => invoke('update_install'),
 	view: () => invoke<View>('view'),
 	connect: async (code) => {
 		try {

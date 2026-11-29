@@ -10,8 +10,10 @@ this repo. This file holds only facts about this repository.
 
 ## Build
 
-- `bun install` once, then `bun run tauri build` on Windows: it builds the
-  front end into `build/` and the NSIS installer (the only bundle target).
+- `bun install` once, `node scripts/fetch-tools.mjs`, then
+  `bun run tauri build` on Windows: it builds the front end into `build/` and
+  the NSIS installer (the only bundle target), with `src-tauri/tools/` as its
+  resources. A release is built by the workflow (below), not by hand.
 - The Rust toolchain is pinned in `rust-toolchain.toml`, the packages in
   `package.json` (exact versions); `Cargo.lock` and `bun.lock` are committed.
 - The workspace has two crates: `crates/engine` (package
@@ -48,10 +50,12 @@ network.
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
   the thin layer: seven commands (`view`, `connect`, `set_paused`,
-  `clear_cache`, `disconnect`, `quit`, `keep_working`), the events `view`
-  and `close-asked`, and the window's close. Each command has its own
-  permission (`src-tauri/build.rs`); `capabilities/default.json` grants
-  those and the listening to events, nothing else.
+  `clear_cache`, `disconnect`, `quit`, `keep_working`), the update's two
+  (`update_check`, `update_install`, from `src-tauri/src/update.rs`), the
+  events `view` and `close-asked`, and the window's close. Each command has
+  its own permission (`src-tauri/build.rs`); `capabilities/default.json`
+  grants those and the listening to events, nothing else (none of the
+  updater plugin's own commands: the update is asked from the back end).
 - Closing with a job in hand raises a question; a second close within 3
   seconds of an unanswered question does nothing, a later one quits
   (`on_close` in `lib.rs`), so a broken page never traps the user.
@@ -89,6 +93,78 @@ network.
   (`Toggle` also takes `describedby`). `static/grain.png` is this repo's own.
   The typefaces are the same `@fontsource-variable` packages, bundled, so no
   request leaves the app for a font.
+
+## The bundled tools
+
+- The installer carries FFmpeg (a GPL build of `GyanD/codexffmpeg`) and
+  libvips (the `web` build of `libvips/build-win64-mxe`) for Windows x64.
+  `tools.lock.json` pins each archive by address and SHA-256 and names the
+  files taken from it and where they go under `src-tauri/tools/` (ignored by
+  git): `ffmpeg/ffmpeg.exe`, `ffmpeg/ffprobe.exe`, `vips/bin/` whole (the
+  programs need the libraries beside them), and `licences/` with each
+  archive's own licence files and `THIRD-PARTY.md`, which says what is
+  bundled, under which licence, and where its source is.
+- `node scripts/fetch-tools.mjs` downloads each archive to a temporary
+  directory and refuses it, naming it, when its SHA-256 is not the lock's;
+  only when all match does it unpack the listed files (an entry with `..` or
+  an absolute path refuses the archive) into a directory that then takes the
+  place of `src-tauri/tools/`. A stamp of the lock's hash beside them makes a
+  later run do nothing. It needs Node 24 and nothing else: it reads `.zip`
+  itself with `node:zlib`, so a pinned archive must be a `.zip` (no `.7z`,
+  no Zip64). On a Mac it runs too; the files are Windows programs and are not
+  run there.
+- `node scripts/check-tools.mjs` runs the fetched tools, on Windows only:
+  `ffmpeg -encoders` must list `libx264`, `libx265`, `h264_nvenc`,
+  `hevc_nvenc`, `h264_qsv`, `hevc_qsv`, `h264_amf` and `hevc_amf`, and
+  `vips --version` must answer. Its parsing is tested on a Mac
+  (`scripts/check-tools.test.ts`); the real run is the release workflow's.
+- To move to a newer release of a tool: change its entry in
+  `tools.lock.json` (version, address, the SHA-256 worked out from the
+  downloaded file and compared with the publisher's own where there is one,
+  the paths inside the archive, listed with `unzip -l`), update
+  `THIRD-PARTY.md`, run `node scripts/fetch-tools.mjs`, and let the release's
+  checks run: `check-tools.mjs` and the engine's tests against the bundled
+  libvips on Windows.
+- The tools are run with no console window on Windows
+  (`CREATE_NO_WINDOW` in `crates/engine/src/tools.rs`).
+
+## Updates and releases
+
+- At startup a release build asks
+  `https://github.com/owleesoftware/lk-transcoder/releases/latest/download/latest.json`
+  whether a newer version is out (`tauri-plugin-updater`, at most 10
+  seconds; any failure is no answer). The page shows only "Checking for
+  updates…" meanwhile. A newer version shows only Update required, and the
+  engine is never started, so an old version never checks in; nothing newer,
+  or no answer, starts the app. Installing is `passive` on Windows: the
+  installer ends the app and starts the new version. A debug build skips the
+  check (`bun run tauri dev` never asks).
+- The updater checks each update against the public key in
+  `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Until the real key
+  is there it holds the placeholder `REPLACE_WITH_THE_UPDATERS_PUBLIC_KEY`:
+  the app starts and checks as usual (the key is read only when an update is
+  installed, which then fails), and the release workflow refuses to build.
+- The key pair is the owner's: made with
+  `bun run tauri signer generate -w ~/.tauri/lk-transcoder.key` in the
+  owner's own terminal, the private half and its password set as the
+  repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (`gh secret set ... < file`), the
+  public half pasted into `tauri.conf.json`. The private key never enters the
+  repository, a log or a conversation. Losing it means no installed app can
+  update again: a new key pair goes into a new release, and every user
+  installs that release by hand once.
+- A release: raise the version in `src-tauri/tauri.conf.json`, the
+  workspace's `Cargo.toml` and `package.json`, merge, then push the tag
+  `v<version>`. `.github/workflows/release.yml` runs on that tag only, on
+  `windows-latest`: it checks that the tag is `v` and the version and that
+  the key is not the placeholder (`scripts/check-release.mjs`), fetches and
+  checks the tools, runs the engine's tests with the bundled libvips on the
+  path, then `tauri-apps/tauri-action` builds the installer, signs the update
+  and publishes the release with the installer, its signature and
+  `latest.json`. Every action is pinned to a commit, its version in a
+  comment.
+- The installer is not code-signed: Windows SmartScreen asks once
+  ("Run anyway").
 
 ## End-to-end test
 

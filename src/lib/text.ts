@@ -3,6 +3,14 @@
 
 export const text = {
 	busy: 'Working…',
+	update: {
+		checking: 'Checking for updates…',
+		heading: 'Update required',
+		needed: (version: string) => `Version ${version} is needed to go on.`,
+		button: 'Update and restart',
+		busy: 'Downloading…',
+		failed: 'The update could not be installed. Try again.'
+	},
 	connect: {
 		heading: 'Connect this transcoder',
 		label: 'Code',
