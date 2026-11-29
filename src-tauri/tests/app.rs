@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use engine::api::Credentials;
 use engine::host::Host;
-use engine::tools::Tools;
 use lk_transcoder_lib::app::{App, Screen, View};
 use lk_transcoder_lib::store::{CredentialStore, Keyring, Memory, StoreError};
 use serde_json::{Value, json};
@@ -138,7 +137,7 @@ impl World {
         App::new(
             store,
             Arc::new(PlentyOfSpace),
-            Tools::on_path(),
+            support::tools(),
             self.dir.path().to_owned(),
             "0.1.0".into(),
         )
@@ -360,7 +359,7 @@ async fn connect_says_when_the_key_or_the_folder_fails() {
     let app = App::new(
         w.store.clone(),
         Arc::new(PlentyOfSpace),
-        Tools::on_path(),
+        support::tools(),
         file,
         "0.1.0".into(),
     );

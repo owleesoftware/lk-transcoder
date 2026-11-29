@@ -32,12 +32,21 @@ All five before every commit:
 - `bun run test`
 
 They need Rust (the version in `rust-toolchain.toml`, installed by `rustup`)
-and bun on the path. The image tests run libvips: they need `vips` and
-`vipsheader` on the path (`brew install vips` on a Mac) and fail, never skip,
-without them. They make their own pictures; the one kept file is
-`crates/engine/tests/fixtures/animated.webp` (three frames of noise, made with
-`vips` and `img2webp`). Every test runs on a Mac and none reaches the
-network.
+and bun on the path. The image tests run libvips: they take `vips` and
+`vipsheader` from `$LK_TRANSCODER_TOOLS` when it is set (`vips/bin/` under
+it, as the app bundles them), else from the path (`brew install vips` on a
+Mac), and fail, never skip, without them. They make their own pictures; the
+kept files are `crates/engine/tests/fixtures/animated.webp` (three frames of
+noise, made with `vips` and `img2webp`) and `hevc.heic` (64 by 48 of
+Gaussian noise, made with `vips gaussnoise`, `bandjoin`, `cast` and
+`copy ...[compression=hevc,strip]`, because the bundled Windows libvips has
+no HEVC encoder). Every test is written to run on a Mac and on Windows
+(Windows is proven by the `check` workflow, below), and none reaches the
+network. Where a test needs the system, it asks in a way of each: the
+children of the test process come from `ps` on Unix and from
+`Win32_Process` through PowerShell on Windows (`children` in
+`crates/engine/tests/support/mod.rs`), and the test of a tool's large output
+writes it with `/bin/sh` or PowerShell.
 
 ## The key and the app layer
 

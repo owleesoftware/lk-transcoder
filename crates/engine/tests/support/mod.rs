@@ -1,5 +1,7 @@
 //! Pictures for the image tests, made with `vips` in a temporary directory.
-//! Nothing is downloaded: the one kept file is `tests/fixtures/animated.webp`.
+//! Nothing is downloaded: the kept files are `tests/fixtures/animated.webp`
+//! and `tests/fixtures/hevc.heic`. The tools are those of `LK_TRANSCODER_TOOLS`
+//! when it is set (the bundled ones, on Windows), else those on the path.
 
 #![allow(dead_code)]
 
@@ -8,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use engine::tools::Tools;
 use tempfile::TempDir;
 
 /// The camera model `with_orientation` writes into the EXIF it adds.
@@ -15,6 +18,56 @@ pub const CAMERA: &str = "Lightkeeper Test Camera";
 
 const MISSING: &str = "install libvips: brew install vips";
 
+/// The tools the tests run: `in_dir($LK_TRANSCODER_TOOLS)`, else the path's.
+pub fn tools() -> Tools {
+    Tools::from_env()
+}
+
+/// The command lines of this process's children that hold every one of
+/// `needles`. On Unix from `ps`, on Windows from `Win32_Process` (PowerShell);
+/// neither reads a pattern as anything but plain text.
+pub fn children(needles: &[&str]) -> Vec<String> {
+    let me = std::process::id();
+    let lines: Vec<String> = if cfg!(windows) {
+        let query = format!(
+            "Get-CimInstance Win32_Process -Filter 'ParentProcessId={me}' | ForEach-Object {{ $_.CommandLine }}"
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &query])
+            .output()
+            .expect("powershell");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    } else {
+        let out = Command::new("ps")
+            .args(["-A", "-o", "ppid=,command="])
+            .output()
+            .expect("ps");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| {
+                let (ppid, command) = line.trim_start().split_once(' ')?;
+                (ppid.parse() == Ok(me)).then(|| command.trim().to_owned())
+            })
+            .collect()
+    };
+    lines
+        .into_iter()
+        .filter(|line| needles.iter().all(|needle| line.contains(needle)))
+        .collect()
+}
 /// A temporary directory that the pictures are made in.
 pub struct Pictures {
     dir: TempDir,
@@ -23,7 +76,8 @@ pub struct Pictures {
 
 impl Pictures {
     pub fn new() -> Pictures {
-        for tool in ["vips", "vipsheader"] {
+        let tools = tools();
+        for tool in [&tools.vips, &tools.vipsheader] {
             let found = Command::new(tool)
                 .arg("--version")
                 .output()
@@ -216,11 +270,13 @@ impl Pictures {
         out
     }
 
-    /// A HEIF image compressed with HEVC, which is not AVIF.
-    pub fn heic(&self, w: u32, h: u32) -> PathBuf {
-        let v = self.noise(w, h);
+    /// A copy of the HEIF image compressed with HEVC (not AVIF), 64 by 48,
+    /// kept under `tests/fixtures/`: the bundled Windows libvips has no HEVC
+    /// encoder to make one.
+    pub fn heic(&self) -> PathBuf {
+        let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hevc.heic");
         let out = self.name("heic");
-        vips(&["copy", s(&v), &format!("{}[compression=hevc]", s(&out))]);
+        std::fs::copy(kept, &out).expect("the fixture");
         out
     }
 
@@ -261,7 +317,10 @@ fn s(path: &Path) -> &str {
 }
 
 fn vips(args: &[&str]) {
-    let out = Command::new("vips").args(args).output().expect(MISSING);
+    let out = Command::new(tools().vips)
+        .args(args)
+        .output()
+        .expect(MISSING);
     assert!(
         out.status.success(),
         "vips {args:?}: {}",
@@ -271,7 +330,7 @@ fn vips(args: &[&str]) {
 
 /// `vipsheader -a file` as a map of name to value.
 pub fn header(file: &Path) -> HashMap<String, String> {
-    let out = Command::new("vipsheader")
+    let out = Command::new(tools().vipsheader)
         .arg("-a")
         .arg(file)
         .output()
@@ -294,7 +353,7 @@ pub fn header(file: &Path) -> HashMap<String, String> {
 
 /// One pixel's values, from `vips getpoint`.
 pub fn pixel(file: &Path, x: u32, y: u32) -> Vec<f64> {
-    let out = Command::new("vips")
+    let out = Command::new(tools().vips)
         .args(["getpoint", s(file), &x.to_string(), &y.to_string()])
         .output()
         .expect(MISSING);
@@ -307,7 +366,7 @@ pub fn pixel(file: &Path, x: u32, y: u32) -> Vec<f64> {
 
 /// The description of the embedded ICC profile.
 pub fn profile_description(file: &Path) -> String {
-    let out = Command::new("vipsheader")
+    let out = Command::new(tools().vipsheader)
         .args(["-f", "icc-profile-data"])
         .arg(file)
         .output()

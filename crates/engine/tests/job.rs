@@ -10,7 +10,6 @@ use engine::cache::Cache;
 use engine::download::Pacing;
 use engine::host::Host;
 use engine::job::{JobContext, Outcome, Progress, Waits, run_job_with};
-use engine::tools::Tools;
 use serde_json::{Value, json};
 use support::Pictures;
 use tokio_util::sync::CancellationToken;
@@ -97,7 +96,7 @@ async fn world_with(free: u64, limit: Duration) -> World {
     let ctx = JobContext {
         client,
         cache: Cache::open(dir.path()).unwrap(),
-        tools: Tools::on_path(),
+        tools: support::tools(),
         host: Arc::new(FakeHost(free)),
         work_dir: dir.path().join("work"),
     };

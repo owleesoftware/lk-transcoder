@@ -9,7 +9,7 @@ use engine::api::{ImageFormat, ImageSettings};
 use engine::error::JobError;
 use engine::image::{Made, make_image, read_facts};
 use engine::size::fit;
-use engine::tools::{Tools, run};
+use engine::tools::run;
 use support::{CAMERA, Pictures, header, pixel, profile_description};
 use tokio_util::sync::CancellationToken;
 
@@ -48,7 +48,7 @@ async fn make(source: &Path, settings: &ImageSettings, work: &Path) -> Outcome {
     let seen = Mutex::new(Vec::new());
     let progress = |p: f32| seen.lock().unwrap().push(p);
     let result = make_image(
-        &Tools::on_path(),
+        &support::tools(),
         source,
         settings,
         work,
@@ -333,7 +333,7 @@ async fn odd_images() {
     assert!(files_in(&work).is_empty());
 
     // HEIF that is not AVIF: `heif-compression` is read.
-    match make(&pics.heic(64, 48), &jpeg, &work).await.result {
+    match make(&pics.heic(), &jpeg, &work).await.result {
         Err(JobError::Unsupported(detail)) => {
             assert_eq!(
                 detail,
@@ -350,7 +350,7 @@ async fn forged_header_lines_are_not_read() {
     let pics = Pictures::new();
     let forged = pics.forged(4000, 3000);
     let work = pics.subdir("work");
-    let facts = read_facts(&Tools::on_path(), &forged, &CancellationToken::new())
+    let facts = read_facts(&support::tools(), &forged, &CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(
@@ -391,7 +391,7 @@ async fn awkward_paths() {
         std::fs::remove_file(&made.path).unwrap();
     }
     let facts = read_facts(
-        &Tools::on_path(),
+        &support::tools(),
         &dir.join("a [1].jpg"),
         &CancellationToken::new(),
     )
@@ -423,7 +423,7 @@ async fn cancel_kills_the_tool() {
         fire.cancel();
     });
     let result = make_image(
-        &Tools::on_path(),
+        &support::tools(),
         &photo,
         &settings(4000, 4000, 1_000, ImageFormat::Avif),
         &work,
@@ -446,18 +446,8 @@ async fn cancel_kills_the_tool() {
     );
     // No tool of this test is left: each child it ran names its photograph.
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let left = std::process::Command::new("pgrep")
-        .arg("-P")
-        .arg(std::process::id().to_string())
-        .arg("-f")
-        .arg(photo.to_str().unwrap())
-        .output()
-        .expect("pgrep");
-    assert!(
-        left.stdout.is_empty(),
-        "still running: {}",
-        String::from_utf8_lossy(&left.stdout)
-    );
+    let left = support::children(&[photo.to_str().unwrap()]);
+    assert!(left.is_empty(), "still running: {left:?}");
 }
 
 #[tokio::test]
@@ -474,11 +464,22 @@ async fn a_missing_tool_is_an_encoder_error() {
 #[tokio::test]
 async fn run_keeps_a_bounded_part_of_large_output() {
     // Five megabytes on each output: read while waiting, so the child never blocks.
-    let script = "head -c 5000000 /dev/zero | tr '\\0' a; head -c 5000000 /dev/zero | tr '\\0' b >&2; echo; echo 'the last line' >&2";
-    let args: Vec<OsString> = vec!["-c".into(), script.into()];
+    let (shell, script): (&str, &str) = if cfg!(windows) {
+        (
+            "powershell",
+            "[Console]::Out.Write('a' * 5000000); [Console]::Error.Write('b' * 5000000); [Console]::Out.Write([char]10); [Console]::Error.Write('the last line' + [char]10)",
+        )
+    } else {
+        (
+            "/bin/sh",
+            "head -c 5000000 /dev/zero | tr '\\0' a; head -c 5000000 /dev/zero | tr '\\0' b >&2; echo; echo 'the last line' >&2",
+        )
+    };
+    let flag = if cfg!(windows) { "-Command" } else { "-c" };
+    let args: Vec<OsString> = vec![flag.into(), script.into()];
     let ran = tokio::time::timeout(
         Duration::from_secs(20),
-        run(Path::new("/bin/sh"), &args, &CancellationToken::new()),
+        run(Path::new(shell), &args, &CancellationToken::new()),
     )
     .await
     .expect("no deadlock")

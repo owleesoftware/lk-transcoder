@@ -14,7 +14,6 @@ use engine::engine::{
 };
 use engine::host::Host;
 use engine::job::{Stage, Waits};
-use engine::tools::Tools;
 use serde_json::{Value, json};
 use support::Pictures;
 use url::Url;
@@ -188,7 +187,7 @@ impl World {
             },
             app_version: engine::VERSION.into(),
             data_dir: self.dir.path().to_owned(),
-            tools: Tools::on_path(),
+            tools: support::tools(),
             check_in_every: Duration::from_millis(50),
         }
     }
@@ -314,15 +313,8 @@ impl World {
 
     /// Whether a `vips thumbnail` of an original of this world runs now, a child of this test.
     fn encoding(&self) -> bool {
-        let pattern = format!("thumbnail {}", self.dir.path().display());
-        let found = std::process::Command::new("pgrep")
-            .arg("-P")
-            .arg(std::process::id().to_string())
-            .arg("-f")
-            .arg(&pattern)
-            .output()
-            .expect("pgrep");
-        !found.stdout.is_empty()
+        let dir = self.dir.path().display().to_string();
+        !support::children(&["thumbnail", &dir]).is_empty()
     }
 
     async fn until_encoding(&self, bound: Duration) {
@@ -705,7 +697,7 @@ async fn server_away_waits_double_to_a_minute() {
         },
         app_version: engine::VERSION.into(),
         data_dir: dir.path().to_owned(),
-        tools: Tools::on_path(),
+        tools: support::tools(),
         check_in_every: Duration::from_secs(2),
     };
     let start = tokio::time::Instant::now();
@@ -870,7 +862,7 @@ fn config_at(server: &str, data_dir: &Path) -> Config {
         },
         app_version: engine::VERSION.into(),
         data_dir: data_dir.to_owned(),
-        tools: Tools::on_path(),
+        tools: support::tools(),
         check_in_every: Duration::from_secs(2),
     }
 }
@@ -982,7 +974,7 @@ async fn a_dropped_handle_ends_the_job() {
     w.until_encoding(Duration::from_secs(20)).await;
     drop(h);
     let started = Instant::now();
-    while w.encoding() || !w.work_files().is_empty() || w.host.awake().len() < 2 {
+    while !w.work_files().is_empty() || w.host.awake().len() < 2 {
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "the job goes on after the drop: {:?}",
@@ -990,6 +982,7 @@ async fn a_dropped_handle_ends_the_job() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    assert!(!w.encoding(), "the encode still runs");
     assert!(w.reports().await.is_empty(), "{:?}", w.reports().await);
     assert_eq!(w.host.awake(), [true, false]);
 }
