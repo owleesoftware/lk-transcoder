@@ -12,6 +12,7 @@ const status: Status = {
 	cacheBytes: 0,
 	gpu: null,
 	lookingForGpu: false,
+	gpuGivenUp: false,
 	forceSoftware: false
 };
 

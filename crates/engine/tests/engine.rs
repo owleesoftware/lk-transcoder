@@ -1445,3 +1445,161 @@ async fn stop_ends_the_gpu_search() {
             .all(|b| b["gpuEncoder"].is_null())
     );
 }
+
+/// A video job that ends at once, done by `encoder`; with `gpu_failed`, its
+/// GPU run failed first and it was made in software.
+struct Video {
+    encoder: Encoder,
+    gpu_failed: bool,
+}
+
+impl JobCall for Video {
+    fn run<'a>(
+        &'a self,
+        ctx: &'a JobContext,
+        _job: &'a Job,
+        _progress: &'a Progress,
+        _cancel: &'a CancellationToken,
+        _waits: &'a Waits,
+    ) -> JobFuture<'a> {
+        Box::pin(async move {
+            if self.gpu_failed {
+                ctx.encoders.gpu_ended(false);
+            }
+            engine::job::Outcome::Done {
+                encoder: Some(self.encoder),
+            }
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recent_says_which_encoder_made_a_video() {
+    let w = world().await;
+    w.check_ins(|n, _| {
+        if n < 4 {
+            answer(Some(job_json(n as u128 + 1, 10, small_webp())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let start = |job: Arc<dyn JobCall>| {
+        Engine::start_with(
+            w.config(),
+            w.host.clone(),
+            Tuning {
+                waits: waits(),
+                check_in: None,
+                job: Some(job),
+                gpu: GpuSearch::Found(Some(Encoder::Nvenc)),
+            },
+        )
+        .expect("the engine starts")
+    };
+
+    // Made on the GPU: its name.
+    let h = start(Arc::new(Video {
+        encoder: Encoder::Nvenc,
+        gpu_failed: false,
+    }));
+    let s = until(&h, Duration::from_secs(5), "a job done", |s| {
+        !s.recent.is_empty()
+    })
+    .await;
+    assert_eq!(s.recent[0].encoder.as_deref(), Some("NVENC"));
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["recent"][0]["encoder"], "NVENC");
+    assert_eq!(shown["gpuGivenUp"], false);
+    h.stop().await;
+
+    // An image says none: the field is absent.
+    let w2 = world().await;
+    w2.check_ins(|n, _| {
+        if n == 0 {
+            answer(Some(job_json(1, 10, small_webp())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let h = Engine::start_with(
+        w2.config(),
+        w2.host.clone(),
+        Tuning {
+            waits: waits(),
+            check_in: None,
+            job: Some(Arc::new(Ends(Some(engine::job::Outcome::Done {
+                encoder: None,
+            })))),
+            gpu: GpuSearch::Found(None),
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "a job done", |s| {
+        !s.recent.is_empty()
+    })
+    .await;
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["recent"][0]["result"], "done");
+    assert!(shown["recent"][0].get("encoder").is_none(), "{shown}");
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gpu_that_fails_three_times_in_a_row_is_not_used_again() {
+    let w = world().await;
+    w.check_ins(|n, _| {
+        if n < 3 {
+            answer(Some(job_json(n as u128 + 1, 10, small_webp())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let h = Engine::start_with(
+        w.config(),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            check_in: None,
+            job: Some(Arc::new(Video {
+                encoder: Encoder::Software,
+                gpu_failed: true,
+            })),
+            gpu: GpuSearch::Found(Some(Encoder::Nvenc)),
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "three jobs done", |s| {
+        s.recent.len() == 3
+    })
+    .await;
+    assert!(
+        s.recent
+            .iter()
+            .all(|f| f.encoder.as_deref() == Some("software")),
+        "{:?}",
+        s.recent
+    );
+    let s = until(&h, Duration::from_secs(5), "the GPU given up", |s| {
+        s.gpu_given_up
+    })
+    .await;
+    // What was found is still named, on the screen and in each check-in.
+    assert_eq!(s.gpu.as_deref(), Some("NVENC"));
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["gpuGivenUp"], true);
+    let after = w.check_in_bodies().await.len();
+    let started = Instant::now();
+    while w.check_in_bodies().await.len() < after + 1 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "check-ins stopped"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    h.stop().await;
+    let bodies = w.check_in_bodies().await;
+    assert_eq!(bodies.last().unwrap()["gpuEncoder"], "NVENC");
+}

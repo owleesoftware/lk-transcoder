@@ -85,6 +85,10 @@ pub struct Status {
     /// The GPU is still looked for (before the first check-in): `gpu` says
     /// nothing yet.
     pub looking_for_gpu: bool,
+    /// The GPU failed three encodes in a row, each made again in software:
+    /// videos are encoded in software until the app is started again. `gpu`
+    /// still names what was found.
+    pub gpu_given_up: bool,
     /// The switch "Always encode in software", as kept in `settings.json`.
     pub force_software: bool,
 }
@@ -108,6 +112,10 @@ pub struct Finished {
     pub result: String,
     pub reason: Option<String>,
     pub detail: Option<String>,
+    /// What made a video that is done: `NVENC`, `QSV`, `AMF` or `software`;
+    /// absent for an image, and for a job that did not end done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoder: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
 }
@@ -290,6 +298,7 @@ impl Engine {
             cache_bytes: cache.bytes(),
             gpu: None,
             looking_for_gpu: true,
+            gpu_given_up: false,
             force_software,
         };
         let (status_tx, status_rx) = watch::channel(status);
@@ -756,14 +765,17 @@ impl Loop {
     /// Records a job that ended, however it ended.
     fn finished(&self, ended: &InHand, outcome: Outcome) {
         self.ctx.host.keep_awake(false);
-        let (result, reason, detail) = match outcome {
-            Outcome::Done => ("done", None, None),
+        let (result, reason, detail, encoder) = match outcome {
+            Outcome::Done { encoder } => ("done", None, None, encoder),
             Outcome::Failed { reason, detail, .. } => (
                 "failed",
                 Some(reason),
                 (!detail.is_empty()).then_some(detail),
+                None,
             ),
-            Outcome::Cancelled | Outcome::Gone | Outcome::Unauthorized => ("cancelled", None, None),
+            Outcome::Cancelled | Outcome::Gone | Outcome::Unauthorized => {
+                ("cancelled", None, None, None)
+            }
         };
         let finished = Finished {
             file: ended.job.asset.name.clone(),
@@ -771,11 +783,14 @@ impl Loop {
             result: result.into(),
             reason,
             detail,
+            encoder: encoder.map(|e| e.label().to_owned()),
             at: OffsetDateTime::from(now()),
         };
         let bytes = self.ctx.cache.bytes();
+        let given_up = self.ctx.encoders.gpu_given_up();
         self.publish(|s| {
             s.job = None;
+            s.gpu_given_up = given_up;
             s.recent.insert(0, finished);
             s.recent.truncate(RECENT);
             s.cache_bytes = bytes;

@@ -21,6 +21,8 @@ export interface Finished {
 	result: 'done' | 'failed' | 'cancelled';
 	reason: string | null;
 	detail: string | null;
+	/** What made a video that is done: `NVENC`, `QSV`, `AMF` or `software`; absent for an image. */
+	encoder?: string;
 	at: string;
 }
 
@@ -39,6 +41,8 @@ export interface Status {
 	gpu: string | null;
 	/** The GPU is still looked for: `gpu` says nothing yet. */
 	lookingForGpu: boolean;
+	/** The GPU failed three encodes in a row: videos are made in software until the app starts again. */
+	gpuGivenUp: boolean;
 	/** The switch "Always encode in software". */
 	forceSoftware: boolean;
 }

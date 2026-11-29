@@ -12,6 +12,7 @@ use engine::cache::Cache;
 use engine::download::Pacing;
 use engine::host::Host;
 use engine::job::{Encoders, JobContext, Outcome, Progress, Waits, run_job_with};
+use engine::video::Encoder;
 use serde_json::{Value, json};
 use support::Pictures;
 use tokio_util::sync::CancellationToken;
@@ -236,7 +237,7 @@ async fn image_job_from_source_to_done() {
     .await;
     stop.store(true, Ordering::SeqCst);
     sampler.await.unwrap();
-    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(outcome, Outcome::Done { encoder: None });
 
     assert_eq!(w.requests("POST", &route("source")).await.len(), 1);
     assert_eq!(w.requests("GET", "/bucket/original").await.len(), 1);
@@ -284,7 +285,12 @@ async fn video_job_from_source_to_done() {
         &waits(),
     )
     .await;
-    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(
+        outcome,
+        Outcome::Done {
+            encoder: Some(Encoder::Software)
+        }
+    );
     assert_eq!(progress.percent(), 100);
     let output = w.requests("POST", &route("output")).await;
     assert_eq!(output.len(), 1);
@@ -324,6 +330,86 @@ async fn video_job_from_source_to_done() {
     assert!(w.requests("POST", &route("output")).await.is_empty());
     assert!(w.requests("PUT", "/bucket/result").await.is_empty());
     assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_with_a_gpu_the_machine_lacks_is_made_in_software() {
+    let _encodes = support::heavy().await;
+    // NVENC is what the engine found, but this machine cannot run it (the
+    // Mac's FFmpeg has no NVENC, the Windows runner no NVIDIA card): the GPU
+    // run fails, the video is made again in software, and the job says so.
+    let clips = clips::Clips::new();
+    let w = world().await;
+    w.ctx.encoders.found(Encoder::Nvenc);
+    let the_job = as_video(w.original(&clips.base(), h264(320, 60)).await);
+    w.single_plan().await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    let progress = Arc::new(Progress::default());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let sampler = {
+        let (progress, seen, stop) = (progress.clone(), seen.clone(), stop.clone());
+        tokio::spawn(async move {
+            while !stop.load(Ordering::SeqCst) {
+                seen.lock().unwrap().push(progress.percent());
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+    };
+    let outcome = run_job_with(
+        &w.ctx,
+        &the_job,
+        &progress,
+        &CancellationToken::new(),
+        &waits(),
+    )
+    .await;
+    stop.store(true, Ordering::SeqCst);
+    sampler.await.unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Done {
+            encoder: Some(Encoder::Software)
+        }
+    );
+    // Two runs: the GPU's, which failed and is counted, then the software's.
+    assert_eq!(w.ctx.encoders.gpu_failures(), 1);
+    assert_eq!(w.ctx.encoders.for_a_job(), Some(Encoder::Nvenc));
+    let seen = seen.lock().unwrap().clone();
+    assert!(
+        seen.windows(2).all(|p| p[0] <= p[1]),
+        "progress fell: {seen:?}"
+    );
+    assert_eq!(progress.percent(), 100);
+    assert_eq!(w.requests("POST", &route("done")).await.len(), 1);
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[test]
+fn a_gpu_that_fails_three_times_in_a_row_is_given_up() {
+    let encoders = Encoders::default();
+    encoders.found(Encoder::Qsv);
+    assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
+    assert!(!encoders.gpu_given_up());
+    // Two failures, then a success: the count starts again.
+    encoders.gpu_ended(false);
+    encoders.gpu_ended(false);
+    assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
+    encoders.gpu_ended(true);
+    assert_eq!(encoders.gpu_failures(), 0);
+    encoders.gpu_ended(false);
+    encoders.gpu_ended(false);
+    assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
+    assert!(!encoders.gpu_given_up());
+    // The third in a row: no job uses the GPU again in this run of the app,
+    // whatever the switch says, and what was found is still named.
+    encoders.gpu_ended(false);
+    assert!(encoders.gpu_given_up());
+    assert_eq!(encoders.for_a_job(), None);
+    encoders.set_force_software(true);
+    encoders.set_force_software(false);
+    assert_eq!(encoders.for_a_job(), None);
+    assert_eq!(encoders.gpu(), Some(Encoder::Qsv));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -524,7 +610,7 @@ async fn the_server_away_then_back_ends_in_done() {
         &waits(),
     )
     .await;
-    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(outcome, Outcome::Done { encoder: None });
     assert_eq!(progress.percent(), 100);
     assert_eq!(w.requests("POST", &route("source")).await.len(), 4);
     assert_eq!(w.requests("POST", &route("output")).await.len(), 3);

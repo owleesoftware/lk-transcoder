@@ -71,6 +71,7 @@ impl World {
             content_type: "image/webp",
             width: 800,
             height: 600,
+            encoder: None,
         }
     }
 

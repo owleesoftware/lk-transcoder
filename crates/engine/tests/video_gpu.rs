@@ -20,9 +20,10 @@ use engine::error::JobError;
 use engine::image::Made;
 use engine::settings::{self, Settings};
 use engine::tools::Tools;
+use engine::tools::run_lines;
 use engine::video::{
-    ENCODE_LIMIT, EncodeLimits, Encoder, TRIAL_LIMIT, VideoFacts, encode_args, find_gpu,
-    make_video, make_video_with, rate_factor, video_target,
+    ENCODE_LIMIT, EncodeLimits, Encoder, QUIET_LIMIT, TRIAL_LIMIT, VideoFacts, encode_args,
+    find_gpu, make_video, make_video_with, rate_factor, video_target,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -446,15 +447,17 @@ async fn a_gpu_encode_past_its_limit_is_made_in_software() {
     let seen = Mutex::new(Vec::new());
     let limits = EncodeLimits {
         gpu: Duration::from_millis(1),
-        software: ENCODE_LIMIT,
+        ..EncodeLimits::default()
     };
     assert_eq!(
         EncodeLimits::default(),
         EncodeLimits {
             gpu: ENCODE_LIMIT,
-            software: ENCODE_LIMIT
+            software: ENCODE_LIMIT,
+            quiet: QUIET_LIMIT,
         }
     );
+    assert_eq!(QUIET_LIMIT, Duration::from_secs(10 * 60));
     let result = make_video_with(
         &clips::tools(),
         &clips.base(),
@@ -464,6 +467,7 @@ async fn a_gpu_encode_past_its_limit_is_made_in_software() {
         &|p| seen.lock().unwrap().push(p),
         &CancellationToken::new(),
         &limits,
+        &|_| {},
     )
     .await;
     let outcome = Outcome {
@@ -492,7 +496,9 @@ async fn a_gpu_encode_past_its_limit_is_made_in_software() {
         &EncodeLimits {
             gpu: short,
             software: short,
+            quiet: QUIET_LIMIT,
         },
+        &|_| {},
     )
     .await;
     match result {
@@ -511,4 +517,122 @@ fn the_runs_are_told_apart() {
     assert_eq!(each, [&seen[..2], &seen[2..]]);
     assert!(each.iter().all(|run| rises(run)));
     assert!(!rises(&seen));
+}
+
+#[tokio::test]
+async fn a_tool_that_goes_quiet_is_ended() {
+    let _encodes = support::alone().await;
+    // A stand-in that waits 37 seconds without a word, given half a second of
+    // quiet: it is ended long before its own end or the limit.
+    let (program, args): (&str, Vec<OsString>) = if cfg!(windows) {
+        (
+            "powershell",
+            vec!["-Command".into(), "Start-Sleep -Seconds 37".into()],
+        )
+    } else {
+        ("sleep", vec!["37".into()])
+    };
+    let started = Instant::now();
+    let ran = tokio::time::timeout(
+        Duration::from_secs(30),
+        run_lines(
+            Path::new(program),
+            &args,
+            &CancellationToken::new(),
+            Duration::from_secs(60),
+            Duration::from_millis(500),
+            &|_| true,
+        ),
+    )
+    .await
+    .expect("the quiet ends the tool");
+    match ran {
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool stopped answering"),
+        other => panic!("{:?}", other.map(|r| r.ok)),
+    }
+    assert!(started.elapsed() < Duration::from_secs(30));
+
+    // FFmpeg reading four seconds of its test picture at its own speed
+    // (`-re`) writes a block of progress every half second: with two
+    // seconds of quiet allowed, its moving `out_time_us` keeps it alive to
+    // its end; the same lines not counted as progress end it at two seconds.
+    let tools = clips::tools();
+    let paced: Vec<OsString> = [
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "error",
+        "-re",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=64x64:rate=10:duration=4",
+        "-progress",
+        "pipe:1",
+        "-f",
+        "null",
+        "-",
+    ]
+    .map(OsString::from)
+    .to_vec();
+    let quiet = Duration::from_secs(2);
+    let ran = run_lines(
+        &tools.ffmpeg,
+        &paced,
+        &CancellationToken::new(),
+        Duration::from_secs(60),
+        quiet,
+        &|line| line.starts_with("out_time_us="),
+    )
+    .await;
+    assert!(ran.as_ref().is_ok_and(|r| r.ok), "{ran:?}");
+    let ran = run_lines(
+        &tools.ffmpeg,
+        &paced,
+        &CancellationToken::new(),
+        Duration::from_secs(60),
+        quiet,
+        &|_| false,
+    )
+    .await;
+    match ran {
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool stopped answering"),
+        other => panic!("{:?}", other.map(|r| r.ok)),
+    }
+}
+
+#[tokio::test]
+async fn a_gpu_encode_that_goes_quiet_is_made_in_software() {
+    let _encodes = support::heavy().await;
+    // A quiet limit of a millisecond: no run says a word of progress in it.
+    // The GPU's run is ended and made again in software, whose run is ended
+    // the same way, and that is what the job says.
+    let clips = Clips::new();
+    let work = clips.dir().join("work");
+    std::fs::create_dir(&work).expect("the work directory");
+    let seen = Mutex::new(Vec::new());
+    let ended = Mutex::new(Vec::new());
+    let result = make_video_with(
+        &clips::tools(),
+        &clips.base(),
+        &settings(Codec::H264, 60),
+        Some(Encoder::Nvenc),
+        &work,
+        &|p| seen.lock().unwrap().push(p),
+        &CancellationToken::new(),
+        &EncodeLimits {
+            quiet: Duration::from_millis(1),
+            ..EncodeLimits::default()
+        },
+        &|made_it| ended.lock().unwrap().push(made_it),
+    )
+    .await;
+    match result {
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool stopped answering"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(seen.into_inner().unwrap(), [0.0, 0.0], "two runs");
+    // The GPU's run is counted as a failure of the GPU.
+    assert_eq!(ended.into_inner().unwrap(), [false]);
+    assert!(files_in(&work).is_empty(), "{:?}", files_in(&work));
 }

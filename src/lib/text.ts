@@ -28,12 +28,16 @@ export const text = {
 		percent: (n: number) => `${n}%`,
 		recent: 'Last results',
 		done: 'Done',
+		doneBy: (encoder: string) => `Done (${encoder})`,
+		software: 'software',
 		cancelled: 'Cancelled',
 		failed: (sentence: string) => `Failed: ${sentence}`
 	},
 	settings: {
 		encoder: 'Video encoder',
 		gpuFound: (name: string) => `${name} found on this PC`,
+		gpuGivenUp: (name: string) =>
+			`${name} found on this PC, but it failed three times in a row. Videos are encoded in software until the app is started again.`,
 		noGpu: 'No GPU encoder found. Videos are encoded in software.',
 		lookingForGpu: 'Looking for a GPU encoder…',
 		forceSoftware: 'Always encode in software',

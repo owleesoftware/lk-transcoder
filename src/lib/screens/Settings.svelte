@@ -14,7 +14,9 @@
 			{status.lookingForGpu
 				? text.settings.lookingForGpu
 				: status.gpu
-					? text.settings.gpuFound(status.gpu)
+					? status.gpuGivenUp
+						? text.settings.gpuGivenUp(status.gpu)
+						: text.settings.gpuFound(status.gpu)
 					: text.settings.noGpu}
 		</p>
 		<div class="mt-2 flex items-center gap-4">

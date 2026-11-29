@@ -377,12 +377,18 @@ pub async fn probe(
 /// How long one encode may take: a long film on a slow PC must still finish.
 pub const ENCODE_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
 
-/// How long each encode of `make_video_with` may take, which tests shorten.
+/// How long an encode may go without its progress moving: a driver or an
+/// encoder that hangs is ended long before `ENCODE_LIMIT`.
+pub const QUIET_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// How long each encode of `make_video_with` may take, and may go without its
+/// progress moving, which tests shorten.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncodeLimits {
     pub gpu: Duration,
     pub software: Duration,
+    pub quiet: Duration,
 }
 
 impl Default for EncodeLimits {
@@ -390,6 +396,7 @@ impl Default for EncodeLimits {
         EncodeLimits {
             gpu: ENCODE_LIMIT,
             software: ENCODE_LIMIT,
+            quiet: QUIET_LIMIT,
         }
     }
 }
@@ -414,6 +421,12 @@ impl Encoder {
             Encoder::Qsv => Some("QSV"),
             Encoder::Amf => Some("AMF"),
         }
+    }
+
+    /// What the status says made a video: the GPU encoder's name, or
+    /// `software`.
+    pub fn label(&self) -> &'static str {
+        self.name().unwrap_or("software")
     }
 }
 
@@ -780,12 +793,16 @@ pub async fn check_result(
     Ok(())
 }
 
-/// The share of the encode done, from a line of `-progress`: `out_time_us=`
-/// and the microseconds of the result written so far, against the source's
-/// duration in seconds.
+/// The microseconds of the result written so far, from a line of
+/// `-progress`: `out_time_us=`.
+fn out_time(line: &str) -> Option<f64> {
+    line.strip_prefix("out_time_us=")?.trim().parse().ok()
+}
+
+/// The share of the encode done, from a line of `-progress`, against the
+/// source's duration in seconds.
 fn progress_of(line: &str, total: f64) -> Option<f32> {
-    let micros: f64 = line.strip_prefix("out_time_us=")?.trim().parse().ok()?;
-    let share = micros / 1e6 / total;
+    let share = out_time(line)? / 1e6 / total;
     share.is_finite().then(|| share.clamp(0.0, 1.0) as f32)
 }
 
@@ -813,16 +830,28 @@ async fn encode(
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
     limit: Duration,
+    quiet: Duration,
 ) -> Result<(), JobError> {
     progress(0.0);
     let args = encode_args(facts, settings, target, encoder, source, out);
     let total = source_duration(facts);
+    // FFmpeg writes a block of progress every half second even while it is
+    // stuck (`out_time_us=N/A`, or the same time again): only a time past
+    // the last one is the encode moving.
+    let furthest = std::sync::Mutex::new(f64::NEG_INFINITY);
     let on_line = |line: &str| {
         if let Some(share) = progress_of(line, total).filter(|share| *share > 0.0) {
             progress(share);
         }
+        let Some(micros) = out_time(line) else {
+            return false;
+        };
+        let mut furthest = furthest.lock().unwrap_or_else(|e| e.into_inner());
+        let moved = micros > *furthest;
+        *furthest = furthest.max(micros);
+        moved
     };
-    let ran = run_lines(&tools.ffmpeg, &args, cancel, limit, &on_line).await?;
+    let ran = run_lines(&tools.ffmpeg, &args, cancel, limit, quiet, &on_line).await?;
     if !ran.ok {
         return Err(encode_failure(&ran.stderr));
     }
@@ -857,12 +886,13 @@ fn encode_failure(stderr: &str) -> JobError {
 /// `check_result`. The encode is on `gpu` when the source allows it (see
 /// `encoder_for`); a GPU encode whose tool fails, or whose result fails the
 /// check, has its file removed and is made once more in software, its
-/// progress from 0 again. A GPU encode ended by `ENCODE_LIMIT` is such a
-/// failure too, so a driver that hangs costs up to 12 hours and the video is
-/// then made in software, which has 12 hours of its own. A cancel is never
-/// tried again, and a second failure is the software run's. Only `out.mp4`
-/// is ever written, and it is left only on success. progress is called with
-/// 0.0 to 1.0.
+/// progress from 0 again. A GPU encode ended by `ENCODE_LIMIT`, or by
+/// `QUIET_LIMIT` without its progress moving, is such a failure too, so a
+/// driver that hangs costs 10 minutes and the video is then made in
+/// software, which has limits of its own. A cancel is never tried again,
+/// nor a full disk, and a second failure is the software run's. Only
+/// `out.mp4` is ever written, and it is left only on success. progress is
+/// called with 0.0 to 1.0. The result names the encoder that made it.
 pub async fn make_video(
     tools: &Tools,
     source: &Path,
@@ -874,12 +904,24 @@ pub async fn make_video(
 ) -> Result<Made, JobError> {
     let limits = EncodeLimits::default();
     make_video_with(
-        tools, source, settings, gpu, work, progress, cancel, &limits,
+        tools,
+        source,
+        settings,
+        gpu,
+        work,
+        progress,
+        cancel,
+        &limits,
+        &|_| {},
     )
     .await
 }
 
-/// `make_video` with the limits of each encode, which tests shorten.
+/// `make_video` with the limits of each encode, which tests shorten, and
+/// `gpu_ended`, told how each GPU run ended: `true` when it made the video,
+/// `false` when its tool failed, went quiet or ran too long, or its result
+/// failed the check (and the video was made again in software). A cancel or
+/// a full disk says nothing of the GPU and is not told.
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
 pub async fn make_video_with(
@@ -891,6 +933,7 @@ pub async fn make_video_with(
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
     limits: &EncodeLimits,
+    gpu_ended: &(dyn Fn(bool) + Sync),
 ) -> Result<Made, JobError> {
     let facts = probe(tools, source, cancel).await?;
     let target = video_target(&facts, settings);
@@ -904,14 +947,33 @@ pub async fn make_video_with(
             _ => limits.gpu,
         };
         encode(
-            tools, &facts, settings, target, encoder, source, &out, progress, cancel, limit,
+            tools,
+            &facts,
+            settings,
+            target,
+            encoder,
+            source,
+            &out,
+            progress,
+            cancel,
+            limit,
+            limits.quiet,
         )
     };
+    let mut made_by = encoder;
     let mut made = run(encoder).await;
-    if encoder != Encoder::Software && matches!(made, Err(JobError::Encoder(_))) {
-        // Half a file is never kept, nor sent.
-        let _ = std::fs::remove_file(&out);
-        made = run(Encoder::Software).await;
+    if encoder != Encoder::Software {
+        match made {
+            Ok(()) => gpu_ended(true),
+            Err(JobError::Encoder(_)) => {
+                gpu_ended(false);
+                // Half a file is never kept, nor sent.
+                let _ = std::fs::remove_file(&out);
+                made_by = Encoder::Software;
+                made = run(Encoder::Software).await;
+            }
+            Err(_) => {}
+        }
     }
     made?;
     let size = std::fs::metadata(&out)
@@ -926,6 +988,7 @@ pub async fn make_video_with(
         content_type: "video/mp4",
         width,
         height,
+        encoder: Some(made_by),
     })
 }
 

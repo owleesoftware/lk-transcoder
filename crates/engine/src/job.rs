@@ -2,7 +2,7 @@
 //! the video, send it, report.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use crate::host::Host;
 use crate::image::{Made, make_image};
 use crate::tools::Tools;
 use crate::upload::send_result_with;
-use crate::video::{Encoder, make_video};
+use crate::video::{EncodeLimits, Encoder, make_video_with};
 
 const OTHER_KIND: &str = "This version of the app cannot do this kind of job";
 const UNREADABLE_SETTINGS: &str = "Settings the app cannot read";
@@ -171,7 +171,10 @@ impl Progress {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    Done,
+    /// `encoder`: what made a video; none for an image.
+    Done {
+        encoder: Option<Encoder>,
+    },
     /// `reason` is a `Reason`'s wire name, or the server's own code.
     /// `reported`: the server took the `fail`, or failed the job itself; not
     /// when it refused the `fail` or answered it in a way that cannot be read.
@@ -213,13 +216,19 @@ pub struct JobContext {
     pub encoders: Encoders,
 }
 
+/// How many GPU encodes in a row may fail (each made again in software)
+/// before the GPU is used no more in this run of the app.
+pub const GPU_FAILURES: u32 = 3;
+
 /// What may encode a video: the GPU encoder the engine found at its start,
-/// and the switch "Always encode in software". A job reads them once, as it
-/// starts, so a change of the switch applies from the next job.
+/// the switch "Always encode in software", and how many GPU encodes in a row
+/// failed. A job reads them once, as it starts, so a change of the switch
+/// applies from the next job.
 #[derive(Debug, Default)]
 pub struct Encoders {
     gpu: OnceLock<Encoder>,
     force_software: AtomicBool,
+    gpu_failures: AtomicU32,
 }
 
 impl Encoders {
@@ -241,10 +250,32 @@ impl Encoders {
         self.force_software.load(Ordering::SeqCst)
     }
 
+    /// A GPU encode ended: `made_it`, or it failed and the video was made
+    /// again in software. A success starts the count again.
+    pub fn gpu_ended(&self, made_it: bool) {
+        if made_it {
+            self.gpu_failures.store(0, Ordering::SeqCst);
+        } else {
+            self.gpu_failures.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// How many GPU encodes in a row failed.
+    pub fn gpu_failures(&self) -> u32 {
+        self.gpu_failures.load(Ordering::SeqCst)
+    }
+
+    /// The GPU failed `GPU_FAILURES` times in a row: no job uses it again
+    /// until the app is started again.
+    pub fn gpu_given_up(&self) -> bool {
+        self.gpu_failures() >= GPU_FAILURES
+    }
+
     /// The GPU encoder a job starting now may use (`make_video`'s `gpu`): none
-    /// when none was found or the switch is on.
+    /// when none was found, the switch is on, or the GPU was given up.
     pub fn for_a_job(&self) -> Option<Encoder> {
-        self.gpu().filter(|_| !self.force_software())
+        self.gpu()
+            .filter(|_| !self.force_software() && !self.gpu_given_up())
     }
 }
 
@@ -288,7 +319,7 @@ async fn produce(
     progress: &Progress,
     cancel: &CancellationToken,
     waits: &Waits,
-) -> Result<(), JobError> {
+) -> Result<Option<Encoder>, JobError> {
     let recipe = match job.kind {
         Kind::Image => Recipe::Image(settings_of(job)?),
         Kind::Video => Recipe::Video(settings_of(job)?),
@@ -314,7 +345,18 @@ async fn produce(
         }
         Recipe::Video(settings) => {
             room_to_encode(ctx.host.as_ref(), work, job.asset.size)?;
-            make_video(&ctx.tools, &source, settings, gpu, work, &encoding, cancel).await?
+            make_video_with(
+                &ctx.tools,
+                &source,
+                settings,
+                gpu,
+                work,
+                &encoding,
+                cancel,
+                &EncodeLimits::default(),
+                &|made_it| ctx.encoders.gpu_ended(made_it),
+            )
+            .await?
         }
     };
     send_result_with(
@@ -325,7 +367,8 @@ async fn produce(
         cancel,
         waits,
     )
-    .await
+    .await?;
+    Ok(made.encoder)
 }
 
 /// A video's encode needs at least its original's size free on the volume of
@@ -359,12 +402,12 @@ fn settings_of<T: serde::de::DeserializeOwned>(job: &Job) -> Result<T, JobError>
 async fn finish(
     ctx: &JobContext,
     job: &Job,
-    made: Result<(), JobError>,
+    made: Result<Option<Encoder>, JobError>,
     cancel: &CancellationToken,
     waits: &Waits,
 ) -> Outcome {
     let (reason, detail) = match made {
-        Ok(()) => return Outcome::Done,
+        Ok(encoder) => return Outcome::Done { encoder },
         Err(error) => match error {
             JobError::Unsupported(detail) => (Reason::UnsupportedInput, detail),
             JobError::Encoder(detail) => (Reason::EncoderError, detail),

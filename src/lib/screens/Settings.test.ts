@@ -17,6 +17,7 @@ const status: Status = {
 	cacheBytes: 0,
 	gpu: null,
 	lookingForGpu: false,
+	gpuGivenUp: false,
 	forceSoftware: false
 };
 
@@ -75,6 +76,14 @@ describe('settings_screen_words', () => {
 		expect(body).toContain('Looking for a GPU encoder…');
 		expect(body).not.toContain('No GPU encoder found.');
 		expect(body).not.toContain('found on this PC');
+	});
+
+	test('a GPU that failed three times in a row', () => {
+		const body = page(appWith(fake(true).backend, { ...status, gpu: 'QSV', gpuGivenUp: true }));
+		expect(body).toContain(
+			'QSV found on this PC, but it failed three times in a row. Videos are encoded in software until the app is started again.'
+		);
+		expect(body).not.toContain('No GPU encoder found.');
 	});
 
 	test('the switch is named and says its state', () => {

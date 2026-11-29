@@ -257,12 +257,32 @@ goes however the job ends. A job of a kind the app does not know is still
   and no tool runs (`room_to_encode` in `job.rs`: the download's check
   leaves that much only when it ran, and a cached original skips it).
 - **The retry.** A GPU encode whose tool fails, whose result fails the check,
-  or that runs past the 12-hour `ENCODE_LIMIT` (a driver that hangs) has its
-  file removed and is made once more in software, with 12 hours of its
-  own; its progress starts from 0 again (the job's percent, which only
-  rises, holds until the second run passes it). A second failure is the
-  software run's: the tool's first error line, or what the check found. A cancel is
-  never tried again. Only `work/out.mp4` is written, and left only on success.
+  that runs past the 12-hour `ENCODE_LIMIT`, or whose progress does not move
+  for 10 minutes (`QUIET_LIMIT`: a driver that hangs) has its file removed
+  and is made once more in software, with limits of its own; its progress
+  starts from 0 again (the job's percent, which only rises, holds until the
+  second run passes it). A second failure is the software run's: the tool's
+  first error line, or what the check found. A cancel is never tried again,
+  nor a full disk. Only `work/out.mp4` is written, and left only on success.
+- **The watchdog.** An encode, on the GPU or in software, whose `-progress`
+  shows no `out_time_us` past the last one for `QUIET_LIMIT` is ended as
+  `encoder_error` "The tool stopped answering" (`run_lines` in `tools.rs`,
+  given what counts as a moving line). FFmpeg 9.1 writes a block of
+  progress every half second even while it is stuck (`out_time_us=N/A`, or
+  the same time again; tried by feeding it frames through a pipe and then
+  none), so a line alone is not progress.
+- **Which encoder made it, and a GPU that keeps failing.** A video's `Made`
+  names its encoder, and a job done says it (`Outcome::Done { encoder }`):
+  the status's `recent` entry carries `encoder` ("NVENC", "QSV", "AMF" or
+  "software"; absent for an image), and Work's "Last results" shows "Done
+  (NVENC)" or "Done (software)". Each GPU run is counted
+  (`Encoders::gpu_ended`): after three GPU encodes in a row that each had
+  to be made again in software (`GPU_FAILURES`), no job uses the GPU until
+  the app is started again; a GPU encode that succeeds starts the count
+  again. The status says so (`gpuGivenUp`, beside `gpu`), and Settings'
+  encoder line becomes "<name> found on this PC, but it failed three times
+  in a row. Videos are encoded in software until the app is started
+  again."; `gpuEncoder` in the check-in still names what was found.
 - The GPU arguments were checked against FFmpeg's source and as lists in the
   tests; no machine of the tests has such a GPU (the Mac's FFmpeg has none
   of the three encoders, the Windows runner's has them and no hardware), so

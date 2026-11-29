@@ -58,6 +58,8 @@ pub struct Made {
     pub content_type: &'static str,
     pub width: u32,
     pub height: u32,
+    /// What encoded a video; none for an image.
+    pub encoder: Option<crate::video::Encoder>,
 }
 
 /// libvips reads options from square brackets at the end of a file name, so a
@@ -297,6 +299,7 @@ pub async fn make_image(
         content_type,
         width,
         height,
+        encoder: None,
     })
 }
 

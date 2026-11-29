@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -82,15 +83,19 @@ pub async fn run(
 /// `run`, with each line of the standard output handed to `line` as the
 /// program writes it, without its line ending, and none of it kept: the
 /// answer's `stdout` is empty. A line longer than `KEPT_LINE` bytes is
-/// skipped. The error output is kept as `run` keeps it.
+/// skipped. The error output is kept as `run` keeps it. `line` answers
+/// whether the line showed the work moving: when none does for `quiet`
+/// (from the start, or since the last), the child is killed and the answer
+/// is `Encoder("The tool stopped answering")`.
 pub async fn run_lines(
     program: &Path,
     args: &[OsString],
     cancel: &CancellationToken,
     limit: Duration,
-    line: &(dyn Fn(&str) + Sync),
+    quiet: Duration,
+    line: &(dyn Fn(&str) -> bool + Sync),
 ) -> Result<Ran, JobError> {
-    run_with(program, args, cancel, limit, Stdout::Lines(line)).await
+    run_with(program, args, cancel, limit, Stdout::Lines(line, quiet)).await
 }
 
 /// The longest line of the standard output `run_lines` hands on, in bytes.
@@ -101,9 +106,13 @@ const KEPT_LINE: usize = 64 * 1024;
 enum Stdout<'a> {
     /// Its start is kept, as `Ran::stdout`.
     Keep,
-    /// Each line is handed on as it comes.
-    Lines(&'a (dyn Fn(&str) + Sync)),
+    /// Each line is handed on as it comes; none that moves for the
+    /// duration ends the child.
+    Lines(&'a (dyn Fn(&str) -> bool + Sync), Duration),
 }
+
+/// What a tool that went quiet for too long ends with.
+const QUIET: &str = "The tool stopped answering";
 
 async fn run_with(
     program: &Path,
@@ -132,14 +141,25 @@ async fn run_with(
         .map_err(|e| JobError::Encoder(format!("Cannot run {}: {e}", tool_name(program))))?;
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
+    let moved = Mutex::new(tokio::time::Instant::now());
     let read_stdout = async {
         match out {
             Stdout::Keep => keep(stdout, Keep::Start).await,
-            Stdout::Lines(line) => {
-                each_line(stdout, line).await;
+            Stdout::Lines(line, _) => {
+                let watched = |text: &str| {
+                    if line(text) {
+                        *moved.lock().unwrap_or_else(|e| e.into_inner()) =
+                            tokio::time::Instant::now();
+                    }
+                };
+                each_line(stdout, &watched).await;
                 Vec::new()
             }
         }
+    };
+    let quiet = match out {
+        Stdout::Keep => None,
+        Stdout::Lines(_, quiet) => Some(quiet),
     };
 
     tokio::select! {
@@ -165,6 +185,25 @@ async fn run_with(
             let _ = child.kill().await;
             Err(JobError::Encoder(TOO_LONG.to_owned()))
         }
+        () = went_quiet(&moved, quiet) => {
+            let _ = child.kill().await;
+            Err(JobError::Encoder(QUIET.to_owned()))
+        }
+    }
+}
+
+/// Ends once `quiet` has passed since `moved` last marked the time; never
+/// without a `quiet`.
+async fn went_quiet(moved: &Mutex<tokio::time::Instant>, quiet: Option<Duration>) {
+    let Some(quiet) = quiet else {
+        return std::future::pending().await;
+    };
+    loop {
+        let deadline = *moved.lock().unwrap_or_else(|e| e.into_inner()) + quiet;
+        if tokio::time::Instant::now() >= deadline {
+            return;
+        }
+        tokio::time::sleep_until(deadline).await;
     }
 }
 
