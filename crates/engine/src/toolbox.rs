@@ -451,19 +451,38 @@ fn loopback(url: &url::Url) -> bool {
 }
 
 /// `std::fs::rename`, tried again for up to `RENAME_TRIES` times
-/// `RENAME_WAIT` (about five seconds) while it fails; the last error then.
-async fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+/// `RENAME_WAIT` (about five seconds) while it fails. A cancel, before a try
+/// or during a wait, ends it at once with no further try.
+async fn rename_patiently(
+    from: &Path,
+    to: &Path,
+    cancel: &CancellationToken,
+) -> Result<(), RenameFailed> {
     let mut tries = 1;
     loop {
+        if cancel.is_cancelled() {
+            return Err(RenameFailed::Cancelled);
+        }
         match std::fs::rename(from, to) {
             Ok(()) => return Ok(()),
-            Err(error) if tries >= RENAME_TRIES => return Err(error),
+            Err(_) if tries >= RENAME_TRIES => return Err(RenameFailed::Failed),
             Err(_) => {
                 tries += 1;
-                tokio::time::sleep(RENAME_WAIT).await;
+                tokio::select! {
+                    () = cancel.cancelled() => return Err(RenameFailed::Cancelled),
+                    () = tokio::time::sleep(RENAME_WAIT) => {}
+                }
             }
         }
     }
+}
+
+/// Why `rename_patiently` gave up.
+#[derive(Debug)]
+enum RenameFailed {
+    /// Every try failed.
+    Failed,
+    Cancelled,
 }
 
 /// A relative path with `/` that stays inside the folder it is relative to
@@ -668,20 +687,29 @@ impl Fetching<'_> {
         // behind; the earlier folder is put back when it was moved.
         let earlier = self.part.join("earlier");
         let moved = if self.home.exists() {
-            rename_patiently(self.home, &earlier)
-                .await
-                .map_err(|_| FetchError::Unpack("The earlier tools cannot be moved".into()))?;
-            true
+            match rename_patiently(self.home, &earlier, self.cancel).await {
+                Ok(()) => true,
+                Err(RenameFailed::Cancelled) => return Err(FetchError::Cancelled),
+                Err(RenameFailed::Failed) => {
+                    return Err(FetchError::Unpack(
+                        "The earlier tools cannot be moved".into(),
+                    ));
+                }
+            }
         } else {
             false
         };
-        if rename_patiently(&tree, self.home).await.is_err() {
+        if let Err(failed) = rename_patiently(&tree, self.home, self.cancel).await {
+            // Put back whatever the cancel: it is the folder the app had.
             if moved {
-                let _ = rename_patiently(&earlier, self.home).await;
+                let _ = rename_patiently(&earlier, self.home, &CancellationToken::new()).await;
             }
-            return Err(FetchError::Unpack(
-                "The tools cannot be put in place".into(),
-            ));
+            return Err(match failed {
+                RenameFailed::Cancelled => FetchError::Cancelled,
+                RenameFailed::Failed => {
+                    FetchError::Unpack("The tools cannot be put in place".into())
+                }
+            });
         }
         Ok(())
     }
@@ -1180,15 +1208,46 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             std::fs::create_dir(&later).unwrap();
         });
-        assert!(rename_patiently(&from, &to).await.is_ok());
+        let cancel = CancellationToken::new();
+        assert!(rename_patiently(&from, &to, &cancel).await.is_ok());
         made.await.unwrap();
         assert!(to.is_dir());
 
         // One that never can fails once its tries are spent.
         let started = std::time::Instant::now();
-        let never = rename_patiently(&dir.path().join("none"), &dir.path().join("x")).await;
-        assert!(never.is_err());
+        let never =
+            rename_patiently(&dir.path().join("none"), &dir.path().join("x"), &cancel).await;
+        assert!(matches!(never, Err(RenameFailed::Failed)));
         assert!(started.elapsed() >= RENAME_WAIT * (RENAME_TRIES - 1));
+    }
+
+    #[tokio::test]
+    async fn a_cancel_ends_a_rename_that_is_being_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from");
+        std::fs::create_dir(&from).unwrap();
+        // The rename keeps failing until its folder comes, after the cancel:
+        // a try after the cancel would succeed, and must not be made.
+        let later = dir.path().join("later");
+        let to = later.join("to");
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let made = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            stop.cancel();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            std::fs::create_dir(&later).unwrap();
+        });
+        let started = std::time::Instant::now();
+        let renamed = rename_patiently(&from, &to, &cancel).await;
+        assert!(
+            matches!(renamed, Err(RenameFailed::Cancelled)),
+            "{renamed:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+        made.await.unwrap();
+        assert!(from.is_dir());
+        assert!(!to.exists());
     }
 
     #[test]
