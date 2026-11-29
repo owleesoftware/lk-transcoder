@@ -480,17 +480,17 @@ goes however the job ends. A job of a kind the app does not know is still
   installer ends the app and starts the new version. A debug build skips the
   check (`bun run tauri dev` never asks).
 - The updater checks each update against the public key in
-  `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Until the real key
-  is there it holds the placeholder `REPLACE_WITH_THE_UPDATERS_PUBLIC_KEY`:
-  the app starts and checks as usual (the key is read only when an update is
-  installed, which then fails), and the release workflow refuses to build.
+  `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). The release
+  workflow refuses to build while that value is missing or is the placeholder
+  `REPLACE_WITH_THE_UPDATERS_PUBLIC_KEY`, which stood there until the key
+  pair was made on 2026-11-29.
 - The key pair is the owner's: made with
-  `bun run tauri signer generate -w ~/.tauri/lk-transcoder.key` in the
-  owner's own terminal, the private half and its password set as the
-  repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (`gh secret set ... < file`), the
-  public half pasted into `tauri.conf.json`. The private key never enters the
-  repository, a log or a conversation. Losing it means no installed app can
+  `bun run tauri signer generate -w ~/.tauri/lk-transcoder.key` on the
+  owner's machine, where the private half stays (its password is in that
+  machine's keychain). Both are the repository secrets
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+  (`gh secret set ... < file`); the public half is in `tauri.conf.json`. The
+  private key never enters the repository, a log or a conversation. Losing it means no installed app can
   update again: a new key pair goes into a new release, and every user
   installs that release by hand once. A forged or broken answer of a
   "newer version" leaves the app on Update required with no way out but a
