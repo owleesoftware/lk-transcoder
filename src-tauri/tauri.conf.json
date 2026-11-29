@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "bun run build",
+    "beforeBuildCommand": "bun run build && node scripts/licences.mjs",
     "frontendDist": "../build"
   },
   "app": {
@@ -30,7 +30,9 @@
     "targets": ["nsis"],
     "createUpdaterArtifacts": true,
     "resources": {
-      "tools/": "tools/"
+      "tools/ffmpeg/": "tools/ffmpeg/",
+      "tools/vips/": "tools/vips/",
+      "licences/": "licences/"
     },
     "icon": [
       "icons/32x32.png",

@@ -126,6 +126,19 @@ writes it with `/bin/sh` or PowerShell.
   asset. The libvips archive holds no licence file but libvips's own; its
   libraries and their licences are listed in the build's repository (the
   table "libvips-web dependencies" of its `README.md` at the release's tag).
+- The installer carries `licences\` beside the app (the resource
+  `licences/` of `tauri.conf.json`, the tools being `tools/ffmpeg/` and
+  `tools/vips/`): `node scripts/licences.mjs` writes it into
+  `src-tauri/licences/` (ignored by git) from the tools' licence files, the
+  typefaces' licences (`typefaces/`) and a generated
+  `THIRD-PARTY-NOTICES.txt` of every crate linked into the Windows app
+  (`cargo metadata --filter-platform x86_64-pc-windows-msvc`, normal
+  dependencies, no procedural macros) and every npm package the page
+  bundles (the dependencies of `package.json` with theirs, and the packages
+  of the client build's modules, which the plugin in `vite.config.ts` writes
+  to `target/front-end-packages.json`). It runs in `beforeBuildCommand`,
+  after `bun run build`, so `bun run tauri build` and both workflows run it;
+  it needs the tools fetched first.
 - `node scripts/fetch-tools.mjs` downloads each archive to a temporary
   directory and refuses it, naming it, when its SHA-256 is not the lock's;
   only when all match does it unpack the listed files (an entry with `..`,

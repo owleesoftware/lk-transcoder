@@ -1,11 +1,22 @@
-# Third-party programs bundled with Lightkeeper Transcoder
+# Third-party software bundled with Lightkeeper Transcoder
 
-The Windows installer carries two programs that this repository does not
-build: FFmpeg and libvips. They are fetched at build time by
-`scripts/fetch-tools.mjs` from the addresses below, each checked against the
-SHA-256 in `tools.lock.json`, and run as separate programs. This file is
-installed in the `licences` folder beside the app, with each archive's own
-licence files.
+The Windows installer carries, besides the app itself:
+
+- two programs that this repository does not build, FFmpeg and libvips. They
+  are fetched at build time by `scripts/fetch-tools.mjs` from the addresses
+  below, each checked against the SHA-256 in `tools.lock.json`, and run as
+  separate programs;
+- three typefaces, embedded in the app's page (below);
+- the Rust crates compiled into the app and the npm packages bundled into its
+  page, each under its own licence.
+
+This file is installed in the `licences` folder beside the app, with each
+archive's own licence files, the typefaces' licences (`typefaces/`) and
+`THIRD-PARTY-NOTICES.txt`. That last file is written at build time by
+`scripts/licences.mjs`: for every crate linked into the Windows app and every
+npm package bundled into its page (not those used only to build or test it),
+its name, version, licence expression and where its source is, with the
+licence and notice files it ships, in full.
 
 ## FFmpeg 9.1
 
@@ -51,6 +62,20 @@ licence files.
   source of each library in the build.
 - Bundled: the archive's `bin` folder (the programs and the libraries beside
   them), unchanged.
+
+## The typefaces
+
+The page embeds three typefaces, bundled from the `@fontsource-variable`
+npm packages at version 5.3.0 (source: https://github.com/fontsource/font-files),
+so that no request leaves the app for a font. Each is under the SIL Open Font
+License, version 1.1; its licence text, with its copyright line, is
+`typefaces/<name>.txt`.
+
+- Nunito (`nunito.txt`), from https://github.com/googlefonts/nunito
+- Playfair Display (`playfair-display.txt`), from
+  https://github.com/clauseggers/Playfair-Display, with the Reserved Font
+  Name "Playfair Display"
+- Lexend (`lexend.txt`), from https://github.com/googlefonts/lexend
 
 ## This app
 
