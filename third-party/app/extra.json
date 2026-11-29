@@ -66,9 +66,19 @@
      "file": "webview2-com-sys-0.39.1/LICENSE",
      "from": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",
      "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+    },
+    {
+     "file": "Microsoft.Web.WebView2-1.0.3800.47/LICENSE.txt",
+     "from": "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.3800.47#LICENSE.txt",
+     "sha256": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55"
+    },
+    {
+     "file": "Microsoft.Web.WebView2-1.0.3800.47/NOTICE.txt",
+     "from": "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.3800.47#NOTICE.txt",
+     "sha256": "106423785c5b7eba0a8e61d1837f2132e9c828e20ad530f565d981c1df60dd90"
     }
    ],
-   "note": "The licence file of the repository the crate is published from, at the commit its package records. This crate also links Microsoft's WebView2LoaderStatic.lib into the app, which this MIT licence does not cover; its own terms are not included here."
+   "note": "The crate ships no licence file; its LICENSE is that of the repository it is published from, at the commit its package records. The crate also links Microsoft's WebView2LoaderStatic.lib, the Microsoft Edge WebView2 Loader, into the app. It comes from Microsoft's package Microsoft.Web.WebView2 1.0.3800.47: the crate's x64/WebView2LoaderStatic.lib is the same file as that package's build/native/x64/WebView2LoaderStatic.lib. The package's LICENSE.txt is the loader's licence; its NOTICE.txt is Microsoft's list of the third-party material in the package. Microsoft does not publish the loader's source code; LICENSE-EXCEPTION.md in this folder is the permission to link it."
   },
   {
    "crate": "selectors",

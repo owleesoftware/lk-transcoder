@@ -124,6 +124,9 @@ License, version 1.1; its licence text, with its copyright line, is
 Lightkeeper Transcoder is Copyright (C) 2026 Owlee Software Ltd. It is free
 software under the GNU General Public License, version 3 or later; the text
 is `LICENSE`. It links Microsoft's Edge WebView2 Loader (through the crate
-`webview2-com-sys`), which is not free software and not part of Windows;
-`LICENSE-EXCEPTION.md` is the additional permission, under section 7 of the
-licence, that allows it. Its source is https://github.com/owleesoftware/lk-transcoder.
+`webview2-com-sys`), whose source code Microsoft does not publish and which
+is not part of Windows; `LICENSE-EXCEPTION.md` is the additional permission,
+under section 7 of the licence, that allows it. The loader is Microsoft's,
+from its package `Microsoft.Web.WebView2` 1.0.3800.47, under a BSD-style
+licence whose text, with the package's notices, is in
+`THIRD-PARTY-NOTICES.txt` under `webview2-com-sys`. Its source is https://github.com/owleesoftware/lk-transcoder.

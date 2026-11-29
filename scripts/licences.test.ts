@@ -477,6 +477,22 @@ describe('third_party_texts', () => {
 		return found;
 	}
 
+	test('Microsoft’s notice for the WebView2 loader goes with webview2-com-sys, which links it', () => {
+		const extra = JSON.parse(readFileSync(join(repo, 'third-party', 'app', 'extra.json'), 'utf8'));
+		const entry = extra.crates_without_licence_file.find(
+			(e: { crate: string }) => e.crate === 'webview2-com-sys'
+		);
+		const loader = entry.texts.filter((t: { from: string }) =>
+			t.from.startsWith('https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/')
+		);
+		expect(loader.length).toBeGreaterThan(0);
+		const texts = loader.map((t: { file: string }) =>
+			readFileSync(join(repo, 'third-party', 'app', 'texts', t.file), 'utf8')
+		);
+		expect(texts.join('\n')).toContain('Copyright (C) Microsoft Corporation. All rights reserved.');
+		expect(entry.note).not.toContain('not included');
+	});
+
 	test('every text is there, is not empty, and has the SHA-256 its JSON gives', () => {
 		const all = entries();
 		expect(all.length).toBeGreaterThan(400);

@@ -394,8 +394,9 @@ goes however the job ends. A job of a kind the app does not know is still
   `src-tauri/licences/` (ignored by git). It holds the app's `LICENSE` and
   `LICENSE-EXCEPTION.md` (the additional permission, under the GPL's
   section 7, to link Microsoft's Edge WebView2 Loader, which
-  `webview2-com-sys` links into the Windows app and which is not free
-  software and not part of Windows; the README names it beside the
+  `webview2-com-sys` links into the Windows app, whose source code Microsoft
+  does not publish and which is not part of Windows; Owlee Software Ltd
+  grants it as the copyright holder, and the README names it beside the
   licence), the
   tools' licence files and `THIRD-PARTY.md`; for each build, `ffmpeg/` and
   `libvips/`, `libraries/<name>/...` with the licence texts of every library
@@ -419,7 +420,11 @@ goes however the job ends. A job of a kind the app does not know is still
   `libvips/libraries.json` (with `crates`), each `texts` entry naming its file
   under `texts/`, where it was taken from and its SHA-256, and `app/extra.json`
   with `app/texts/`: licence files in a crate's subfolders, the texts of
-  crates that ship none, tailwindcss (its CSS is in the page; the plugin
+  crates that ship none (with `webview2-com-sys`, Microsoft's `LICENSE.txt`
+  and `NOTICE.txt` of `Microsoft.Web.WebView2` 1.0.3800.47, whose
+  `WebView2LoaderStatic.lib` is, byte for byte, the crate's; a new `webview2-com-sys`
+  needs the SDK version its `update-bindings` names, checked the same way),
+  tailwindcss (its CSS is in the page; the plugin
   records only JavaScript) and the Rust standard library of
   `rust-toolchain.toml`. A test checks every text against its SHA-256, and
   the script checks them again as it copies. The script stops, naming it, at
