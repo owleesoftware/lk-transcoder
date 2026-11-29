@@ -369,7 +369,9 @@ mod tests {
         assert_eq!(bundle["publisher"], "Owlee Software Ltd");
         assert_eq!(bundle["copyright"], "Copyright (C) 2026 Owlee Software Ltd");
         assert_eq!(bundle["license"], "GPL-3.0-or-later");
-        assert_eq!(bundle["licenseFile"], "../LICENSE");
+        // No licence page: its words ask the user to accept the licence,
+        // which the GPL does not ask; the licence is installed instead.
+        assert!(bundle.get("licenseFile").is_none());
         assert_eq!(config.bundle.license.as_deref(), Some("GPL-3.0-or-later"));
     }
 }

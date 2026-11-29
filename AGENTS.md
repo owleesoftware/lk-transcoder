@@ -548,13 +548,13 @@ goes however the job ends. A job of a kind the app does not know is still
   publisher and the registry key `Software\Owlee Software Ltd\Lightkeeper
   Transcoder`, which keeps the install folder for the next installer),
   `copyright` (the installer's branding text and its file's
-  `LegalCopyright`), `license` and `licenseFile` (`../LICENSE`, shown as a
-  licence page by an installer run by hand). Tauri's NSIS template skips
-  that page, as it skips the welcome page, in passive mode
-  (`SkipIfPassive`), and the updater runs the installer with `/P`, so an
-  update still installs without a click. The context compiled into the app
+  `LegalCopyright`) and `license`. There is no `licenseFile`, so the
+  installer shows no licence page: that page's words ask the user to accept
+  the licence, which the GPL does not ask; the licence is installed in
+  `licences\` and Settings says where. The context compiled into the app
   keeps neither `publisher` nor `copyright` (tauri-utils writes `None` for
-  them), so `builder_builds_its_context` reads the four from the file. The
+  them), so `builder_builds_its_context` reads the three from the file and
+  checks that `licenseFile` is absent. The
   workspace's `Cargo.toml` (`authors`, inherited by both crates) and
   `package.json` (`author`) name Owlee Software Ltd too.
 
