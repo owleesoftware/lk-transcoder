@@ -1,13 +1,15 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: fourteen commands (one of them, `show_licences`, from
-//! `licences`; `choose_folder`, the system's folder picker), the two of the
-//! update check (`update`), the events, and the window's close.
+//! between the two: fifteen commands (`show_licences`, from `licences`;
+//! `open_lightkeeper`, from `lightkeeper`; `choose_folder`, the system's
+//! folder picker), the two of the update check (`update`), the events, and
+//! the window's close.
 
 pub mod app;
 pub mod host;
 pub mod licences;
+pub mod lightkeeper;
 pub mod store;
 pub mod update;
 
@@ -105,6 +107,15 @@ async fn show_licences(handle: AppHandle) -> Result<(), String> {
         .resource_dir()
         .map_err(|_| "licences".to_string())?;
     licences::show_licences(&resources, &SystemOpener)
+}
+
+/// Opens Lightkeeper's web client in the browser where a transcoder is added;
+/// the error is the word `browser`. The page gives no address: it is the
+/// product's public site, a constant. Async, so that the browser is started
+/// off the window's thread.
+#[tauri::command]
+async fn open_lightkeeper() -> Result<(), String> {
+    lightkeeper::open_lightkeeper(&SystemOpener)
 }
 
 /// Downloads the tools; returns when the download has ended (its progress
@@ -316,6 +327,7 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             set_tools_dirs,
             choose_folder,
             show_licences,
+            open_lightkeeper,
             clear_cache,
             disconnect,
             quit,
@@ -376,6 +388,35 @@ mod tests {
         assert!(!behind_the_gate(true, None));
         assert!(!behind_the_gate(true, Some(OsStr::new(""))));
         assert!(behind_the_gate(true, Some(OsStr::new("1"))));
+    }
+
+    /// The window is granted each of the app's commands and the listening to
+    /// events, and nothing else: no plugin's own permission (the folder picker
+    /// and the browser are opened from Rust).
+    #[test]
+    fn the_capability_grants_the_commands_only() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let granted: Vec<&str> = file["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap())
+            .collect();
+        assert!(granted.contains(&"allow-open-lightkeeper"), "{granted:?}");
+        assert!(granted.contains(&"allow-show-licences"), "{granted:?}");
+        for permission in &granted {
+            assert!(
+                permission.starts_with("allow-")
+                    || ["core:event:allow-listen", "core:event:allow-unlisten"]
+                        .contains(permission),
+                "{permission} is not one of the app's own"
+            );
+            assert!(
+                !permission.starts_with("opener:") && !permission.starts_with("dialog:"),
+                "{permission}"
+            );
+        }
     }
 
     #[test]

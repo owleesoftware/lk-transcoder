@@ -20,6 +20,7 @@ fn main() {
         "set_tools_dirs",
         "choose_folder",
         "show_licences",
+        "open_lightkeeper",
         "clear_cache",
         "disconnect",
         "quit",

@@ -67,6 +67,10 @@ function fake(
 			calls.push('showLicences');
 			return true;
 		},
+		openLightkeeper: async () => {
+			calls.push('openLightkeeper');
+			return true;
+		},
 		clearCache: async () => {
 			calls.push('clearCache');
 			return 0;

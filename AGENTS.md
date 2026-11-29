@@ -96,14 +96,14 @@ Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: fourteen commands (`view`, `connect`, `set_paused`,
+  the thin layer: fifteen commands (`view`, `connect`, `set_paused`,
   `set_force_software`, `set_limits`, `fetch_tools`, `cancel_fetch_tools`,
   `set_tools_dirs`, `choose_folder` (the system's folder picker, through
   `tauri-plugin-dialog` from Rust; the page gives no path), `show_licences`,
-  `clear_cache`,
+  `open_lightkeeper`, `clear_cache`,
   `disconnect`, `quit`, `keep_working`), the update's two
-  (`update_check`, `update_install`, from `src-tauri/src/update.rs`), sixteen
-  in all, the events `view` and `close-asked`, and the window's close.
+  (`update_check`, `update_install`, from `src-tauri/src/update.rs`),
+  seventeen in all, the events `view` and `close-asked`, and the window's close.
   Each command has its own permission (`src-tauri/build.rs`);
   `capabilities/default.json` grants those and the listening to events,
   nothing else (none of the updater plugin's own commands: the update is
@@ -120,6 +120,24 @@ Tests that run no encode take nothing.
   only a failure to start it counts. A folder that is not there, or a file
   manager that cannot be started, is the error `licences`, and Settings
   then says "The folder could not be opened." under the button.
+- `open_lightkeeper` (`src-tauri/src/lightkeeper.rs`), the seventeenth
+  command, opens the person's default browser at
+  `https://app.lkpr.site/queue?add=transcoder`, where the web client opens
+  its "Add transcoder" form: Connect's quieter button "Get a code in
+  Lightkeeper", under Connect. The address is the product's public site, a
+  constant in the Rust code, and the only one the app opens; the command
+  takes no argument, so its permission `allow-open-lightkeeper` reaches
+  nothing else. It goes through the same `Opener` seam as the licences: on
+  Windows the Shell's `ShellExecuteW` with the verb `open` (through
+  `windows-sys`, which Tauri already links), the handler Windows has for
+  `https`, with no shell and no program looked for on the path
+  (`explorer.exe` with an address that has a query string is not reliable);
+  `open` on a Mac and `xdg-open` elsewhere, for development. No opener
+  plugin is used, so none of its permissions exists to grant. A browser that
+  cannot be opened is the error `browser`, and Connect then says "The
+  browser could not be opened. Go to app.lkpr.site and open Queue." under
+  the button, in a live region that is always in the page. `scripts/smoke.ps1`
+  does not press it.
 - One copy of the app runs at a time: `tauri-plugin-single-instance` makes a
   second launch bring the first window to the front and end. Behind it,
   `Engine::start` takes an exclusive lock of the system on

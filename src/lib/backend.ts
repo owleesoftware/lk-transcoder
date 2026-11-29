@@ -44,6 +44,15 @@ export const backend: Backend = {
 			return false;
 		}
 	},
+	// The page gives no address: the back end opens its own.
+	openLightkeeper: async () => {
+		try {
+			await invoke('open_lightkeeper');
+			return true;
+		} catch {
+			return false;
+		}
+	},
 	clearCache: () => invoke<number>('clear_cache'),
 	disconnect: () => invoke('disconnect'),
 	quit: () => invoke('quit'),

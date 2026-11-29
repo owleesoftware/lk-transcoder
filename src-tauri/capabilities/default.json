@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may ask of the back end: the app's fourteen commands (`choose_folder` opens the system's folder picker from Rust: none of the dialog plugin's own commands is granted), the two of the update check, and listening to the events `view` and `close-asked`. The close of the window is handled in Rust and needs nothing here.",
+  "description": "What the main window may ask of the back end: the app's fifteen commands (`choose_folder` opens the system's folder picker from Rust: none of the dialog plugin's own commands is granted; `open_lightkeeper` opens the browser at a constant address), the two of the update check, and listening to the events `view` and `close-asked`. The close of the window is handled in Rust and needs nothing here.",
   "windows": ["main"],
   "permissions": [
     "allow-view",
@@ -14,6 +14,7 @@
     "allow-set-tools-dirs",
     "allow-choose-folder",
     "allow-show-licences",
+    "allow-open-lightkeeper",
     "allow-clear-cache",
     "allow-disconnect",
     "allow-quit",

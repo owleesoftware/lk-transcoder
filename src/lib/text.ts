@@ -16,7 +16,9 @@ export const text = {
 		label: 'Code',
 		hint: 'Paste the code shown under Queue in Lightkeeper.',
 		button: 'Connect',
-		busy: 'Connecting…'
+		busy: 'Connecting…',
+		lightkeeper: 'Get a code in Lightkeeper',
+		lightkeeperFailed: 'The browser could not be opened. Go to app.lkpr.site and open Queue.'
 	},
 	tools: {
 		heading: 'Two tools to download',
