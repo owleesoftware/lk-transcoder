@@ -28,7 +28,7 @@ use crate::job::{
 };
 use crate::settings::{self, JobLimits, Limits};
 use crate::tools::Tools;
-use crate::video::{Encoder, find_gpu};
+use crate::video::{Encoder, GpuFound, Skipped, TRIAL_LIMIT, find_gpu};
 
 /// How often the cache is swept after the sweep at start.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -125,6 +125,10 @@ pub struct Status {
     /// allows, each made again in software: videos are encoded in software
     /// until the app is started again. `gpu` still names what was found.
     pub gpu_given_up: bool,
+    /// Each kind of GPU encoder tried before the one found (or all three,
+    /// when none works) and why it is not used, in the order tried; empty
+    /// while the search runs. The switch changes nothing of it.
+    pub gpu_skipped: Vec<Skipped>,
     /// The switch "Always encode in software", as kept in `settings.json`.
     pub force_software: bool,
     /// The limits of this device, as kept in `settings.json`; a value that
@@ -232,22 +236,28 @@ pub struct Tuning {
 /// about the GPU skip the trials, which take seconds where the encoders are
 /// compiled in.
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum GpuSearch {
     /// The trials of `find_gpu`: the app's.
     #[default]
     Trials,
-    /// No trial: this is what is found.
+    /// No trial: this is what is found, with no kind skipped.
     Found(Option<Encoder>),
+    /// No trial: this is what the search answers.
+    Answered(GpuFound),
     /// A search that never ends, for the tests of a stop during it.
     Never,
 }
 
 impl GpuSearch {
-    async fn run(self, tools: Tools, cancel: CancellationToken) -> Option<Encoder> {
+    async fn run(self, tools: Tools, data_dir: PathBuf, cancel: CancellationToken) -> GpuFound {
         match self {
-            GpuSearch::Trials => find_gpu(&tools, &cancel).await,
-            GpuSearch::Found(found) => found,
+            GpuSearch::Trials => find_gpu(&tools, &data_dir, &cancel, TRIAL_LIMIT).await,
+            GpuSearch::Found(encoder) => GpuFound {
+                encoder,
+                skipped: Vec::new(),
+            },
+            GpuSearch::Answered(found) => found,
             GpuSearch::Never => std::future::pending().await,
         }
     }
@@ -344,6 +354,7 @@ impl Engine {
             gpu: None,
             looking_for_gpu: true,
             gpu_given_up: false,
+            gpu_skipped: Vec::new(),
             force_software: kept.force_software,
             limits: kept.limits,
             tools_missing: false,
@@ -593,9 +604,12 @@ impl Loop {
         // The GPU is looked for once, before the first check-in, which then
         // names it. The screens' commands are served meanwhile, and a stop
         // (or a dropped handle) ends the trial that runs at once.
-        let search = self
-            .gpu_search
-            .run(self.ctx.tools.clone(), shutdown.clone());
+        let data_dir = self.ctx.work_dir.parent().unwrap_or(&self.ctx.work_dir);
+        let search = self.gpu_search.clone().run(
+            self.ctx.tools.clone(),
+            data_dir.to_owned(),
+            shutdown.clone(),
+        );
         tokio::pin!(search);
         let found = loop {
             tokio::select! {
@@ -611,12 +625,13 @@ impl Loop {
                 found = &mut search => break found,
             }
         };
-        if let Some(gpu) = found {
+        if let Some(gpu) = found.encoder {
             self.ctx.encoders.found(gpu);
         }
         self.publish(|s| {
-            s.gpu = found.and_then(|e| e.name()).map(str::to_owned);
+            s.gpu = found.encoder.and_then(|e| e.name()).map(str::to_owned);
             s.looking_for_gpu = false;
+            s.gpu_skipped = found.skipped;
         });
         let mut in_hand: Option<InHand> = None;
         let mut in_flight: Option<InFlight> = None;

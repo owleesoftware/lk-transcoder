@@ -15,6 +15,7 @@ const status: Status = {
 	gpu: null,
 	lookingForGpu: false,
 	gpuGivenUp: false,
+	gpuSkipped: [],
 	forceSoftware: false,
 	limits: {},
 	toolsMissing: false

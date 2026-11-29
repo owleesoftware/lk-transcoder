@@ -60,6 +60,11 @@
 						: text.settings.gpuFound(status.gpu)
 					: text.settings.noGpu}
 		</p>
+		{#each status.gpuSkipped as skipped (skipped.name)}
+			<p class="text-sm text-muted [overflow-wrap:anywhere]">
+				{text.settings.gpuSkipped(skipped.name, skipped.reason)}
+			</p>
+		{/each}
 		<div class="mt-2 flex items-center gap-4">
 			<Toggle
 				checked={app.forceSoftware}

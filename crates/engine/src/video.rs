@@ -8,15 +8,16 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::api::{Codec, VideoSettings};
 use crate::error::JobError;
 use crate::image::{Leftovers, Made};
+use crate::job::without_data_dir;
 use crate::settings::JobLimits;
 use crate::size::fit;
-use crate::tools::{Tools, cut_line, first_line, run, run_lines};
+use crate::tools::{TOO_LONG, Tools, cut_line, first_line, run, run_lines};
 
 const UNREADABLE: &str = "Not a video the app can read";
 /// The longest side ffprobe's answer may claim.
@@ -397,6 +398,15 @@ impl Encoder {
         }
     }
 
+    /// The GPU encoder's name as Settings says why it is not used ("Quick
+    /// Sync" in full); none for software.
+    pub fn full_name(&self) -> Option<&'static str> {
+        match self {
+            Encoder::Qsv => Some("Quick Sync"),
+            other => other.name(),
+        }
+    }
+
     /// What the status says made a video: the GPU encoder's name, or
     /// `software`.
     pub fn label(&self) -> &'static str {
@@ -489,26 +499,102 @@ fn trial_args(encoder: Encoder) -> Vec<OsString> {
     args
 }
 
-/// Tries a ten-frame encode with each GPU encoder in order and answers the first that works.
-/// A trial works when the tool ends with 0 within `TRIAL_LIMIT`; nothing of
-/// its output is kept. A cancel ends the search at once, with none.
-pub async fn find_gpu(tools: &Tools, cancel: &CancellationToken) -> Option<Encoder> {
-    for encoder in GPU_ENCODERS {
-        match run(
-            &tools.ffmpeg,
-            &trial_args(encoder),
-            cancel,
-            Some(TRIAL_LIMIT),
-        )
-        .await
-        {
-            Ok(ran) if ran.ok => return Some(encoder),
-            Err(JobError::Cancelled) => return None,
-            // Missing, without its hardware or its driver, or too slow.
-            _ => {}
-        }
+/// What the search for a GPU encoder found: the encoder taken, if any, and
+/// why each kind tried before it is not used.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GpuFound {
+    pub encoder: Option<Encoder>,
+    pub skipped: Vec<Skipped>,
+}
+
+/// A kind of GPU encoder whose trial failed, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Skipped {
+    pub name: String,
+    pub reason: String,
+}
+
+/// The most characters of a reason a trial failed.
+const REASON_CHARS: usize = 300;
+
+/// Why a trial failed, from its error output under `-v error`: its first
+/// line, and after it any line that names a "minimum required" driver, each
+/// with FFmpeg's `[name @ address] ` prefixes taken off, joined by a space,
+/// cut to 300 characters, and the data folder's path taken out.
+fn trial_reason(stderr: &str, data_dir: &Path) -> String {
+    let mut lines = stderr
+        .lines()
+        .map(|line| without_prefixes(line.trim()))
+        .filter(|line| !line.is_empty());
+    let mut kept: Vec<&str> = lines.next().into_iter().collect();
+    kept.extend(lines.filter(|line| line.contains("minimum required")));
+    let reason = if kept.is_empty() {
+        "The trial failed and said nothing".to_owned()
+    } else {
+        kept.join(" ")
+    };
+    let reason: String = reason.chars().take(REASON_CHARS).collect();
+    without_data_dir(&reason, data_dir)
+}
+
+/// `line` without the `[name @ address] ` prefixes FFmpeg puts at its start
+/// (one or more: `[vost#0:0/h264_nvenc @ 0x1] [enc:h264_nvenc @ 0x2] ...`).
+fn without_prefixes(mut line: &str) -> &str {
+    while let Some(rest) = line.strip_prefix('[')
+        && let Some(end) = rest.find("] ")
+        && rest[..end].contains(" @ ")
+    {
+        line = rest[end + 2..].trim_start();
     }
-    None
+    line
+}
+
+/// Tries a ten-frame encode with each GPU encoder in order and answers the
+/// first that works, with why each kind tried before it is not used. A trial
+/// works when the tool ends with 0 within `limit` (`TRIAL_LIMIT` in the
+/// app); kinds after the one taken are not tried. A reason never names the
+/// data folder `data_dir`. A cancel ends the search at once, with none
+/// found.
+pub async fn find_gpu(
+    tools: &Tools,
+    data_dir: &Path,
+    cancel: &CancellationToken,
+    limit: Duration,
+) -> GpuFound {
+    let mut skipped = Vec::new();
+    for encoder in GPU_ENCODERS {
+        let reason = match run(&tools.ffmpeg, &trial_args(encoder), cancel, Some(limit)).await {
+            Ok(ran) if ran.ok => {
+                return GpuFound {
+                    encoder: Some(encoder),
+                    skipped,
+                };
+            }
+            Err(JobError::Cancelled) => {
+                return GpuFound {
+                    encoder: None,
+                    skipped,
+                };
+            }
+            // Without its hardware or its driver, or missing from the build.
+            Ok(ran) => trial_reason(&ran.stderr, data_dir),
+            Err(JobError::Encoder(line)) if line == TOO_LONG => format!(
+                "The trial did not finish in {} seconds",
+                TRIAL_LIMIT.as_secs()
+            ),
+            // FFmpeg could not be started, or was lost.
+            Err(JobError::Encoder(line)) => trial_reason(&line, data_dir),
+            Err(other) => trial_reason(&other.to_string(), data_dir),
+        };
+        skipped.push(Skipped {
+            name: encoder.full_name().unwrap_or_default().to_owned(),
+            reason,
+        });
+    }
+    GpuFound {
+        encoder: None,
+        skipped,
+    }
 }
 
 /// round(51 − 0.4 × quality), plus 4 for HEVC, held between 0 and 51.

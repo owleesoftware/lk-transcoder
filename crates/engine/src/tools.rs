@@ -82,7 +82,7 @@ pub struct Ran {
 }
 
 /// What a tool that ran past its limit ends with.
-const TOO_LONG: &str = "The tool took too long";
+pub(crate) const TOO_LONG: &str = "The tool took too long";
 
 /// Runs a program to its end with stdin closed. When cancel fires the child is killed
 /// and the answer is Err(JobError::Cancelled); when it runs longer than `limit`
