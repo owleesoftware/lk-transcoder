@@ -88,6 +88,7 @@ fn read_probe_table() {
             matrix: Some("bt709".to_owned()),
             has_audio: true,
             duration: 2.0,
+            video_duration: Some(2.0),
         }
     );
 

@@ -1,0 +1,709 @@
+#[path = "support/clips.rs"]
+mod clips;
+mod support;
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use clips::{
+    CREATED, Clips, MAKE, display_matrix, duration, is_mirror, probe, run_ffprobe, streams,
+};
+use engine::api::{Codec, VideoSettings};
+use engine::error::JobError;
+use engine::image::Made;
+use engine::video::{
+    Encoder, VideoFacts, check_result, encode_args, make_video, rate_factor, video_target,
+};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+fn settings(max_width: u32, max_height: u32, codec: Codec) -> VideoSettings {
+    VideoSettings {
+        max_width,
+        max_height,
+        codec,
+        quality: 60,
+    }
+}
+
+/// The facts of a plain clip of these stored sides and rotation, no colour tag.
+fn facts(width: u32, height: u32, rotation: u16) -> VideoFacts {
+    VideoFacts {
+        width,
+        height,
+        rotation,
+        codec: Codec::H264,
+        pixel_format: "yuv420p".to_owned(),
+        range: None,
+        primaries: None,
+        transfer: None,
+        matrix: None,
+        has_audio: true,
+        duration: 2.0,
+        video_duration: Some(2.0),
+    }
+}
+
+fn strings(args: &[OsString]) -> Vec<String> {
+    args.iter()
+        .map(|a| a.to_str().expect("UTF-8").to_owned())
+        .collect()
+}
+
+/// The argument after `name`, when `name` is there.
+fn after<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    let at = args.iter().position(|a| a == name)?;
+    args.get(at + 1).map(String::as_str)
+}
+
+#[test]
+fn rate_factor_table() {
+    let table = [
+        (Codec::H264, 100, 11),
+        (Codec::H264, 60, 27),
+        (Codec::H264, 50, 31),
+        (Codec::H264, 1, 51),
+        (Codec::Hevc, 100, 15),
+        (Codec::Hevc, 60, 31),
+        (Codec::Hevc, 10, 51),
+        (Codec::Hevc, 1, 51),
+    ];
+    for (codec, quality, expected) in table {
+        assert_eq!(rate_factor(codec, quality), expected, "{codec:?} {quality}");
+    }
+}
+
+#[test]
+fn video_target_table() {
+    let h264 = |w, h| settings(w, h, Codec::H264);
+    let table = [
+        (facts(1920, 1080, 0), h264(1280, 1280), (1280, 720)),
+        // Limits on the picture as displayed, 1080 by 1920; the size as stored.
+        (facts(1920, 1080, 90), h264(720, 1280), (1280, 720)),
+        (facts(1920, 1080, 0), h264(1000, 1000), (1000, 562)),
+        (facts(640, 360, 0), h264(1920, 1080), (640, 360)),
+        (facts(1920, 1080, 0), h264(3, 3), (2, 2)),
+        (facts(1921, 1081, 0), h264(10_000, 10_000), (1920, 1080)),
+    ];
+    for (facts, settings, expected) in table {
+        assert_eq!(
+            video_target(&facts, &settings),
+            expected,
+            "{facts:?} in {settings:?}"
+        );
+    }
+}
+
+#[test]
+fn encode_args_table() {
+    let source = Path::new("/data/cache/3f2a9c");
+    let out = Path::new("/data/work/out.mp4");
+    let plain = facts(640, 360, 0);
+    let h264 = settings(1920, 1080, Codec::H264);
+    let args = strings(&encode_args(
+        &plain,
+        &h264,
+        (640, 360),
+        Encoder::Software,
+        source,
+        out,
+    ));
+    let expected = "-hide_banner -nostdin -y -noautorotate -i /data/cache/3f2a9c \
+        -map 0:v:0 -map 0:a:0? -dn -sn -map_chapters -1 -map_metadata 0 \
+        -c:v libx264 -preset medium -crf 27 -pix_fmt yuv420p \
+        -fps_mode passthrough -enc_time_base demux -c:a copy \
+        -movflags +faststart+use_metadata_tags -write_tmcd 0 \
+        -progress pipe:1 -nostats /data/work/out.mp4";
+    assert_eq!(args.join(" "), expected);
+
+    let hevc = strings(&encode_args(
+        &plain,
+        &settings(1920, 1080, Codec::Hevc),
+        (640, 360),
+        Encoder::Software,
+        source,
+        out,
+    ));
+    assert_eq!(after(&hevc, "-c:v"), Some("libx265"));
+    assert_eq!(after(&hevc, "-crf"), Some("31"));
+    assert_eq!(after(&hevc, "-tag:v"), Some("hvc1"));
+    assert_eq!(after(&args, "-tag:v"), None);
+
+    // A smaller target has the one scale, and no path in it.
+    let smaller = strings(&encode_args(
+        &plain,
+        &h264,
+        (320, 180),
+        Encoder::Software,
+        source,
+        out,
+    ));
+    assert_eq!(after(&smaller, "-vf"), Some("scale=320:180:flags=lanczos"));
+    assert_eq!(smaller.iter().filter(|a| *a == "-vf").count(), 1);
+    assert_eq!(after(&args, "-vf"), None);
+
+    // The source's own pixel format and colour tags, each one it has.
+    let colour = [
+        "-color_range",
+        "-color_primaries",
+        "-color_trc",
+        "-colorspace",
+    ];
+    for name in colour {
+        assert_eq!(after(&args, name), None, "{name}");
+    }
+    let tagged = VideoFacts {
+        pixel_format: "yuvj420p".to_owned(),
+        range: Some("pc".to_owned()),
+        primaries: Some("bt709".to_owned()),
+        transfer: Some("smpte170m".to_owned()),
+        matrix: Some("bt470bg".to_owned()),
+        ..plain.clone()
+    };
+    let all = strings(&encode_args(
+        &tagged,
+        &h264,
+        (640, 360),
+        Encoder::Software,
+        source,
+        out,
+    ));
+    assert_eq!(after(&all, "-pix_fmt"), Some("yuvj420p"));
+    let values: Vec<Option<&str>> = colour.iter().map(|name| after(&all, name)).collect();
+    assert_eq!(
+        values,
+        [
+            Some("pc"),
+            Some("bt709"),
+            Some("smpte170m"),
+            Some("bt470bg")
+        ]
+    );
+    let only_range = VideoFacts {
+        range: Some("tv".to_owned()),
+        ..plain.clone()
+    };
+    let one = strings(&encode_args(
+        &only_range,
+        &h264,
+        (640, 360),
+        Encoder::Software,
+        source,
+        out,
+    ));
+    assert_eq!(after(&one, "-color_range"), Some("tv"));
+    assert_eq!(after(&one, "-colorspace"), None);
+
+    // Neither the recipe's name nor the asset's is anywhere: the paths are
+    // the app's own, and a relative one is given a `./`.
+    for arg in args.iter().chain(&hevc).chain(&all) {
+        assert!(
+            !arg.contains("Holiday") && !arg.contains("Web 720"),
+            "{arg}"
+        );
+    }
+    let relative = strings(&encode_args(
+        &plain,
+        &h264,
+        (640, 360),
+        Encoder::Software,
+        Path::new("-odd name.mp4"),
+        Path::new("work/out.mp4"),
+    ));
+    // `./` on a Mac, `.\` on Windows.
+    let dotted = |p: &str| Path::new(".").join(p).to_str().unwrap().to_owned();
+    assert_eq!(
+        after(&relative, "-i"),
+        Some(dotted("-odd name.mp4").as_str())
+    );
+    assert_eq!(relative.last(), Some(&dotted("work/out.mp4")));
+}
+
+/// What a run of `make_video` gave, with every progress value it reported.
+struct Outcome {
+    result: Result<Made, JobError>,
+    progress: Vec<f32>,
+    work: PathBuf,
+}
+
+async fn make(clips: &Clips, source: &Path, settings: &VideoSettings) -> Outcome {
+    let work = clips.dir().join(format!("work {}", next_number()));
+    std::fs::create_dir(&work).expect("the work directory");
+    let seen = Mutex::new(Vec::new());
+    let result = make_video(
+        &clips::tools(),
+        source,
+        settings,
+        None,
+        &work,
+        &|p| seen.lock().unwrap().push(p),
+        &CancellationToken::new(),
+    )
+    .await;
+    Outcome {
+        result,
+        progress: seen.into_inner().unwrap(),
+        work,
+    }
+}
+
+/// A name no other work directory of the test has.
+fn next_number() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn files_in(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .expect("the directory")
+        .map(|e| {
+            e.expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
+/// The result, which must be `work/out.mp4` alone, as a video/mp4.
+fn result_of(outcome: &Outcome) -> &Made {
+    let made = outcome.result.as_ref().expect("a result");
+    assert_eq!(made.path, outcome.work.join("out.mp4"));
+    assert_eq!(made.content_type, "video/mp4");
+    assert_eq!(
+        made.size,
+        std::fs::metadata(&made.path).expect("the result").len()
+    );
+    assert_eq!(files_in(&outcome.work), ["out.mp4"]);
+    // The tool's own last word on its progress, then the end of the job.
+    assert!(outcome.progress.len() >= 2, "{:?}", outcome.progress);
+    assert_eq!(
+        outcome.progress.last(),
+        Some(&1.0),
+        "{:?}",
+        outcome.progress
+    );
+    assert!(
+        outcome.progress.iter().all(|p| (0.0..=1.0).contains(p)),
+        "{:?}",
+        outcome.progress
+    );
+    made
+}
+
+fn video(probed: &Value) -> Value {
+    let found = streams(probed, "video");
+    assert_eq!(found.len(), 1, "{probed}");
+    found[0].clone()
+}
+
+fn sides(stream: &Value) -> (u64, u64) {
+    (
+        stream["width"].as_u64().expect("a width"),
+        stream["height"].as_u64().expect("a height"),
+    )
+}
+
+/// The clockwise turn of the first video stream, 0 to 359.
+fn rotation(probed: &Value) -> f64 {
+    let video = video(probed);
+    let anticlockwise = video["side_data_list"]
+        .as_array()
+        .and_then(|list| list.iter().find_map(|d| d["rotation"].as_f64()))
+        .unwrap_or(0.0);
+    (-anticlockwise).rem_euclid(360.0)
+}
+
+/// The SHA-256 of each audio packet with its time, one line each.
+fn audio_packets(file: &Path) -> String {
+    run_ffprobe(&[
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "packet=pts,duration,data_hash",
+        "-show_data_hash",
+        "sha256",
+        "-of",
+        "csv=p=0",
+        file.to_str().unwrap(),
+    ])
+}
+
+/// The time of each video packet, in order of presentation.
+fn frame_times(file: &Path) -> Vec<f64> {
+    let mut times: Vec<f64> = run_ffprobe(&[
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "packet=pts_time",
+        "-of",
+        "csv=p=0",
+        file.to_str().unwrap(),
+    ])
+    .lines()
+    .map(|line| line.trim().parse().expect("a time"))
+    .collect();
+    times.sort_by(f64::total_cmp);
+    times
+}
+
+#[tokio::test]
+async fn video_keeps_what_it_had() {
+    let clips = Clips::new();
+    let base = clips.base();
+    let outcome = make(&clips, &base, &settings(320, 320, Codec::H264)).await;
+    let made = result_of(&outcome);
+    assert_eq!((made.width, made.height), (320, 180));
+    let probed = probe(&made.path);
+    let stream = video(&probed);
+    assert_eq!(sides(&stream), (320, 180));
+    assert_eq!(stream["codec_name"], "h264");
+    assert_eq!(stream["pix_fmt"], "yuv420p");
+    let audio = streams(&probed, "audio");
+    assert_eq!(audio.len(), 1, "{probed}");
+    assert_eq!(audio[0]["codec_name"], "aac");
+    let packets = audio_packets(&made.path);
+    assert!(packets.lines().count() > 50, "{packets}");
+    assert_eq!(packets, audio_packets(&base));
+    // FFmpeg 9.1 writes the creation time twice with `use_metadata_tags`, in
+    // the movie header and as a key, and ffprobe joins the two with `;`.
+    let created = probed["format"]["tags"]["creation_time"]
+        .as_str()
+        .expect("a creation time");
+    assert!(
+        created
+            .split(';')
+            .all(|c| c == CREATED.replace('Z', ".000000Z")),
+        "{created}"
+    );
+    let lasts = duration(&probed);
+    assert!((lasts - duration(&probe(&base))).abs() < 0.1, "{lasts}");
+    // The index first, so the file plays before it has fully arrived.
+    let bytes = std::fs::read(&made.path).expect("the result");
+    let find = |name: &[u8]| bytes.windows(4).position(|w| w == name);
+    let (moov, mdat) = (find(b"moov").expect("moov"), find(b"mdat").expect("mdat"));
+    assert!(moov < mdat, "moov at {moov}, mdat at {mdat}");
+
+    let outcome = make(&clips, &base, &settings(1920, 1080, Codec::Hevc)).await;
+    let stream = video(&probe(&result_of(&outcome).path));
+    assert_eq!(stream["codec_name"], "hevc");
+    assert_eq!(stream["codec_tag_string"], "hvc1");
+    assert_eq!(sides(&stream), (640, 360));
+
+    let outcome = make(&clips, &clips.silent(), &settings(1920, 1080, Codec::H264)).await;
+    assert!(streams(&probe(&result_of(&outcome).path), "audio").is_empty());
+
+    let outcome = make(
+        &clips,
+        &clips.full_range(),
+        &settings(1920, 1080, Codec::H264),
+    )
+    .await;
+    let stream = video(&probe(&result_of(&outcome).path));
+    assert_eq!(stream["pix_fmt"], "yuvj420p");
+    assert_eq!(stream["color_range"], "pc");
+}
+
+#[tokio::test]
+async fn rotated_clip_keeps_its_tag() {
+    let clips = Clips::new();
+    let outcome = make(&clips, &clips.rotated(90), &settings(180, 320, Codec::H264)).await;
+    let made = result_of(&outcome);
+    assert_eq!((made.width, made.height), (180, 320));
+    let probed = probe(&made.path);
+    assert_eq!(sides(&video(&probed)), (320, 180));
+    assert_eq!(rotation(&probed), 90.0);
+
+    for degrees in [180, 270] {
+        let outcome = make(
+            &clips,
+            &clips.rotated(degrees),
+            &settings(1920, 1920, Codec::H264),
+        )
+        .await;
+        let made = result_of(&outcome);
+        let probed = probe(&made.path);
+        assert_eq!(sides(&video(&probed)), (640, 360));
+        assert_eq!(rotation(&probed), f64::from(degrees));
+        let displayed = if degrees == 270 {
+            (360, 640)
+        } else {
+            (640, 360)
+        };
+        assert_eq!((made.width, made.height), displayed);
+    }
+}
+
+#[tokio::test]
+async fn a_mirrored_clip_keeps_its_matrix() {
+    let clips = Clips::new();
+    let source = clips.mirrored(90);
+    let matrix = display_matrix(&probe(&source)).expect("the source's matrix");
+    // As it is, and through a scale.
+    for (limits, stored) in [((1920, 1920), (640, 360)), ((180, 320), (320, 180))] {
+        let outcome = make(&clips, &source, &settings(limits.0, limits.1, Codec::H264)).await;
+        let made = result_of(&outcome);
+        let probed = probe(&made.path);
+        assert_eq!(sides(&video(&probed)), stored);
+        let kept = display_matrix(&probed).expect("the result's matrix");
+        assert!(is_mirror(&kept), "{kept}");
+        assert_eq!(kept, matrix);
+    }
+}
+
+#[tokio::test]
+async fn frame_times_survive() {
+    let clips = Clips::new();
+    let source = clips.uneven_frames();
+    let outcome = make(&clips, &source, &settings(1920, 1080, Codec::H264)).await;
+    let (before, after) = (frame_times(&source), frame_times(&result_of(&outcome).path));
+    assert_eq!(before.len(), after.len(), "{before:?}\n{after:?}");
+    for (b, a) in before.iter().zip(&after) {
+        assert!((b - a).abs() < 0.001, "{before:?}\n{after:?}");
+    }
+}
+
+#[tokio::test]
+async fn data_streams_are_dropped() {
+    let clips = Clips::new();
+    let outcome = make(
+        &clips,
+        &clips.with_timecode(),
+        &settings(1920, 1080, Codec::H264),
+    )
+    .await;
+    let probed = probe(&result_of(&outcome).path);
+    let kinds: Vec<&str> = probed["streams"]
+        .as_array()
+        .expect("streams")
+        .iter()
+        .map(|s| s["codec_type"].as_str().expect("a type"))
+        .collect();
+    // `with_timecode` has no audio: the one video stream is all.
+    assert_eq!(kinds, ["video"]);
+    assert_eq!(probed["format"]["tags"]["com.apple.quicktime.make"], MAKE);
+
+    let outcome = make(&clips, &clips.base(), &settings(1920, 1080, Codec::H264)).await;
+    let probed = probe(&result_of(&outcome).path);
+    let kinds: Vec<&str> = probed["streams"]
+        .as_array()
+        .expect("streams")
+        .iter()
+        .map(|s| s["codec_type"].as_str().expect("a type"))
+        .collect();
+    assert_eq!(kinds, ["video", "audio"]);
+}
+
+/// The detail of an `Encoder` error; anything else fails the test.
+fn encoder_detail(result: Result<(), JobError>) -> String {
+    match result {
+        Err(JobError::Encoder(detail)) => detail,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn short_result_is_an_encoder_error() {
+    let clips = Clips::new();
+    let tools = clips::tools();
+    let cancel = CancellationToken::new();
+    let base = clips.base();
+    let source = engine::video::probe(&tools, &base, &cancel)
+        .await
+        .expect("the facts");
+    let large = settings(1920, 1080, Codec::H264);
+    let check =
+        async |file: &Path, facts: &VideoFacts, settings: &VideoSettings, target: (u32, u32)| {
+            check_result(&tools, file, facts, settings, target, &cancel).await
+        };
+    // The source itself is the whole video.
+    check(&base, &source, &large, (640, 360))
+        .await
+        .expect("the whole video");
+
+    let short = clips.first_seconds(&base, 1);
+    let detail = encoder_detail(check(&short, &source, &large, (640, 360)).await);
+    assert!(
+        detail.starts_with("The result is not the whole video: ")
+            && detail.contains("1.0")
+            && detail.contains("2.0"),
+        "{detail}"
+    );
+
+    let silent = clips.silent();
+    let silent_facts = engine::video::probe(&tools, &silent, &cancel)
+        .await
+        .expect("the facts");
+    let other_size = clips.sized(320, 180);
+    let detail = encoder_detail(check(&other_size, &silent_facts, &large, (640, 360)).await);
+    assert!(
+        detail.starts_with("The result is not the whole video: ")
+            && detail.contains("320 by 180")
+            && detail.contains("640 by 360"),
+        "{detail}"
+    );
+
+    let detail = encoder_detail(check(&clips.audio_only(), &source, &large, (640, 360)).await);
+    assert_eq!(detail, "The result is not the whole video: no video stream");
+
+    let detail = encoder_detail(check(&silent, &source, &large, (640, 360)).await);
+    assert_eq!(detail, "The result is not the whole video: no audio stream");
+
+    let detail = encoder_detail(
+        check(
+            &base,
+            &source,
+            &settings(1920, 1080, Codec::Hevc),
+            (640, 360),
+        )
+        .await,
+    );
+    assert_eq!(
+        detail,
+        "The result is not what the recipe asks: h264, not hevc"
+    );
+
+    let detail =
+        encoder_detail(check(&base, &source, &settings(320, 320, Codec::H264), (640, 360)).await);
+    assert_eq!(
+        detail,
+        "The result is not what the recipe asks: 640 by 360 as displayed, outside 320 by 320"
+    );
+
+    let detail = encoder_detail(check(&base, &facts(320, 180, 0), &large, (640, 360)).await);
+    assert_eq!(
+        detail,
+        "The result is not what the recipe asks: 640 by 360 as displayed, larger than the source's 320 by 180"
+    );
+
+    let detail = encoder_detail(check(&base, &facts(640, 360, 90), &large, (640, 360)).await);
+    assert_eq!(
+        detail,
+        "The result is not the whole video: turned 0 degrees, not 90"
+    );
+
+    let detail =
+        encoder_detail(check(&clips.with_timecode(), &silent_facts, &large, (640, 360)).await);
+    assert_eq!(
+        detail,
+        "The result is not the whole video: a MOV, not an MP4"
+    );
+    let detail = encoder_detail(check(&clips.mkv(), &source, &large, (640, 360)).await);
+    assert_eq!(
+        detail,
+        "The result is not the whole video: not an MP4 (matroska,webm)"
+    );
+
+    let unreadable = clips.file("nothing.mp4", b"not a video");
+    let detail = encoder_detail(check(&unreadable, &source, &large, (640, 360)).await);
+    assert_eq!(
+        detail,
+        "The result is not the whole video: it cannot be read"
+    );
+}
+
+#[tokio::test]
+async fn a_cut_source_leaves_nothing() {
+    // The index says two seconds; the encode ends with exit 0 after about
+    // one, where the data ends.
+    let clips = Clips::new();
+    let outcome = make(&clips, &clips.cut_off(), &settings(1920, 1080, Codec::H264)).await;
+    match &outcome.result {
+        Err(JobError::Encoder(detail)) => assert!(
+            detail.starts_with("The result is not the whole video: "),
+            "{detail}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        files_in(&outcome.work).is_empty(),
+        "{:?}",
+        files_in(&outcome.work)
+    );
+}
+
+#[tokio::test]
+async fn a_failing_tool_names_its_last_line() {
+    // ffprobe in the place of ffmpeg reads the source, then refuses the
+    // encode's arguments.
+    let clips = Clips::new();
+    let tools = clips::tools();
+    let tools = engine::tools::Tools {
+        ffmpeg: tools.ffprobe.clone(),
+        ..tools
+    };
+    let work = clips.dir().join("work");
+    std::fs::create_dir(&work).expect("the work directory");
+    let result = make_video(
+        &tools,
+        &clips.base(),
+        &settings(1920, 1080, Codec::H264),
+        None,
+        &work,
+        &|_| {},
+        &CancellationToken::new(),
+    )
+    .await;
+    match result {
+        Err(JobError::Encoder(detail)) => assert!(
+            detail.contains("nostdin") && !detail.contains('\n') && detail.chars().count() <= 200,
+            "{detail}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        files_in(&work).is_empty(),
+        "left behind: {:?}",
+        files_in(&work)
+    );
+}
+
+#[tokio::test]
+async fn cancel_kills_the_encode() {
+    let clips = Clips::new();
+    let source = clips.sized(1920, 1080);
+    let work = clips.dir().join("work");
+    std::fs::create_dir(&work).expect("the work directory");
+    let cancel = CancellationToken::new();
+    let fire = cancel.clone();
+    let fired = Arc::new(Mutex::new(None));
+    let at = fired.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        *at.lock().unwrap() = Some(Instant::now());
+        fire.cancel();
+    });
+    let result = make_video(
+        &clips::tools(),
+        &source,
+        &settings(1920, 1080, Codec::Hevc),
+        None,
+        &work,
+        &|_| {},
+        &cancel,
+    )
+    .await;
+    let ended = Instant::now();
+    assert!(matches!(result, Err(JobError::Cancelled)), "{result:?}");
+    let fired = fired.lock().unwrap().expect("the cancel fired");
+    assert!(
+        ended - fired < Duration::from_secs(1),
+        "{:?}",
+        ended - fired
+    );
+    assert!(
+        files_in(&work).is_empty(),
+        "left behind: {:?}",
+        files_in(&work)
+    );
+    // No tool of this test is left: each child it ran names its source.
+    let left = support::children(&[source.to_str().unwrap()]);
+    assert!(left.is_empty(), "still running: {left:?}");
+}

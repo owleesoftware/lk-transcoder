@@ -76,6 +76,42 @@ pub async fn run(
     cancel: &CancellationToken,
     limit: Duration,
 ) -> Result<Ran, JobError> {
+    run_with(program, args, cancel, limit, Stdout::Keep).await
+}
+
+/// `run`, with each line of the standard output handed to `line` as the
+/// program writes it, without its line ending, and none of it kept: the
+/// answer's `stdout` is empty. A line longer than `KEPT_LINE` bytes is
+/// skipped. The error output is kept as `run` keeps it.
+pub async fn run_lines(
+    program: &Path,
+    args: &[OsString],
+    cancel: &CancellationToken,
+    limit: Duration,
+    line: &(dyn Fn(&str) + Sync),
+) -> Result<Ran, JobError> {
+    run_with(program, args, cancel, limit, Stdout::Lines(line)).await
+}
+
+/// The longest line of the standard output `run_lines` hands on, in bytes.
+const KEPT_LINE: usize = 64 * 1024;
+
+/// What becomes of a program's standard output.
+#[derive(Clone, Copy)]
+enum Stdout<'a> {
+    /// Its start is kept, as `Ran::stdout`.
+    Keep,
+    /// Each line is handed on as it comes.
+    Lines(&'a (dyn Fn(&str) + Sync)),
+}
+
+async fn run_with(
+    program: &Path,
+    args: &[OsString],
+    cancel: &CancellationToken,
+    limit: Duration,
+    out: Stdout<'_>,
+) -> Result<Ran, JobError> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -96,11 +132,20 @@ pub async fn run(
         .map_err(|e| JobError::Encoder(format!("Cannot run {}: {e}", tool_name(program))))?;
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
+    let read_stdout = async {
+        match out {
+            Stdout::Keep => keep(stdout, Keep::Start).await,
+            Stdout::Lines(line) => {
+                each_line(stdout, line).await;
+                Vec::new()
+            }
+        }
+    };
 
     tokio::select! {
         // Both outputs are read while waiting, so a full pipe never blocks the child.
         (status, stdout, stderr) = async {
-            tokio::join!(child.wait(), keep(stdout, Keep::Start), keep(stderr, Keep::End))
+            tokio::join!(child.wait(), read_stdout, keep(stderr, Keep::End))
         } => {
             let status = status.map_err(|e| {
                 JobError::Encoder(format!("Lost {}: {e}", tool_name(program)))
@@ -120,6 +165,45 @@ pub async fn run(
             let _ = child.kill().await;
             Err(JobError::Encoder(TOO_LONG.to_owned()))
         }
+    }
+}
+
+/// Reads a stream to its end and hands on each line of it, without its `\n`
+/// or `\r\n`; a line longer than `KEPT_LINE` is skipped whole, and a last
+/// line without an ending is handed on too.
+async fn each_line(mut stream: impl AsyncRead + Unpin, line: &(dyn Fn(&str) + Sync)) {
+    let mut pending: Vec<u8> = Vec::new();
+    let mut too_long = false;
+    let mut buffer = vec![0u8; 64 * 1024];
+    let hand_on = |bytes: &[u8]| {
+        let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+        line(&String::from_utf8_lossy(bytes));
+    };
+    loop {
+        let n = match stream.read(&mut buffer).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let mut rest = &buffer[..n];
+        while let Some(end) = rest.iter().position(|&b| b == b'\n') {
+            if !too_long {
+                pending.extend_from_slice(&rest[..end]);
+                hand_on(&pending);
+            }
+            pending.clear();
+            too_long = false;
+            rest = &rest[end + 1..];
+        }
+        if !too_long {
+            pending.extend_from_slice(rest);
+            if pending.len() > KEPT_LINE {
+                pending.clear();
+                too_long = true;
+            }
+        }
+    }
+    if !too_long && !pending.is_empty() {
+        hand_on(&pending);
     }
 }
 
@@ -178,4 +262,29 @@ pub(crate) fn last_line(stderr: &str) -> String {
         .chars()
         .take(200)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use tokio::io::AsyncReadExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn lines_are_handed_on_whole() {
+        let long = vec![b'x'; KEPT_LINE + 1];
+        // Each part is one read: lines split across reads come whole.
+        let stream = (&b"out_time_us=1"[..])
+            .chain(&b"00\r\nprogress=continue\n"[..])
+            .chain(&long[..])
+            .chain(&b"\n\nlast"[..]);
+        let seen = Mutex::new(Vec::new());
+        each_line(stream, &|line| seen.lock().unwrap().push(line.to_owned())).await;
+        assert_eq!(
+            seen.into_inner().unwrap(),
+            ["out_time_us=100", "progress=continue", "", "last"]
+        );
+    }
 }

@@ -302,7 +302,7 @@ pub async fn make_image(
 
 /// The work files of one `make_image`, removed when it ends however it ends:
 /// with an error, or dropped when its job is cancelled.
-struct Leftovers(Vec<PathBuf>);
+pub(crate) struct Leftovers(pub(crate) Vec<PathBuf>);
 
 impl Drop for Leftovers {
     fn drop(&mut self) {

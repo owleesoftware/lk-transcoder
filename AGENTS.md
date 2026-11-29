@@ -305,6 +305,25 @@ root: this repository is public and its build must never read a workspace's
   `vips_image_get: field "<name>" not found` (`orientation` on an AVIF,
   `heif-compression` on anything but HEIF); a PNG or JPEG without the tag
   still answers `orientation` 1.
+- FFmpeg 9.1 takes every argument of the video encode as the plan wrote it
+  (`encode_args` in `crates/engine/src/video.rs`). What it does with them:
+  `-noautorotate` leaves the pixels as stored and copies the source's display
+  matrix to the result by itself, a mirrored one too, through a `scale`
+  filter as well; without it the pixels are turned and the matrix is gone.
+  `-map_metadata 0` with `-movflags use_metadata_tags` keeps the container's
+  tags (`com.apple.quicktime.make` among them, which a plain MP4 drops) and
+  the streams' own language, handler name and creation time. But it writes
+  the creation time twice, in the movie header and as a key of its own, and
+  ffprobe reads it back as `<time>;<time>`; no muxer option writes one
+  without the other, and clearing the key loses the time altogether. A
+  stream copy without `-map_metadata 0` drops the creation time (the test
+  clip `rotated` has none). A colour tag given only as an output option, on
+  frames that carry none, is not written: the frame's own tag wins; the
+  decoded frames carry the source's tags, so the options change nothing for
+  a source that has them.
+- An MP4 cut off after its index encodes with exit 0 to a shorter result
+  (ffprobe still reads the whole duration from the index), and an encrypted
+  one encodes to half its length: only `check_result` catches either.
 
 ## Guardrails
 

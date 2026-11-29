@@ -301,6 +301,68 @@ impl Clips {
         out
     }
 
+    /// The base with a display matrix that turns the picture `degrees`
+    /// clockwise and mirrors it left to right, the streams copied.
+    pub fn mirrored(&self, degrees: u16) -> PathBuf {
+        let base = self.base();
+        let out = self.name("mp4");
+        let anticlockwise = format!("-{degrees}");
+        let args = words(&[
+            "-display_rotation",
+            &anticlockwise,
+            "-display_hflip",
+            "-i",
+            s(&base),
+            "-c",
+            "copy",
+        ]);
+        ffmpeg(&args, &out);
+        let matrix = display_matrix(&probe(&out)).expect("a display matrix");
+        assert!(is_mirror(&matrix), "{out:?}: {matrix}");
+        out
+    }
+
+    /// The first `seconds` of `file`, the streams copied.
+    pub fn first_seconds(&self, file: &Path, seconds: u32) -> PathBuf {
+        let out = self.name("mp4");
+        let length = seconds.to_string();
+        ffmpeg(&words(&["-i", s(file), "-t", &length, "-c", "copy"]), &out);
+        let duration = duration(&probe(&out));
+        assert!(
+            (duration - f64::from(seconds)).abs() < 0.1,
+            "{out:?}: {duration}"
+        );
+        out
+    }
+
+    /// An MP4 of AAC alone.
+    pub fn audio_only(&self) -> PathBuf {
+        let mut args = tone(440);
+        args.extend(words(&["-c:a", "aac"]));
+        let out = self.make("mp4", args);
+        let probed = probe(&out);
+        assert!(streams(&probed, "video").is_empty(), "{out:?}");
+        check(&probed, &out, "audio", "codec_name", "aac");
+        out
+    }
+
+    /// The base with its index first, cut off after 60 % of its bytes:
+    /// ffprobe still reads the whole two seconds from the index.
+    pub fn cut_off(&self) -> PathBuf {
+        let base = self.base();
+        let whole = self.name("mp4");
+        ffmpeg(
+            &words(&["-i", s(&base), "-c", "copy", "-movflags", "+faststart"]),
+            &whole,
+        );
+        let bytes = std::fs::read(&whole).expect("the clip");
+        let out = self.name("mp4");
+        std::fs::write(&out, &bytes[..bytes.len() * 6 / 10]).expect("written");
+        let duration = duration(&probe(&out));
+        assert!((duration - 2.0).abs() < 0.1, "{out:?}: {duration}");
+        out
+    }
+
     /// H.264 whose first second is at 30 frames a second and the next at 15:
     /// 45 frames, each kept at its own time.
     pub fn uneven_frames(&self) -> PathBuf {
@@ -440,7 +502,42 @@ fn ffmpeg(args: &[String], out: &Path) {
     );
 }
 
-fn run_ffprobe(args: &[&str]) -> String {
+/// The container's duration in seconds.
+pub fn duration(probed: &Value) -> f64 {
+    probed["format"]["duration"]
+        .as_str()
+        .and_then(|d| d.parse().ok())
+        .expect("a duration")
+}
+
+/// The display matrix of the first video stream as ffprobe prints it.
+pub fn display_matrix(probed: &Value) -> Option<String> {
+    streams(probed, "video")
+        .first()?
+        .get("side_data_list")?
+        .as_array()?
+        .iter()
+        .find(|d| d["side_data_type"] == "Display Matrix")?["displaymatrix"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// Whether a display matrix as ffprobe prints it mirrors the picture: the
+/// determinant of its turning part is negative.
+pub fn is_mirror(matrix: &str) -> bool {
+    let numbers: Vec<f64> = matrix
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .flat_map(|(_, row)| {
+            row.split_whitespace()
+                .map(|n| n.parse::<f64>().expect("a number"))
+        })
+        .collect();
+    assert_eq!(numbers.len(), 9, "{matrix}");
+    numbers[0] * numbers[4] - numbers[1] * numbers[3] < 0.0
+}
+
+pub fn run_ffprobe(args: &[&str]) -> String {
     let ran = Command::new(tools().ffprobe)
         .args(args)
         .output()
