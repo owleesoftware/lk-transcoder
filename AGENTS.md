@@ -48,6 +48,17 @@ children of the test process come from `ps` on Unix and from
 `crates/engine/tests/support/mod.rs`), and the test of a tool's large output
 writes it with `/bin/sh` or PowerShell.
 
+The tests of one binary run at once, and on a Windows runner (four cores)
+one test's encodes ate another's time bound. So a test that encodes holds
+a lock of the binary for its whole length (`support::heavy` and
+`support::alone`, an async `RwLock`): every test of `tests/engine.rs` that
+encodes takes it `alone`, so those run one at a time, and so does each
+test whose assertion is a tool killed within a second (`cancel_kills_the_tool`,
+`cancel_kills_the_encode`, `find_gpu_on_a_machine_without_one`); the other
+tests that encode in `tests/image.rs`, `tests/video_encode.rs` and
+`tests/video_gpu.rs` take it `heavy`, beside one another but never beside
+those. Tests that run no encode take nothing.
+
 ## The key and the app layer
 
 - The API key is kept only in the system's credential store (the Credential

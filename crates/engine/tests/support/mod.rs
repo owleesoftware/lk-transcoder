@@ -23,6 +23,24 @@ pub fn tools() -> Tools {
     Tools::from_env()
 }
 
+/// Held by the tests of one binary that encode, for their whole length. The
+/// tests of a binary run at once, and on a small machine (a Windows runner
+/// has four cores) one test's encodes eat another's time bound: a test
+/// whose bound must mean what it says takes the lock `alone`, and no other
+/// test that encodes runs beside it. Light tests take nothing.
+static ENCODES: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+/// For a test that encodes and may run beside others that do.
+pub async fn heavy() -> tokio::sync::RwLockReadGuard<'static, ()> {
+    ENCODES.read().await
+}
+
+/// For a test that encodes, or measures a time, with no other test that
+/// encodes running beside it.
+pub async fn alone() -> tokio::sync::RwLockWriteGuard<'static, ()> {
+    ENCODES.write().await
+}
+
 /// The command lines of this process's children that hold every one of
 /// `needles`. On Unix from `ps`, on Windows from `Win32_Process` (PowerShell);
 /// neither reads a pattern as anything but plain text.

@@ -75,9 +75,13 @@ jobs:
           LK_TRANSCODER_TOOLS: '\\?\${{ github.workspace }}\src-tauri\tools'
         run: cargo test -p lk-transcoder-engine --test image --locked --no-fail-fast
 
+      # The front end's checks are seen even when a cargo step failed, so one
+      # run shows both.
       - run: bun run check
+        if: ${{ !cancelled() }}
 
       - run: bun run test
+        if: ${{ !cancelled() }}
 
   installer:
     runs-on: windows-latest

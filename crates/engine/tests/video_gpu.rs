@@ -6,6 +6,7 @@
 
 #[path = "support/clips.rs"]
 mod clips;
+mod support;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -133,6 +134,7 @@ fn gpu_args_table() {
 
 #[tokio::test]
 async fn find_gpu_on_a_machine_without_one() {
+    let _encodes = support::alone().await;
     let _clips = Clips::new();
     let tools = clips::tools();
     let started = Instant::now();
@@ -262,6 +264,7 @@ fn made_by(video: &Value) -> &str {
 
 #[tokio::test]
 async fn gpu_failure_retries_in_software() {
+    let _encodes = support::heavy().await;
     let clips = Clips::new();
     let tools = clips::tools();
     let base = clips.base();
@@ -331,6 +334,7 @@ async fn gpu_failure_retries_in_software() {
 
 #[tokio::test]
 async fn full_range_stays_in_software() {
+    let _encodes = support::heavy().await;
     let clips = Clips::new();
     let outcome = make(
         &clips,
@@ -393,6 +397,7 @@ fn settings_survive() {
 
 #[tokio::test]
 async fn a_cancel_during_the_retry_is_not_tried_again() {
+    let _encodes = support::heavy().await;
     let clips = Clips::new();
     let work = clips.dir().join("work");
     std::fs::create_dir(&work).expect("the work directory");
@@ -429,6 +434,7 @@ async fn a_cancel_during_the_retry_is_not_tried_again() {
 
 #[tokio::test]
 async fn a_gpu_encode_past_its_limit_is_made_in_software() {
+    let _encodes = support::heavy().await;
     // A GPU encode that hangs (a driver that never answers) ends at its limit
     // like any encoder error, and the video is made once more in software,
     // which has a limit of its own. Here the GPU's limit is a millisecond,

@@ -360,6 +360,7 @@ fn frame_times(file: &Path) -> Vec<f64> {
 
 #[tokio::test]
 async fn video_keeps_what_it_had() {
+    let _encodes = support::heavy().await;
     let clips = Clips::new();
     let base = clips.base();
     let outcome = make(&clips, &base, &settings(320, 320, Codec::H264)).await;
@@ -417,6 +418,7 @@ async fn video_keeps_what_it_had() {
 
 #[tokio::test]
 async fn rotated_clip_keeps_its_tag() {
+    let _encodes = support::heavy().await;
     let clips = Clips::new();
     let outcome = make(&clips, &clips.rotated(90), &settings(180, 320, Codec::H264)).await;
     let made = result_of(&outcome);
@@ -447,6 +449,7 @@ async fn rotated_clip_keeps_its_tag() {
 
 #[tokio::test]
 async fn a_mirrored_clip_keeps_its_matrix() {
+    let _encodes = support::heavy().await;
     let clips = Clips::new();
     let source = clips.mirrored(90);
     let matrix = display_matrix(&probe(&source)).expect("the source's matrix");
@@ -464,6 +467,7 @@ async fn a_mirrored_clip_keeps_its_matrix() {
 
 #[tokio::test]
 async fn frame_times_survive() {
+    let _encodes = support::heavy().await;
     let clips = Clips::new();
     // 30 then 15 frames a second; and a stream copy cut from the middle, whose
     // edit list hides its first 15 packets.
@@ -480,6 +484,7 @@ async fn frame_times_survive() {
 
 #[tokio::test]
 async fn a_cover_picture_first_is_not_the_video() {
+    let _encodes = support::heavy().await;
     let clips = Clips::new();
     let source = clips.cover_first();
     let outcome = make(&clips, &source, &settings(320, 320, Codec::H264)).await;
@@ -495,6 +500,7 @@ async fn a_cover_picture_first_is_not_the_video() {
 
 #[tokio::test]
 async fn data_streams_are_dropped() {
+    let _encodes = support::heavy().await;
     let clips = Clips::new();
     let outcome = make(
         &clips,
@@ -534,6 +540,7 @@ fn encoder_detail(result: Result<(), JobError>) -> String {
 
 #[tokio::test]
 async fn short_result_is_an_encoder_error() {
+    let _encodes = support::heavy().await;
     let clips = Clips::new();
     let tools = clips::tools();
     let cancel = CancellationToken::new();
@@ -634,6 +641,7 @@ async fn short_result_is_an_encoder_error() {
 
 #[tokio::test]
 async fn a_cut_source_leaves_nothing() {
+    let _encodes = support::heavy().await;
     // The index says two seconds; the encode ends with exit 0 after about
     // one, where the data ends.
     let clips = Clips::new();
@@ -654,6 +662,7 @@ async fn a_cut_source_leaves_nothing() {
 
 #[tokio::test]
 async fn a_failing_tool_names_its_last_line() {
+    let _encodes = support::heavy().await;
     // ffprobe in the place of ffmpeg reads the source, then refuses the
     // encode's arguments.
     let clips = Clips::new();
@@ -690,6 +699,7 @@ async fn a_failing_tool_names_its_last_line() {
 
 #[tokio::test]
 async fn cancel_kills_the_encode() {
+    let _encodes = support::alone().await;
     let clips = Clips::new();
     let source = clips.sized(1920, 1080);
     let work = clips.dir().join("work");
