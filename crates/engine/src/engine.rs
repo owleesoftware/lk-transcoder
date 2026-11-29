@@ -31,8 +31,6 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 /// How many finished jobs the status keeps.
 const RECENT: usize = 20;
-/// The percent a job has reached when its original is in the cache.
-const DOWNLOADED: u8 = 10;
 /// The detail of a job whose task ended without an outcome.
 const LOST_JOB: &str = "The job stopped unexpectedly";
 
@@ -104,6 +102,7 @@ pub struct Finished {
 }
 
 /// What a check-in call answers, boxed.
+#[doc(hidden)]
 pub type CheckInFuture<'a> =
     Pin<Box<dyn Future<Output = Result<CheckInAnswer, ApiError>> + Send + 'a>>;
 
@@ -130,20 +129,31 @@ pub struct Tuning {
     pub check_in: Option<Arc<dyn CheckInCall>>,
 }
 
+/// Why the engine cannot start: the data directory cannot hold `originals/`,
+/// or `work/` cannot be emptied (a read-only or full disk, wrong permissions,
+/// a file in the way). It carries the system's reason, never a path.
+#[derive(Debug, thiserror::Error)]
+#[error("The app's data directory cannot be used: {0}")]
+pub struct StartError(std::io::Error);
+
 pub struct Engine;
 
 impl Engine {
-    /// Starts the loop on the current Tokio runtime.
-    ///
-    /// # Panics
-    /// When `data_dir/originals` cannot be made.
-    pub fn start(config: Config, host: Arc<dyn Host>) -> Handle {
+    /// Starts the loop on the current Tokio runtime. Nothing is started when
+    /// the data directory cannot be used.
+    pub fn start(config: Config, host: Arc<dyn Host>) -> Result<Handle, StartError> {
         Engine::start_with(config, host, Tuning::default())
     }
 
     #[doc(hidden)]
-    pub fn start_with(config: Config, host: Arc<dyn Host>, tuning: Tuning) -> Handle {
-        let cache = Cache::open(&config.data_dir).expect("the data directory can hold originals");
+    pub fn start_with(
+        config: Config,
+        host: Arc<dyn Host>,
+        tuning: Tuning,
+    ) -> Result<Handle, StartError> {
+        let cache = Cache::open(&config.data_dir).map_err(StartError)?;
+        let work_dir = config.data_dir.join("work");
+        empty_dir(&work_dir).map_err(StartError)?;
         let status = Status {
             name: None,
             server: config
@@ -165,7 +175,6 @@ impl Engine {
         let check_in = tuning
             .check_in
             .unwrap_or_else(|| Arc::new(Client::new(config.credentials.clone())));
-        let work_dir = config.data_dir.join("work");
         let ctx = Arc::new(JobContext {
             client: Client::new(config.credentials),
             cache,
@@ -183,12 +192,12 @@ impl Engine {
             paused: false,
         };
         let task = tokio::spawn(state.run(commands_rx, shutdown.clone()));
-        Handle {
+        Ok(Handle {
             status: status_rx,
             commands: commands_tx,
             shutdown,
             task: Some(task),
-        }
+        })
     }
 }
 
@@ -248,8 +257,8 @@ struct InHand {
     progress: Arc<Progress>,
     cancel: CancellationToken,
     task: JoinHandle<Outcome>,
-    /// Whether `cache_bytes` was updated after its download.
-    downloaded: bool,
+    /// The stage last copied into the status.
+    stage: Stage,
 }
 
 impl Drop for InHand {
@@ -297,9 +306,13 @@ fn away_wait(unit: Duration, failures: u32) -> Duration {
 }
 
 /// Empties `work/`: what is there was left by a run that was killed.
-fn empty_dir(dir: &Path) {
-    let _ = std::fs::remove_dir_all(dir);
-    let _ = std::fs::create_dir_all(dir);
+fn empty_dir(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    std::fs::create_dir_all(dir)
 }
 
 struct Loop {
@@ -318,7 +331,6 @@ impl Loop {
         mut commands: mpsc::UnboundedReceiver<Command>,
         shutdown: CancellationToken,
     ) {
-        empty_dir(&self.ctx.work_dir);
         self.sweep(None);
         let mut in_hand: Option<InHand> = None;
         let mut in_flight: Option<InFlight> = None;
@@ -478,7 +490,7 @@ impl Loop {
             progress,
             cancel,
             task,
-            downloaded: false,
+            stage: Stage::Downloading,
         }
     }
 
@@ -487,9 +499,11 @@ impl Loop {
             return;
         };
         let (percent, stage) = (h.progress.percent(), h.progress.stage());
-        let downloaded = !h.downloaded && percent >= DOWNLOADED;
-        h.downloaded |= downloaded;
-        let bytes = downloaded.then(|| self.ctx.cache.bytes());
+        // At a new stage the download is over and its original is in the
+        // cache: the last fraction of a download is reported before the file
+        // gets its name, so its percent alone does not say so.
+        let bytes = (stage != h.stage).then(|| self.ctx.cache.bytes());
+        h.stage = stage;
         self.publish(|s| {
             if let Some(job) = s.job.as_mut() {
                 job.percent = percent;

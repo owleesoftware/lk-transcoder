@@ -7,10 +7,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use engine::api::{ApiError, CheckIn, CheckInAnswer, Credentials};
+use engine::api::{Asset, Job, Kind};
 use engine::download::Pacing;
-use engine::engine::{CheckInCall, Config, Connection, Engine, Handle, Status, Tuning};
+use engine::engine::{
+    CheckInCall, CheckInFuture, Config, Connection, Engine, Handle, Status, Tuning,
+};
 use engine::host::Host;
-use engine::job::Waits;
+use engine::job::{Stage, Waits};
 use engine::tools::Tools;
 use serde_json::{Value, json};
 use support::Pictures;
@@ -27,6 +30,8 @@ const JOB_ROUTE: &str = r"^/library/transcoder/jobs/[0-9a-f-]{36}/";
 #[derive(Default)]
 struct FakeHost {
     awake: Mutex<Vec<bool>>,
+    /// Notified each time a job ends (`keep_awake(false)`).
+    ended: tokio::sync::Notify,
 }
 
 impl Host for FakeHost {
@@ -35,6 +40,9 @@ impl Host for FakeHost {
     }
     fn keep_awake(&self, on: bool) {
         self.awake.lock().unwrap().push(on);
+        if !on {
+            self.ended.notify_one();
+        }
     }
 }
 
@@ -186,14 +194,20 @@ impl World {
     }
 
     fn start(&self) -> Handle {
+        self.start_checking_in(None)
+    }
+
+    /// The engine of this world, its check-ins made by `check_in` when given.
+    fn start_checking_in(&self, check_in: Option<Arc<dyn CheckInCall>>) -> Handle {
         Engine::start_with(
             self.config(),
             self.host.clone(),
             Tuning {
                 waits: waits(),
-                check_in: None,
+                check_in,
             },
         )
+        .expect("the engine starts")
     }
 
     async fn check_ins(
@@ -369,6 +383,12 @@ async fn check_in_says_what_the_app_is_doing() {
         s.job.as_ref().is_some_and(|j| j.percent >= 10)
     })
     .await;
+    // The original is in the cache, and said so, once the encode is under way.
+    let s = until(&h, Duration::from_secs(30), "the encode under way", |s| {
+        s.job.as_ref().is_some_and(|j| j.stage == Stage::Encoding)
+    })
+    .await;
+    assert_eq!(s.cache_bytes, size);
     h.set_paused(true);
     let s = until(&h, Duration::from_secs(60), "the job done", |s| {
         last_result(s) == Some("done")
@@ -696,7 +716,8 @@ async fn server_away_waits_double_to_a_minute() {
             waits: Waits::default(),
             check_in: Some(fake),
         },
-    );
+    )
+    .expect("the engine starts");
     let mut at = Vec::new();
     for n in 0..10 {
         // On the paused clock the bound passes at once when nothing else is due.
@@ -836,5 +857,224 @@ async fn stop_reports_nothing() {
         s.cache_bytes == 0
     })
     .await;
+    h.stop().await;
+}
+
+/// A config whose server is `server` and whose data directory is `data_dir`.
+fn config_at(server: &str, data_dir: &Path) -> Config {
+    Config {
+        credentials: Credentials {
+            server: Url::parse(server).unwrap(),
+            key: KEY.into(),
+            account: "ana".into(),
+        },
+        app_version: engine::VERSION.into(),
+        data_dir: data_dir.to_owned(),
+        tools: Tools::on_path(),
+        check_in_every: Duration::from_secs(2),
+    }
+}
+
+#[tokio::test]
+async fn a_data_directory_that_cannot_be_used_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let tasks = || {
+        tokio::runtime::Handle::current()
+            .metrics()
+            .num_alive_tasks()
+    };
+    let before = tasks();
+
+    // A plain file where the data directory should be: no `originals/`.
+    let file = dir.path().join("data");
+    std::fs::write(&file, b"not a directory").unwrap();
+    // A plain file where `work/` should be: it cannot be emptied.
+    let data = dir.path().join("data-with-a-file-for-work");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(data.join("work"), b"not a directory").unwrap();
+
+    for data_dir in [&file, &data] {
+        let config = config_at("http://127.0.0.1:9/", data_dir);
+        let Err(error) = Engine::start(config, Arc::new(FakeHost::default())) else {
+            panic!("the engine started on {data_dir:?}");
+        };
+        let said = error.to_string();
+        let sentence = "The app's data directory cannot be used: ";
+        assert!(said.starts_with(sentence), "{said}");
+        assert!(said.len() > sentence.len(), "the system's reason: {said}");
+        assert!(!said.contains(&*dir.path().to_string_lossy()), "{said}");
+        assert_eq!(tasks(), before, "a task was left running");
+    }
+}
+
+/// A check-in that hands out job 1, holds the first answer to a check-in that
+/// names it until it has ended, and then answers `cancelled` with job 2.
+struct LateCancel {
+    calls: AtomicUsize,
+    held: AtomicBool,
+    host: Arc<FakeHost>,
+    size: u64,
+}
+
+impl CheckInCall for LateCancel {
+    fn check_in<'a>(&'a self, body: &'a CheckIn) -> CheckInFuture<'a> {
+        Box::pin(async move {
+            let job = |id| serde_json::from_value(job_json(id, self.size, small_webp())).unwrap();
+            let answer = |cancelled, job| CheckInAnswer {
+                name: NAME.into(),
+                cancelled,
+                job,
+            };
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                let mut first: Job = job(1);
+                first.settings = slow_webp();
+                return Ok(answer(false, Some(first)));
+            }
+            let names_the_first = body
+                .job
+                .as_ref()
+                .is_some_and(|j| j.id == Uuid::from_u128(1));
+            if names_the_first && !self.held.swap(true, Ordering::SeqCst) {
+                self.host.ended.notified().await;
+                return Ok(answer(true, Some(job(2))));
+            }
+            Ok(answer(false, None))
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_cancel_spares_the_next_job() {
+    let w = world().await;
+    let size = w.serve(&w.pics.photo(3000, 2000)).await;
+    let fake = Arc::new(LateCancel {
+        calls: AtomicUsize::new(0),
+        held: AtomicBool::new(false),
+        host: w.host.clone(),
+        size,
+    });
+    let h = w.start_checking_in(Some(fake.clone()));
+    let s = until(&h, Duration::from_secs(60), "both jobs ended", |s| {
+        s.recent.len() >= 2
+    })
+    .await;
+    h.stop().await;
+    assert!(fake.held.load(Ordering::SeqCst), "no check-in named job 1");
+    let results: Vec<&str> = s.recent.iter().map(|f| f.result.as_str()).collect();
+    assert_eq!(results, ["done", "done"], "{:?}", s.recent);
+    let done: Vec<Uuid> = w.job_requests("done").await.iter().map(job_of).collect();
+    assert_eq!(done, [Uuid::from_u128(1), Uuid::from_u128(2)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_handle_ends_the_job() {
+    let w = world().await;
+    let size = w.serve(&w.pics.photo(6000, 4000)).await;
+    w.check_ins(move |n, _| {
+        if n == 0 {
+            answer(Some(job_json(1, size, endless_avif())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let h = w.start();
+    w.until_encoding(Duration::from_secs(20)).await;
+    drop(h);
+    let started = Instant::now();
+    while w.encoding() || !w.work_files().is_empty() || w.host.awake().len() < 2 {
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the job goes on after the drop: {:?}",
+            w.work_files()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(w.reports().await.is_empty(), "{:?}", w.reports().await);
+    assert_eq!(w.host.awake(), [true, false]);
+}
+
+/// Answers each check-in, by its number from 0, with what the script says.
+struct Scripted {
+    calls: AtomicUsize,
+    script: Box<dyn Fn(usize) -> CheckInAnswer + Send + Sync>,
+}
+
+impl CheckInCall for Scripted {
+    fn check_in<'a>(&'a self, _body: &'a CheckIn) -> CheckInFuture<'a> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        let answer = (self.script)(n);
+        Box::pin(async move { Ok(answer) })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_hourly_sweep_keeps_the_original_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let originals = dir.path().join("originals");
+    std::fs::create_dir_all(&originals).unwrap();
+    let (old, held) = (Uuid::from_u128(50), Uuid::from_u128(60));
+    std::fs::write(originals.join(old.to_string()), vec![0u8; 1000]).unwrap();
+    std::fs::write(originals.join(held.to_string()), vec![0u8; 2000]).unwrap();
+    // A video job on `held`: it fails at once, and its `fail` goes to an
+    // address that cannot hold a route, so it fails at once too, with no
+    // socket, and is tried again for as long as the job is in hand.
+    let video = Job {
+        id: Uuid::from_u128(1),
+        kind: Kind::Video,
+        recipe_name: "web".into(),
+        settings: json!({}),
+        asset: Asset {
+            id: Uuid::from_u128(7),
+            name: "a.mov".into(),
+            size: 2000,
+            content_type: "video/quicktime".into(),
+            object_id: held,
+        },
+    };
+    let fake = Arc::new(Scripted {
+        calls: AtomicUsize::new(0),
+        script: Box::new(move |n| CheckInAnswer {
+            name: NAME.into(),
+            cancelled: false,
+            job: (n == 0).then(|| video.clone()),
+        }),
+    });
+    let h = Engine::start_with(
+        config_at("data:,nowhere", dir.path()),
+        Arc::new(FakeHost::default()),
+        Tuning {
+            waits: Waits::default(),
+            check_in: Some(fake),
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(10), "the video in hand", |s| {
+        s.job.is_some()
+    })
+    .await;
+    assert_eq!(s.cache_bytes, 3000, "the sweep at start keeps what is new");
+
+    let eight_days_ago = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    for object in [old, held] {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(originals.join(object.to_string()))
+            .unwrap();
+        file.set_modified(eight_days_ago).unwrap();
+    }
+    tokio::time::sleep(Duration::from_secs(60 * 60 + 1)).await;
+
+    let s = h.status().borrow().clone();
+    assert!(
+        !originals.join(old.to_string()).exists(),
+        "the old original stays"
+    );
+    assert!(
+        originals.join(held.to_string()).exists(),
+        "the original in use went"
+    );
+    assert_eq!(s.cache_bytes, 2000);
+    assert!(s.job.is_some(), "the job in hand ended");
     h.stop().await;
 }
