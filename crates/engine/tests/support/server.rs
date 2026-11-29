@@ -163,7 +163,11 @@ impl Server {
     /// A call that must answer `want`; the answer's body.
     async fn ok(&self, want: u16, method: Method, path: &str, body: Option<Value>) -> Value {
         let (status, answer) = self.send(method.clone(), path, body).await;
-        assert_eq!(status, want, "{method} {path}: {answer}");
+        assert_eq!(
+            status, want,
+            "{method} {path}: the error is {}",
+            answer["error"]
+        );
         answer
     }
 

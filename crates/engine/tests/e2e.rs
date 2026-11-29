@@ -135,7 +135,10 @@ async fn pairs_and_makes_an_image_variant() {
     let seen = seen.expect("the transcoder to be ONLINE");
     assert_eq!(seen["appVersion"], engine::VERSION);
     assert_eq!(seen["waiting"], 0);
-    assert!(seen["job"].is_null(), "a job is still running");
+    assert!(
+        seen.get("job").is_some_and(|job| job.is_null()),
+        "a job is still running, or the answer has no job field"
+    );
 
     // A second press finds nothing missing; the spent code is refused.
     assert_eq!(server.press(&root, &transcoder).await, 0);

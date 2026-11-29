@@ -45,14 +45,27 @@ LK_E2E_SQL="$seeds/transcoder.sql" \
   "$services/scripts/e2e-server.sh" > "$log" 2>&1 &
 server=$!
 
+# One SIGTERM, then up to 60 seconds for the server to end. Never SIGKILL: the
+# server's script drops its throwaway database on SIGTERM, and a kill would
+# leave the database behind. A server that does not end fails the run.
+stuck=0
 stop() {
   trap - EXIT
   if kill -0 "$server" 2>/dev/null; then
     kill -TERM "$server" 2>/dev/null || true
+    for _ in $(seq 1 120); do
+      kill -0 "$server" 2>/dev/null || break
+      sleep 0.5
+    done
   fi
-  wait "$server" 2>/dev/null || true
+  if kill -0 "$server" 2>/dev/null; then
+    echo "the server did not end within 60 seconds of SIGTERM; it was not killed, because a kill would leave its database behind. Its log is $log; end it by hand (pid $server)" >&2
+    stuck=1
+  else
+    wait "$server" 2>/dev/null || true
+  fi
 }
-trap stop EXIT
+trap 'stop; [ "$stuck" = 0 ] || exit 1' EXIT
 trap 'exit 130' INT TERM
 
 echo "waiting for the server (the first run builds it)"
@@ -78,4 +91,7 @@ status=0
 LK_E2E_API="http://127.0.0.1:$api_port" \
 LK_E2E_LOG="$log" \
   cargo test -p lk-transcoder-engine --test e2e -- --ignored --nocapture || status=$?
+stop
+trap - EXIT
+[ "$stuck" = 0 ] || exit 1
 exit "$status"
