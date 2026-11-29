@@ -4,19 +4,17 @@
 @import '@fontsource-variable/nunito/wght-italic.css';
 @import '@fontsource-variable/playfair-display/wght.css';
 @import '@fontsource-variable/playfair-display/wght-italic.css';
-@import '@fontsource-variable/lexend/wght.css';
 
 /*
  * Type: Nunito for everything that is read or pressed, headings included, in
  * whatever weight the place asks for (200 to 1000). Playfair Display is the
  * display face, kept for the rare line that matters most (400 to 900); no
- * heading takes it unless a screen asks. Lexend is for the name in the logo
- * and nothing else.
+ * heading takes it unless a screen asks. The name in the logo is a drawing,
+ * not type.
  */
 @theme {
 	--font-sans: 'Nunito Variable', ui-sans-serif, system-ui, sans-serif;
 	--font-display: 'Playfair Display Variable', ui-serif, Georgia, serif;
-	--font-logo: 'Lexend Variable', ui-sans-serif, system-ui, sans-serif;
 }
 
 /*
@@ -63,7 +61,6 @@
 	--color-coral: light-dark(#ff6663, #ff6663);
 	--color-sun-hot: light-dark(#fff2a8, #fff2a8);
 	--color-sun-glow: light-dark(#ffb300, #ffb300);
-	--color-sun-warm: light-dark(#ff7a00, #ff7a00);
 	--color-main: light-dark(#00ff80, #00ff80);
 	--color-main-soft: light-dark(#b8ffd9, #063d24);
 	--color-main-ink: light-dark(#006b3a, #00ff80);

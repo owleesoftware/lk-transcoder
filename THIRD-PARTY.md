@@ -2,7 +2,7 @@
 
 The Windows installer carries, besides the app itself:
 
-- three typefaces, embedded in the app's page (below);
+- two typefaces, embedded in the app's page (below);
 - the Rust crates compiled into the app and the npm packages bundled into its
   page, each under its own licence.
 
@@ -75,7 +75,7 @@ that tool.
 
 ## The typefaces
 
-The page embeds three typefaces, bundled from the `@fontsource-variable`
+The page embeds two typefaces, bundled from the `@fontsource-variable`
 npm packages at version 5.3.0 (source: https://github.com/fontsource/font-files),
 so that no request leaves the app for a font. Each is under the SIL Open Font
 License, version 1.1; its licence text, with its copyright line, is
@@ -85,7 +85,6 @@ License, version 1.1; its licence text, with its copyright line, is
 - Playfair Display (`playfair-display.txt`), from
   https://github.com/clauseggers/Playfair-Display, with the Reserved Font
   Name "Playfair Display"
-- Lexend (`lexend.txt`), from https://github.com/googlefonts/lexend
 
 ## This app
 
