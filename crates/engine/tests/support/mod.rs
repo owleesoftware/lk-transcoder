@@ -1,7 +1,8 @@
 //! Pictures for the image tests, made with `vips` in a temporary directory.
 //! Nothing is downloaded: the kept files are `tests/fixtures/animated.webp`
 //! and `tests/fixtures/hevc.heic`. The tools are those of `LK_TRANSCODER_TOOLS`
-//! when it is set (the bundled ones, on Windows), else those on the path.
+//! when it is set (the pinned Windows builds the workflows fetch), else those
+//! on the path.
 
 #![allow(dead_code)]
 
@@ -336,7 +337,7 @@ impl Pictures {
     }
 
     /// A copy of the HEIF image compressed with HEVC (not AVIF), 64 by 48,
-    /// kept under `tests/fixtures/`: the bundled Windows libvips has no HEVC
+    /// kept under `tests/fixtures/`: the pinned Windows libvips has no HEVC
     /// encoder to make one.
     pub fn heic(&self) -> PathBuf {
         let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hevc.heic");

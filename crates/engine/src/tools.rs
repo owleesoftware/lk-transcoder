@@ -1,5 +1,6 @@
-//! The bundled tools, run as child processes with a list of arguments and never
-//! through a shell.
+//! The tools (FFmpeg and libvips, the pinned Windows builds the app fetches, or
+//! copies of one's own), run as child processes with a list of arguments and
+//! never through a shell.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

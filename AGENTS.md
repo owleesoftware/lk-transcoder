@@ -42,8 +42,10 @@ noise, made with `vips` and `img2webp`) and `hevc.heic` (64 by 48 of
 Gaussian noise, made with `vips gaussnoise`, `bandjoin`, `cast` and
 `copy ...[compression=hevc,strip]`, because the pinned Windows libvips has
 no HEVC encoder). Every test is written to run on a Mac and on Windows
-(Windows is proven by the `check` workflow, below), and none reaches the
-network. Where a test needs the system, it asks in a way of each: the
+(Windows is proven by the `check` workflow, below). None reaches the
+network but the ignored `fetches_the_pinned_tools_for_real`
+(`crates/engine/tests/toolbox.rs`), the app's real download of the pinned
+tools, which the `check` workflow runs on Windows. Where a test needs the system, it asks in a way of each: the
 children of the test process come from `ps` on Unix and from
 `Win32_Process` through PowerShell on Windows (`children` in
 `crates/engine/tests/support/mod.rs`), and the test of a tool's large output

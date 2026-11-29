@@ -3,12 +3,12 @@
 //! unless a helper says otherwise. Each is checked with `ffprobe` before it
 //! is handed out, so a clip that is not what its name says fails here and not
 //! in the test. The tools are those of `LK_TRANSCODER_TOOLS` when it is set
-//! (the bundled ones, on Windows), else those on the path.
+//! (the pinned Windows builds the workflows fetch), else those on the path.
 //!
 //! The encoders are `libx264`, `libx265`, FFmpeg's own `aac`, `opus` and
 //! `mjpeg`; the filters `testsrc2`, `sine`, `setparams`, `setfield`, `format`
 //! and `concat`; the muxers `mp4`, `mov`, `matroska` and `image2`. Every one is
-//! in the Homebrew build and in the bundled Windows "essentials" build. No
+//! in the Homebrew build and in the pinned Windows "essentials" build. No
 //! filter or option is given a file's path.
 
 #![allow(dead_code)]
