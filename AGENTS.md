@@ -86,14 +86,27 @@ Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: nine commands (`view`, `connect`, `set_paused`,
-  `set_force_software`, `set_limits`, `clear_cache`, `disconnect`, `quit`,
-  `keep_working`), the update's two
-  (`update_check`, `update_install`, from `src-tauri/src/update.rs`), the
-  events `view` and `close-asked`, and the window's close. Each command has
-  its own permission (`src-tauri/build.rs`); `capabilities/default.json`
-  grants those and the listening to events, nothing else (none of the
-  updater plugin's own commands: the update is asked from the back end).
+  the thin layer: ten commands (`view`, `connect`, `set_paused`,
+  `set_force_software`, `set_limits`, `show_licences`, `clear_cache`,
+  `disconnect`, `quit`, `keep_working`), the update's two
+  (`update_check`, `update_install`, from `src-tauri/src/update.rs`), twelve
+  in all, the events `view` and `close-asked`, and the window's close.
+  Each command has its own permission (`src-tauri/build.rs`);
+  `capabilities/default.json` grants those and the listening to events,
+  nothing else (none of the updater plugin's own commands: the update is
+  asked from the back end).
+- `show_licences` (`src-tauri/src/licences.rs`) opens the installed
+  `licences` folder in the file manager: the resource directory's
+  `licences`, simplified with `dunce` as the tools' path is, never a path
+  from the page (the command takes no argument, so its permission
+  `allow-show-licences` reaches that folder only). It starts
+  `%SystemRoot%\explorer.exe` with the folder as its one argument through
+  `std::process::Command` (no crate or plugin added; `open` on a Mac and
+  `xdg-open` elsewhere, for development), behind the `Opener` trait that
+  its tests replace; Explorer answers 1 even when it opened the folder, so
+  only a failure to start it counts. A folder that is not there, or a file
+  manager that cannot be started, is the error `licences`, and Settings
+  then says "The folder could not be opened." under the button.
 - One copy of the app runs at a time: `tauri-plugin-single-instance` makes a
   second launch bring the first window to the front and end. Behind it,
   `Engine::start` takes an exclusive lock of the system on
@@ -131,6 +144,10 @@ Tests that run no encode take nothing.
   `src/lib/backend.ts` is the only module that imports `@tauri-apps/api`.
 - Every word and sentence is in `src/lib/text.ts`; sizes are in decimal
   units.
+- Settings ends with the version and the app's notices: the copyright line
+  ("Copyright (C) 2026 Owlee Software Ltd"), that it is free software under
+  the GPL, version 3 or later, with no warranty, and where the licences are,
+  with the button "Show licences" (`show_licences`, above).
 - The theme is copied from the web client by hand, to keep in step by hand:
   `src/app.css` is its `src/app.css` (comments about the web client's own
   files taken out, and its `choice` utility, unused here, whose `data:` image
@@ -455,7 +472,10 @@ goes however the job ends. A job of a kind the app does not know is still
   three run even when a step before them failed, so one run shows both).
   `installer`: the NSIS installer built as the release builds it, but with
   `bundle.createUpdaterArtifacts` set to false on the command line (no
-  signing key, so the placeholder key does not matter), uploaded as the
+  signing key, so the placeholder key does not matter), installed silently
+  on the runner (`/S` and `/D=`, which starts no app) to list the installed
+  `licences` folder's top two levels and fail when a file it must hold is
+  missing, uploaded as the
   workflow artifact `installer`, kept 7 days. To install a pull request's
   build: `gh run download <run id> --repo owleesoftware/lk-transcoder
   --name installer`, then run the `-setup.exe` it holds. And
@@ -483,6 +503,20 @@ goes however the job ends. A job of a kind the app does not know is still
   it until a higher one is out.
 - The installer is not code-signed: Windows SmartScreen asks once
   ("Run anyway").
+- The installer's metadata (`bundle` in `tauri.conf.json`): `publisher`
+  "Owlee Software Ltd" (NSIS's manufacturer: the uninstall entry's
+  publisher and the registry key `Software\Owlee Software Ltd\Lightkeeper
+  Transcoder`, which keeps the install folder for the next installer),
+  `copyright` (the installer's branding text and its file's
+  `LegalCopyright`), `license` and `licenseFile` (`../LICENSE`, shown as a
+  licence page by an installer run by hand). Tauri's NSIS template skips
+  that page, as it skips the welcome page, in passive mode
+  (`SkipIfPassive`), and the updater runs the installer with `/P`, so an
+  update still installs without a click. The context compiled into the app
+  keeps neither `publisher` nor `copyright` (tauri-utils writes `None` for
+  them), so `builder_builds_its_context` reads the four from the file. The
+  workspace's `Cargo.toml` (`authors`, inherited by both crates) and
+  `package.json` (`author`) name Owlee Software Ltd too.
 
 ## End-to-end test
 

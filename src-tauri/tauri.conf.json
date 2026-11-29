@@ -29,6 +29,10 @@
     "active": true,
     "targets": ["nsis"],
     "createUpdaterArtifacts": true,
+    "publisher": "Owlee Software Ltd",
+    "copyright": "Copyright (C) 2026 Owlee Software Ltd",
+    "license": "GPL-3.0-or-later",
+    "licenseFile": "../LICENSE",
     "resources": {
       "tools/ffmpeg/": "tools/ffmpeg/",
       "tools/vips/": "tools/vips/",

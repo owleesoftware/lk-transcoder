@@ -56,6 +56,10 @@ function fake(
 			calls.push('setLimits');
 			return true;
 		},
+		showLicences: async () => {
+			calls.push('showLicences');
+			return true;
+		},
 		clearCache: async () => {
 			calls.push('clearCache');
 			return 0;

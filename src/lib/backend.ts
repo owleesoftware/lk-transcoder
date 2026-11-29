@@ -36,6 +36,14 @@ export const backend: Backend = {
 			return false;
 		}
 	},
+	showLicences: async () => {
+		try {
+			await invoke('show_licences');
+			return true;
+		} catch {
+			return false;
+		}
+	},
 	clearCache: () => invoke<number>('clear_cache'),
 	disconnect: () => invoke('disconnect'),
 	quit: () => invoke('quit'),

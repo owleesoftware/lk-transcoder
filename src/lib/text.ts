@@ -59,7 +59,9 @@ export const text = {
 		clearing: 'Clearing…',
 		version: (version: string) => `Version ${version}`,
 		licence:
-			'This app is free software under the GNU General Public License, version 3 or later. The licences of the bundled FFmpeg and libvips, and where their source is, are in the licences folder beside the app.',
+			'Copyright (C) 2026 Owlee Software Ltd. This app is free software: you may share and change it under the GNU General Public License, version 3 or later. It comes with no warranty. The licence, and those of FFmpeg, libvips and the other parts it includes, are in the licences folder.',
+		showLicences: 'Show licences',
+		licencesFailed: 'The folder could not be opened.',
 		disconnect: 'Disconnect',
 		disconnecting: 'Disconnecting…',
 		disconnectHint: "Forgets this PC's key. To use it again, get a new code under Queue."

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-show-licences"
+description = "Enables the show_licences command without any pre-configured scope."
+commands.allow = ["show_licences"]
+
+[[permission]]
+identifier = "deny-show-licences"
+description = "Denies the show_licences command without any pre-configured scope."
+commands.deny = ["show_licences"]
