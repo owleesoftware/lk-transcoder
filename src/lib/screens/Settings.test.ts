@@ -50,7 +50,7 @@ const LABELS = [
 /** Each number field of Limits, with its label and its line under it. */
 function limitFields(body: string) {
 	const inputs = [...body.matchAll(/<input[^>]*>/g)].map((m) => m[0]);
-	return inputs.filter((i) => i.includes('type="number"'));
+	return inputs.filter((i) => /id="limit-/.test(i));
 }
 
 /** The app showing a view of work with this status. */
@@ -113,6 +113,13 @@ describe('settings_screen_words', () => {
 		expect(body).not.toContain('No GPU encoder found.');
 	});
 
+	test('a GPU given up says no count the app does not have', () => {
+		const body = page(appWith(fake(true).backend, { ...status, gpu: 'QSV', gpuGivenUp: true }));
+		expect(body).toContain('QSV found on this PC');
+		expect(body).not.toContain('failed');
+		expect(body).not.toContain('times in a row');
+	});
+
 	test('the switch is named and says its state', () => {
 		for (const on of [false, true]) {
 			const button = theSwitch(page(appWith(fake(true).backend, { ...status, forceSoftware: on })));
@@ -168,7 +175,9 @@ describe('settings_screen_limits', () => {
 		LABELS.forEach((label, n) => {
 			const id = fields[n].match(/id="([^"]+)"/)![1];
 			expect(body).toContain(`<label for="${id}" class="block text-base font-bold">${label}</label>`);
+			expect(fields[n]).toContain('type="text"');
 			expect(fields[n]).toContain('inputmode="numeric"');
+			expect(fields[n]).toContain('autocomplete="off"');
 			// The line under it is in the page, empty, before anything is said.
 			const described = fields[n].match(/aria-describedby="([^"]+)"/)![1].split(' ');
 			const line = new RegExp(`<p id="${id}-error"[^>]*role="alert"[^>]*>\\s*</p>`);

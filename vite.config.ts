@@ -47,7 +47,27 @@ export default defineConfig({
 	// Tauri opens this address in its window (devUrl in src-tauri/tauri.conf.json).
 	server: { host: 'localhost', port: 1420, strictPort: true },
 	test: {
-		include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
-		environment: 'node'
+		projects: [
+			{
+				extends: true,
+				test: {
+					name: 'node',
+					include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+					exclude: ['src/**/*.dom.test.ts'],
+					environment: 'node'
+				}
+			},
+			{
+				// Components mounted in a document, typed into as a person types:
+				// Svelte's browser build, in jsdom.
+				extends: true,
+				resolve: { conditions: ['browser'] },
+				test: {
+					name: 'dom',
+					include: ['src/**/*.dom.test.ts'],
+					environment: 'jsdom'
+				}
+			}
+		]
 	}
 });

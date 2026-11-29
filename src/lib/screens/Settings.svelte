@@ -1,20 +1,11 @@
 <script lang="ts">
-	import { LIMIT_KEYS, MAX_LIMIT, type AppState, type LimitKey, type Status } from '$lib/app.svelte';
+	import { LIMIT_KEYS, type AppState, type LimitKey, type Status } from '$lib/app.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import Field from '$lib/components/Field.svelte';
 	import Toggle from '$lib/components/Toggle.svelte';
 	import { bytes, text } from '$lib/text';
 
 	let { app, status, version }: { app: AppState; status: Status; version: string } = $props();
-
-	/**
-	 * What a number field holds as typed. Where the browser cannot read it as a
-	 * number it answers '' for its value, as for an empty field: it is kept as
-	 * text that is no number, so that it is refused and not taken for "no limit".
-	 */
-	function typed(input: HTMLInputElement): string {
-		return input.validity.badInput ? '-' : input.value;
-	}
 
 	function onkeydown(key: LimitKey, event: KeyboardEvent) {
 		if (event.key === 'Enter') void app.commitLimit(key);
@@ -28,8 +19,8 @@
 			{status.lookingForGpu
 				? text.settings.lookingForGpu
 				: status.gpu
-					? status.gpuGivenUp
-						? text.settings.gpuGivenUp(status.gpu, status.limits.gpuFailures ?? 0)
+					? status.gpuGivenUp && status.limits.gpuFailures
+						? text.settings.gpuGivenUp(status.gpu, status.limits.gpuFailures)
 						: text.settings.gpuFound(status.gpu)
 					: text.settings.noGpu}
 		</p>
@@ -57,16 +48,14 @@
 				<Field
 					id="limit-{key}"
 					label={text.settings.limitLabels[key]}
-					type="number"
+					type="text"
 					inputmode="numeric"
-					min="1"
-					max={MAX_LIMIT}
-					step="1"
+					autocomplete="off"
 					placeholder={text.settings.noLimit}
 					value={app.limitText(key)}
 					status={app.limitMessage(key) ? 'error' : undefined}
 					aria-describedby="limit-{key}-error limits-hint"
-					oninput={(event) => app.editLimit(key, typed(event.currentTarget))}
+					oninput={(event) => app.editLimit(key, event.currentTarget.value)}
 					onblur={() => app.commitLimit(key)}
 					onkeydown={(event) => onkeydown(key, event)}
 				/>
