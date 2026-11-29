@@ -89,7 +89,7 @@ jobs:
           args: -- --locked
           tagName: ${{ github.ref_name }}
           releaseName: Lightkeeper Transcoder ${{ github.ref_name }}
-          releaseBody: The Windows installer of Lightkeeper Transcoder ${{ github.ref_name }}. Installed apps update to it at startup.
+          releaseBody: The Windows installer of Lightkeeper Transcoder ${{ github.ref_name }}. Installed apps update to it at startup. On first start the app downloads FFmpeg and libvips from their makers (about 130 MB).
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true

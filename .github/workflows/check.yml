@@ -82,27 +82,29 @@ jobs:
         run: cargo test -p lk-transcoder-engine --test image --locked --no-fail-fast
 
       # The tests ignored elsewhere, each a step of its own so that a failure
-      # names itself. The app's own download of the pinned tools, from their
-      # makers' addresses, checked, unpacked and run:
+      # names itself, and each failing unless exactly that one test ran and
+      # passed (scripts/exactly-one.sh: a name that matches nothing would
+      # pass with no test run). The app's own download of the pinned tools,
+      # from their makers' addresses, checked, unpacked and run:
       - name: The real download of the pinned tools
         if: ${{ !cancelled() }}
-        run: cargo test -p lk-transcoder-engine --locked --test toolbox -- --ignored --exact fetches_the_pinned_tools_for_real
+        run: bash scripts/exactly-one.sh cargo test -p lk-transcoder-engine --locked --test toolbox -- --ignored --exact fetches_the_pinned_tools_for_real
 
       # The same download through the app's gate, as a first start meets it:
       # the real toolbox and the system's host, from missing to ready.
       - name: The real download through the app
         if: ${{ !cancelled() }}
-        run: cargo test -p lk-transcoder --locked --test app -- --ignored --exact the_app_downloads_the_pinned_tools_for_real
+        run: bash scripts/exactly-one.sh cargo test -p lk-transcoder --locked --test app -- --ignored --exact the_app_downloads_the_pinned_tools_for_real
 
       # The Windows Credential Manager, each test under a service name of its
       # own, its entry removed however it ends.
       - name: The Credential Manager through the store
         if: ${{ !cancelled() }}
-        run: cargo test -p lk-transcoder --locked --lib -- --ignored --exact store::tests::keyring_round_trip
+        run: bash scripts/exactly-one.sh cargo test -p lk-transcoder --locked --lib -- --ignored --exact store::tests::keyring_round_trip
 
       - name: The Credential Manager through the app
         if: ${{ !cancelled() }}
-        run: cargo test -p lk-transcoder --locked --test app -- --ignored --exact keyring_through_the_app
+        run: bash scripts/exactly-one.sh cargo test -p lk-transcoder --locked --test app -- --ignored --exact keyring_through_the_app
 
       # The front end's checks are seen even when a cargo step failed, so one
       # run shows both.

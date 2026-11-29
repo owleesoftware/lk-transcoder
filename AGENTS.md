@@ -43,9 +43,16 @@ Gaussian noise, made with `vips gaussnoise`, `bandjoin`, `cast` and
 `copy ...[compression=hevc,strip]`, because the pinned Windows libvips has
 no HEVC encoder). Every test is written to run on a Mac and on Windows
 (Windows is proven by the `check` workflow, below). None reaches the
-network but the ignored `fetches_the_pinned_tools_for_real`
-(`crates/engine/tests/toolbox.rs`), the app's real download of the pinned
-tools, which the `check` workflow runs on Windows. Where a test needs the system, it asks in a way of each: the
+network but two ignored ones, which the `check` workflow runs on Windows:
+`fetches_the_pinned_tools_for_real` (`crates/engine/tests/toolbox.rs`), the
+toolbox's real download of the pinned tools, and
+`the_app_downloads_the_pinned_tools_for_real` (`src-tauri/tests/app.rs`), the
+same through the app's gate (the real toolbox and the system's host, from
+`missing` to `ready`, with no key: Connect is next). The toolbox's tests
+that count requests give a download 30 seconds without a byte (`pacing`),
+which also bounds the wait for an answer's headers, so that a loaded runner
+never makes a slow answer another try; only those about a stall take 300
+milliseconds (`stalls`). Where a test needs the system, it asks in a way of each: the
 children of the test process come from `ps` on Unix and from
 `Win32_Process` through PowerShell on Windows (`children` in
 `crates/engine/tests/support/mod.rs`), and the test of a tool's large output
@@ -123,6 +130,12 @@ Tests that run no encode take nothing.
 - Closing with a job in hand raises a question; a second close within 3
   seconds of an unanswered question does nothing, a later one quits
   (`on_close` in `lib.rs`), so a broken page never traps the user.
+- `App::quit` cancels before it waits: the download and the probe of the
+  tools (`closing`) and the engine (`Handle::ask_to_stop`); then it takes
+  `lifecycle` and stops the engine and waits for it, as in the ordinary case.
+  The last resort is `QUIT_LIMIT`, 10 seconds: after it the quit returns and
+  the app ends whatever still holds `lifecycle`, so no wait can trap the
+  window (`quit_returns_while_something_never_lets_go`).
 - Two tests use the real credential store, each under a service name of its
   own (never the app's), and remove their entry however they end. They are
   ignored; a person runs them by hand:
@@ -156,16 +169,36 @@ Tests that run no encode take nothing.
   Connect or Work), `pins`, `ffmpegDir`, `vipsDir` and `downloadFailed` (a
   download asked for with working tools in place failed, and those are still
   used). Two things differ from the plan's type: `missing.reason` is a word
-  (`file`, `tool`, `encoder`, or `null` when the download is simply not
-  there) with `name` beside it (the file's name, the tool or the encoder),
-  and `failed.reason` may also be `busy` (another copy of the app holds the
-  data folder). A folder that is not a whole path is refused with the word
+  (`file`, `tool`, `encoder`, `removed`, or `null` when the download is
+  simply not there) with `name` beside it (the file's name, the tool or the
+  encoder), and `failed.reason` may also be `busy` (another copy of the app
+  holds the data folder) or `refused` (with `name`, the pin whose address
+  the server refused). `removed` is a file of the download gone at the look
+  right after a download that went well: "<file> was removed after the
+  download, perhaps by an antivirus program. Allow it there, or use a copy
+  of your own." (a start that finds a file gone says only that the download
+  is not there). `refused` is "<name> could not be downloaded from its
+  maker's address. Use a copy of your own, or look for a newer version of
+  this app." With both tools set to folders of one's own the Tools screen
+  says nothing of a download and has no Download button; while it is
+  `checking` with a folder of one's own set, the folder fields are shown
+  (a change cancels the probe). A folder that is not a whole path is refused with the word
   `folder`, which the page says as "Enter the whole path of a folder, or
   leave it empty." While a job is in hand, `fetch_tools` and
   `set_tools_dirs` answer `job` and change nothing, and Settings disables
   them. Neither stops the engine while a check-in is out: the engine's
   `stop_if_idle` waits for its answer (sending none meanwhile), and when it
-  brings a job, the job goes on and the command answers `job` too.
+  brings a job, the job goes on and the command answers `job` too. Every way
+  out of the engine's loop answers a `stop_if_idle` that waits: a check-in
+  refused its key ends the loop (`true`, the status `unauthorized`), and the
+  command then forgets the key and shows Connect with the notice
+  `unauthorized`, which stays when the gate goes on with no key. A command of
+  the page that fails as a command (a refused permission, a broken bridge)
+  is never swallowed: `fetch_tools` and `cancel_fetch_tools` then show "The
+  download failed. Check the connection and try again." on the Tools screen
+  and "The download failed. The copies already here are still used." in
+  Settings, and the folder picker "The setting could not be saved. Try
+  again.".
   `downloadFailed` is cleared by any look that finds the tools passing
   (the fallback after a failed download sets it again) and by a change of
   folders.
@@ -417,7 +450,10 @@ goes however the job ends. A job of a kind the app does not know is still
   first 12 hex digits of the SHA-256 of `tools.lock.json` as compiled in, so
   new pins are a new folder), with `ready.json` written last. A download
   sends no credential and its `User-Agent` is `lk-transcoder/<version>`; it
-  is given up when no byte arrives for 60 seconds and tried three times. An
+  is given up when no byte arrives for 60 seconds and tried three times; a
+  refusal by the server (a 4xx) is `FetchError::Refused`, naming the pin,
+  and a 404 or a 410 is asked once, while a 5xx, a stall and a refused
+  connection are `Unreachable` after three tries. An
   archive whose SHA-256 differs is deleted and never unpacked; unpacking
   writes only the files the lock names (a path that leaves the folder, is
   absolute or has a name Windows reserves refuses the archive), into
@@ -571,11 +607,16 @@ goes however the job ends. A job of a kind the app does not know is still
   tools fetched into `target/tools` and checked, `cargo fmt --check`, clippy
   and `cargo test --workspace` with `--locked` and `LK_TRANSCODER_TOOLS` set
   to `target\tools`, the image tests once more with that path prefixed with
-  `\\?\`, then the tests ignored elsewhere, each a step of its own: the
-  app's real download of the pinned tools
+  `\\?\`, then the tests ignored elsewhere, each a step of its own that
+  fails unless exactly that one test ran and passed
+  (`scripts/exactly-one.sh`, which reads cargo's `test result:` lines): the
+  toolbox's real download of the pinned tools
   (`cargo test -p lk-transcoder-engine --test toolbox -- --ignored
   --exact fetches_the_pinned_tools_for_real`: downloaded from the makers, checked,
-  unpacked and run) and the two of the Credential Manager (above); then
+  unpacked and run), the same through the app
+  (`cargo test -p lk-transcoder --test app -- --ignored --exact
+  the_app_downloads_the_pinned_tools_for_real`) and the two of the
+  Credential Manager (above); then
   `bun run check`, `bun run test` (all of these run even when a step before
   them failed, so one run shows them all). `installer`: the NSIS installer
   built as the release builds it, but with `bundle.createUpdaterArtifacts`
@@ -592,25 +633,34 @@ goes however the job ends. A job of a kind the app does not know is still
   rectangle on the screen, frame and title bar included) as
   `screens/first-start.png` (a first start shows the Tools screen, "Two
   tools to download"; a picture of one colour fails, as a runner with no
-  desktop would give); starts the app again and sees that second process
-  end, with exit code 0, while the first stays; closes the window, which
-  ends the app; and uninstalls silently. Each step that fails ends it with
-  a sentence that names it; however it ends, nothing of the app is left
-  running and its data folder is removed. The installed app is a release
+  desktop would give); presses Download through UI Automation
+  (`System.Windows.Automation`: the window's element from its handle, the
+  button found in the WebView2's accessibility tree by its name and control
+  type, and invoked by its Invoke pattern, never at a place on the screen or
+  by keys), waits up to 5 minutes for the pairing screen's heading
+  "Connect this transcoder", saves `screens/after-download.png`, and checks
+  that the data folder holds `tools\<id>\ffmpeg\ffmpeg.exe` (so the
+  `installer` job reaches the makers' addresses too; a button or heading
+  not found prints the accessibility tree); starts the app again and sees
+  that second process end, with exit code 0, while the first stays; closes
+  the window, which ends the app; and uninstalls silently. Each step that
+  fails ends it with a sentence that names it; however it ends, nothing of
+  the app is left running and its data folder (about 245 MB once the tools
+  are in it) is removed. The installed app is a release
   build, so it makes its real update check against the public
   `latest.json` before the Tools screen: while no release exists the
   answer is a 404, which is no answer, and the app goes on. Once a release
   exists with a higher version than the pull request's, the installed
-  build stops at Update required instead: the smoke test still passes (the
-  window appears, and nothing is installed without a click), but its
-  picture shows Update required, not the Tools screen. A pull request that
+  build stops at Update required instead: the smoke test then fails at
+  "Press Download" (there is no such button), its first picture showing
+  Update required, not the Tools screen. A pull request that
   should show the Tools screen then needs its version raised above the
   latest release's. `screens/` is uploaded as the artifact `screens`
   (kept 7 days) even when the smoke test failed. The script is for a
   runner, not a person's PC: it uninstalls the app and deletes its data
   folder. To install a pull request's build: `gh run download <run id>
   --repo owleesoftware/lk-transcoder --name installer`, then run the
-  `-setup.exe` it holds; `--name screens` gives the picture. And
+  `-setup.exe` it holds; `--name screens` gives the pictures. And
   `.github/workflows/release.yml` on a version tag only. A pull request is
   merged only with the `check` workflow green.
 - A release: raise the version in `src-tauri/tauri.conf.json`, in the
@@ -622,7 +672,8 @@ goes however the job ends. A job of a kind the app does not know is still
   and checks the tools into `target/tools`, runs the engine's tests (every
   file under `crates/engine/tests`) with those (`LK_TRANSCODER_TOOLS`),
   then `tauri-apps/tauri-action` builds the installer (no tools in it), signs the update and uploads the installer, its signature and
-  `latest.json` to a draft release. The last step makes the draft public
+  `latest.json` to a draft release, whose body says that on first start the
+  app downloads FFmpeg and libvips from their makers (about 130 MB). The last step makes the draft public
   only once those three are there (`check-release.mjs assets`), so
   "latest" never points at half a release. Every action is pinned to a
   commit, its version in a comment.

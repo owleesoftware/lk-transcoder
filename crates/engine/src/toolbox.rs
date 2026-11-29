@@ -1369,13 +1369,19 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(300)).await;
             std::fs::create_dir(&later).unwrap();
         });
+        // Tries enough for four minutes: the bound below, generous for a
+        // loaded machine, is met only because the cancel ends them.
+        let renames = Renames {
+            tries: 1000,
+            ..Renames::default()
+        };
         let started = std::time::Instant::now();
-        let renamed = rename_with(&Renames::default(), &from, &to, &cancel).await;
+        let renamed = rename_with(&renames, &from, &to, &cancel).await;
         assert!(
             matches!(renamed, Err(RenameFailed::Cancelled)),
             "{renamed:?}"
         );
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(20));
         made.await.unwrap();
         assert!(from.is_dir());
         assert!(!to.exists());

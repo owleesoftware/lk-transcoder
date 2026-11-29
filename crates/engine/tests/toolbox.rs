@@ -41,11 +41,23 @@ fn roomy() -> FakeHost {
     FakeHost { free: u64::MAX }
 }
 
-/// The waits shortened: a try after 5 milliseconds, 300 without a byte ends one.
+/// The waits shortened: a try after 5 milliseconds. The idle limit, which
+/// also bounds the wait for an answer's headers, stays at 30 seconds, so
+/// that a loaded machine never turns a slow answer into another try: the
+/// tests count the requests.
 fn pacing() -> Pacing {
     Pacing {
         retry_unit: Duration::from_millis(5),
+        idle_limit: Duration::from_secs(30),
+    }
+}
+
+/// `pacing`, with 300 milliseconds without a byte ending a try: only for
+/// the tests whose point is a server that stalls.
+fn stalls() -> Pacing {
+    Pacing {
         idle_limit: Duration::from_millis(300),
+        ..pacing()
     }
 }
 
@@ -700,10 +712,7 @@ async fn a_cancelled_download_leaves_nothing() {
             }
         },
         &cancel,
-        &Pacing {
-            idle_limit: Duration::from_secs(30),
-            ..pacing()
-        },
+        &pacing(),
     )
     .await;
     assert_eq!(fetched, Err(FetchError::Cancelled));
@@ -729,7 +738,7 @@ async fn a_cancelled_download_leaves_nothing() {
         VERSION,
         &|so_far, _| seen.lock().unwrap().push(so_far),
         &CancellationToken::new(),
-        &pacing(),
+        &stalls(),
     )
     .await;
     assert!(
@@ -1101,11 +1110,6 @@ async fn the_earlier_copy_is_kept_when_a_rename_fails_twice() {
 /// times and are `Unreachable`.
 #[tokio::test]
 async fn a_refusal_by_the_server_is_told_from_an_unreachable_one() {
-    // Room for the answers' headers on a loaded machine: the counts are the point.
-    let roomy_pacing = Pacing {
-        idle_limit: Duration::from_secs(30),
-        ..pacing()
-    };
     let archive = ffmpeg_zip();
     for (status, tries) in [(404u16, 1usize), (410, 1), (403, 3), (503, 3)] {
         let server = MockServer::start().await;
@@ -1130,7 +1134,7 @@ async fn a_refusal_by_the_server_is_told_from_an_unreachable_one() {
             VERSION,
             &|_, _| {},
             &CancellationToken::new(),
-            &roomy_pacing,
+            &pacing(),
         )
         .await;
         if status < 500 {
@@ -1168,7 +1172,7 @@ async fn a_refusal_by_the_server_is_told_from_an_unreachable_one() {
         VERSION,
         &|_, _| {},
         &CancellationToken::new(),
-        &roomy_pacing,
+        &pacing(),
     )
     .await;
     assert!(
