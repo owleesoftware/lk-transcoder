@@ -2,8 +2,11 @@
 //! anything of Windows alone.
 
 pub mod api;
+pub mod cache;
 pub mod code;
+pub mod download;
 pub mod error;
+pub mod host;
 pub mod image;
 pub mod size;
 pub mod tools;
