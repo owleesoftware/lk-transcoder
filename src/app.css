@@ -15,6 +15,21 @@
 @theme {
 	--font-sans: 'Nunito Variable', ui-sans-serif, system-ui, sans-serif;
 	--font-display: 'Playfair Display Variable', ui-serif, Georgia, serif;
+	/*
+	 * The light beside "online" breathes: its glow swells and settles, in
+	 * the colour of the light itself. This app's own; the web client has no
+	 * such light.
+	 */
+	--animate-glow: glow 2.8s ease-in-out infinite;
+	@keyframes glow {
+		0%,
+		100% {
+			box-shadow: 0 0 0.35rem 0 currentColor;
+		}
+		50% {
+			box-shadow: 0 0 0.95rem 0.2rem currentColor;
+		}
+	}
 }
 
 /*

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Connect in a document: "Get a code in Lightkeeper" pressed with a code typed.
+// Connect in a document: "get a code in lightkeeper" pressed with a code typed.
 
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -36,10 +36,10 @@ describe('connect_screen_lightkeeper_dom', () => {
 		shown = mount(Connect, { target: document.body, props: { app } });
 		flushSync();
 		const buttons = [...document.querySelectorAll('button')];
-		const button = buttons.find((b) => b.textContent?.includes('Get a code in Lightkeeper'))!;
+		const button = buttons.find((b) => b.textContent?.includes('get a code in lightkeeper'))!;
 		expect(button, 'the button is in the page').toBeTruthy();
 		// After Connect in the order of the keyboard.
-		expect(buttons.indexOf(button)).toBeGreaterThan(buttons.findIndex((b) => b.textContent?.trim() === 'Connect'));
+		expect(buttons.indexOf(button)).toBeGreaterThan(buttons.findIndex((b) => b.textContent?.trim() === 'connect'));
 		expect(button.tabIndex).toBe(0);
 		button.click();
 		await tick();

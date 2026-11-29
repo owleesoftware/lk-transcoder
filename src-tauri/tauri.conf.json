@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Lightkeeper Transcoder",
+  "productName": "lightkeeper transcoder",
   "version": "0.1.2",
   "identifier": "software.owlee.lightkeeper.transcoder",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Lightkeeper Transcoder",
+        "title": "lightkeeper transcoder",
         "width": 720,
         "height": 560,
         "minWidth": 480,
@@ -34,6 +34,11 @@
     "license": "GPL-3.0-or-later",
     "resources": {
       "licences/": "licences/"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/hooks.nsh"
+      }
     },
     "icon": [
       "icons/32x32.png",

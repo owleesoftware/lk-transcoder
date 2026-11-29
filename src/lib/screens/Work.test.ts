@@ -51,11 +51,32 @@ describe('work_screen_last_results', () => {
 			...status,
 			recent: [done('a.mp4', 'NVENC'), done('b.mov', 'software'), done('c.jpg')]
 		});
-		expect(body).toContain('Last results');
-		expect(body).toContain('Done (NVENC)');
-		expect(body).toContain('Done (software)');
+		expect(body).toContain('last results');
+		expect(body).toContain('done (NVENC)');
+		expect(body).toContain('done (software)');
 		const image = body.slice(body.indexOf('c.jpg'));
-		expect(image).toMatch(/>\s*Done\s*</);
-		expect(image).not.toContain('Done (');
+		expect(image).toMatch(/>\s*done\s*</);
+		expect(image).not.toContain('done (');
+	});
+});
+
+describe('work_screen_connection', () => {
+	/** The paragraph that says how the connection stands. */
+	const said = (body: string) => /<p[^>]*role="status"[^>]*>([\s\S]*?)<\/p>/.exec(body)![1];
+
+	test.each(['online', 'connecting', 'unreachable'] as const)('%s is said with a light of its own before the words', (connection) => {
+		const line = said(page({ ...status, connection }));
+		const light = /<span[^>]*data-light="([^"]*)"[^>]*>/.exec(line);
+		expect(light?.[1]).toBe(connection);
+		// The light is decoration: the words say it, so a screen reader hears them alone.
+		expect(light![0]).toContain('aria-hidden="true"');
+		expect(line.indexOf('data-light')).toBeLessThan(line.search(/[a-z]{4,}[^<"=]*$/));
+	});
+
+	test('only online glows', () => {
+		const glows = (connection: Status['connection']) => said(page({ ...status, connection })).includes('animate-glow');
+		expect(glows('online')).toBe(true);
+		expect(glows('connecting')).toBe(false);
+		expect(glows('unreachable')).toBe(false);
 	});
 });

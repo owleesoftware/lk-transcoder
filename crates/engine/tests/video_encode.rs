@@ -563,7 +563,7 @@ async fn short_result_is_an_encoder_error() {
     let short = clips.first_seconds(&base, 1);
     let detail = encoder_detail(check(&short, &source, &large, (640, 360)).await);
     assert!(
-        detail.starts_with("The result is not the whole video: ")
+        detail.starts_with("the result is not the whole video: ")
             && detail.contains("1.0")
             && detail.contains("2.0"),
         "{detail}"
@@ -576,17 +576,17 @@ async fn short_result_is_an_encoder_error() {
     let other_size = clips.sized(320, 180);
     let detail = encoder_detail(check(&other_size, &silent_facts, &large, (640, 360)).await);
     assert!(
-        detail.starts_with("The result is not the whole video: ")
+        detail.starts_with("the result is not the whole video: ")
             && detail.contains("320 by 180")
             && detail.contains("640 by 360"),
         "{detail}"
     );
 
     let detail = encoder_detail(check(&clips.audio_only(), &source, &large, (640, 360)).await);
-    assert_eq!(detail, "The result is not the whole video: no video stream");
+    assert_eq!(detail, "the result is not the whole video: no video stream");
 
     let detail = encoder_detail(check(&silent, &source, &large, (640, 360)).await);
-    assert_eq!(detail, "The result is not the whole video: no audio stream");
+    assert_eq!(detail, "the result is not the whole video: no audio stream");
 
     let detail = encoder_detail(
         check(
@@ -599,45 +599,45 @@ async fn short_result_is_an_encoder_error() {
     );
     assert_eq!(
         detail,
-        "The result is not what the recipe asks: h264, not hevc"
+        "the result is not what the recipe asks: h264, not hevc"
     );
 
     let detail =
         encoder_detail(check(&base, &source, &settings(320, 320, Codec::H264), (640, 360)).await);
     assert_eq!(
         detail,
-        "The result is not what the recipe asks: 640 by 360 as displayed, outside 320 by 320"
+        "the result is not what the recipe asks: 640 by 360 as displayed, outside 320 by 320"
     );
 
     let detail = encoder_detail(check(&base, &facts(320, 180, 0), &large, (640, 360)).await);
     assert_eq!(
         detail,
-        "The result is not what the recipe asks: 640 by 360 as displayed, larger than the source's 320 by 180"
+        "the result is not what the recipe asks: 640 by 360 as displayed, larger than the source's 320 by 180"
     );
 
     let detail = encoder_detail(check(&base, &facts(640, 360, 90), &large, (640, 360)).await);
     assert_eq!(
         detail,
-        "The result is not the whole video: turned 0 degrees, not 90"
+        "the result is not the whole video: turned 0 degrees, not 90"
     );
 
     let detail =
         encoder_detail(check(&clips.with_timecode(), &silent_facts, &large, (640, 360)).await);
     assert_eq!(
         detail,
-        "The result is not the whole video: a MOV, not an MP4"
+        "the result is not the whole video: a MOV, not an MP4"
     );
     let detail = encoder_detail(check(&clips.mkv(), &source, &large, (640, 360)).await);
     assert_eq!(
         detail,
-        "The result is not the whole video: not an MP4 (matroska,webm)"
+        "the result is not the whole video: not an MP4 (matroska,webm)"
     );
 
     let unreadable = clips.file("nothing.mp4", b"not a video");
     let detail = encoder_detail(check(&unreadable, &source, &large, (640, 360)).await);
     assert_eq!(
         detail,
-        "The result is not the whole video: it cannot be read"
+        "the result is not the whole video: it cannot be read"
     );
 }
 
@@ -650,7 +650,7 @@ async fn a_cut_source_leaves_nothing() {
     let outcome = make(&clips, &clips.cut_off(), &settings(1920, 1080, Codec::H264)).await;
     match &outcome.result {
         Err(JobError::Encoder(detail)) => assert!(
-            detail.starts_with("The result is not the whole video: "),
+            detail.starts_with("the result is not the whole video: "),
             "{detail}"
         ),
         other => panic!("{other:?}"),

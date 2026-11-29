@@ -9,7 +9,7 @@ use engine::error::JobError;
 use engine::video::{VideoFacts, probe, read_probe};
 use tokio_util::sync::CancellationToken;
 
-const UNREADABLE: &str = "Not a video the app can read";
+const UNREADABLE: &str = "not a video the app can read";
 
 /// What ffprobe answers for a plain clip: H.264 in an MP4 with one AAC stream.
 const PLAIN: &str = r#"{
@@ -151,22 +151,22 @@ fn read_probe_table() {
         );
     }
     // A turn that is not a quarter is refused, named clockwise.
-    assert_eq!(refusal(read_probe(&turned(-45.0))), "Rotation 45 degrees");
-    assert_eq!(refusal(read_probe(&turned(-91.5))), "Rotation 92 degrees");
-    assert_eq!(refusal(read_probe(&turned(45.0))), "Rotation 315 degrees");
+    assert_eq!(refusal(read_probe(&turned(-45.0))), "rotation 45 degrees");
+    assert_eq!(refusal(read_probe(&turned(-91.5))), "rotation 92 degrees");
+    assert_eq!(refusal(read_probe(&turned(45.0))), "rotation 315 degrees");
     let tilted = plain_with(|v| v["streams"][0]["tags"]["rotate"] = "45".into());
-    assert_eq!(refusal(read_probe(&tilted)), "Rotation 45 degrees");
+    assert_eq!(refusal(read_probe(&tilted)), "rotation 45 degrees");
     // In the table's order: after the codec, before Dolby Vision.
     let vp9_tilted = plain_with(|v| {
         v["streams"][0]["codec_name"] = "vp9".into();
         v["streams"][0]["tags"]["rotate"] = "45".into();
     });
-    assert_eq!(refusal(read_probe(&vp9_tilted)), "Video codec vp9");
+    assert_eq!(refusal(read_probe(&vp9_tilted)), "video codec vp9");
     let mut dolby: serde_json::Value = serde_json::from_str(&fixture("dolby-vision.json")).unwrap();
     dolby["streams"][0]["tags"]["rotate"] = "45".into();
     assert_eq!(
         refusal(read_probe(&dolby.to_string())),
-        "Rotation 45 degrees"
+        "rotation 45 degrees"
     );
 
     // Colour values that are unknown are none.
@@ -215,7 +215,7 @@ fn read_probe_table() {
     });
     assert_eq!(
         refusal(read_probe(&live)),
-        "Not an MP4 or MOV file (matroska,webm)"
+        "not an MP4 or MOV file (matroska,webm)"
     );
 
     // What the file names reaches the detail plain and short.
@@ -224,12 +224,12 @@ fn read_probe_table() {
     });
     assert_eq!(
         refusal(read_probe(&odd)),
-        format!("Not an MP4 or MOV file (avib{})", "x".repeat(36))
+        format!("not an MP4 or MOV file (avib{})", "x".repeat(36))
     );
     let codec = plain_with(|v| v["streams"][0]["codec_name"] = "vp9 / C:\\x".into());
-    assert_eq!(refusal(read_probe(&codec)), "Video codec vp9Cx");
+    assert_eq!(refusal(read_probe(&codec)), "video codec vp9Cx");
     let pixels = plain_with(|v| v["streams"][0]["pix_fmt"] = "yuv422p".into());
-    assert_eq!(refusal(read_probe(&pixels)), "Pixel format yuv422p");
+    assert_eq!(refusal(read_probe(&pixels)), "pixel format yuv422p");
     let twelve = plain_with(|v| v["streams"][0]["pix_fmt"] = "yuv420p12le".into());
     assert_eq!(refusal(read_probe(&twelve)), "12-bit video");
     let semi = plain_with(|v| v["streams"][0]["pix_fmt"] = "p010le".into());
@@ -243,29 +243,29 @@ fn read_probe_table() {
     }
     assert_eq!(
         refusal(read_probe(&sar("4:3"))),
-        "Pixels that are not square (4:3)"
+        "pixels that are not square (4:3)"
     );
     assert_eq!(
         refusal(read_probe(&sar("4:3\n<b>/C:\\x"))),
-        "Pixels that are not square (43bCx)"
+        "pixels that are not square (43bCx)"
     );
     assert_eq!(
         refusal(read_probe(&sar(&format!("{}:1", "9".repeat(60))))),
-        format!("Pixels that are not square ({})", "9".repeat(40))
+        format!("pixels that are not square ({})", "9".repeat(40))
     );
     // After the pixel format, before the audio.
     let both = plain_with(|v| {
         v["streams"][0]["pix_fmt"] = "yuv422p".into();
         v["streams"][0]["sample_aspect_ratio"] = "4:3".into();
     });
-    assert_eq!(refusal(read_probe(&both)), "Pixel format yuv422p");
+    assert_eq!(refusal(read_probe(&both)), "pixel format yuv422p");
     let with_opus = plain_with(|v| {
         v["streams"][0]["sample_aspect_ratio"] = "4:3".into();
         v["streams"][1]["codec_name"] = "opus".into();
     });
     assert_eq!(
         refusal(read_probe(&with_opus)),
-        "Pixels that are not square (4:3)"
+        "pixels that are not square (4:3)"
     );
 
     // Interlaced video: each field order of two fields is refused;
@@ -274,7 +274,7 @@ fn read_probe_table() {
     for order in ["tt", "bb", "tb", "bt"] {
         assert_eq!(
             refusal(read_probe(&fields(order))),
-            "Interlaced video",
+            "interlaced video",
             "{order}"
         );
     }
@@ -289,7 +289,7 @@ fn read_probe_table() {
     });
     assert_eq!(
         refusal(read_probe(&interlaced_and_wide)),
-        "Pixels that are not square (4:3)"
+        "pixels that are not square (4:3)"
     );
     let interlaced_with_opus = plain_with(|v| {
         v["streams"][0]["field_order"] = "bb".into();
@@ -297,7 +297,7 @@ fn read_probe_table() {
     });
     assert_eq!(
         refusal(read_probe(&interlaced_with_opus)),
-        "Interlaced video"
+        "interlaced video"
     );
 }
 
@@ -338,17 +338,17 @@ async fn refusals_name_what_was_found() {
         (clips.pq(), "HDR video (PQ)"),
         (clips.hlg(), "HDR video (HLG)"),
         (clips.ten_bit(), "10-bit video"),
-        (clips.mkv(), "Not an MP4 or MOV file (matroska,webm)"),
-        (clips.opus_audio(), "Audio codec opus"),
+        (clips.mkv(), "not an MP4 or MOV file (matroska,webm)"),
+        (clips.opus_audio(), "audio codec opus"),
         (clips.two_audio(), "2 audio streams"),
         (
             clips.live_matroska(),
-            "Not an MP4 or MOV file (matroska,webm)",
+            "not an MP4 or MOV file (matroska,webm)",
         ),
-        (clips.rotated(45), "Rotation 45 degrees"),
-        (clips.jpeg(), "Not an MP4 or MOV file (jpeg_pipe)"),
-        (clips.non_square(), "Pixels that are not square (4:3)"),
-        (clips.interlaced(), "Interlaced video"),
+        (clips.rotated(45), "rotation 45 degrees"),
+        (clips.jpeg(), "not an MP4 or MOV file (jpeg_pipe)"),
+        (clips.non_square(), "pixels that are not square (4:3)"),
+        (clips.interlaced(), "interlaced video"),
         (clips.file("empty.mp4", b""), UNREADABLE),
     ];
     for (file, detail) in refused {

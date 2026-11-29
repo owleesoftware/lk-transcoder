@@ -19,7 +19,7 @@ use crate::settings::JobLimits;
 use crate::size::fit;
 use crate::tools::{TOO_LONG, Tools, cut_line, first_line, run, run_lines};
 
-const UNREADABLE: &str = "Not a video the app can read";
+const UNREADABLE: &str = "not a video the app can read";
 /// The longest side ffprobe's answer may claim.
 const MAX_SIDE: u64 = 65535;
 /// The most characters of the file's own text a refusal's detail quotes.
@@ -211,7 +211,7 @@ fn quarter(degrees: f64) -> Result<u16, JobError> {
     let quarters = (degrees / 90.0).round();
     if (degrees - quarters * 90.0).abs() > TURN_NOISE {
         return Err(JobError::Unsupported(format!(
-            "Rotation {} degrees",
+            "rotation {} degrees",
             degrees.round()
         )));
     }
@@ -259,7 +259,7 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
     let refuse = |detail: String| Err(JobError::Unsupported(detail));
     let format_name = format.format_name.as_deref().ok_or_else(unreadable)?;
     if !format_name.split(',').any(|f| f == "mp4" || f == "mov") {
-        return refuse(format!("Not an MP4 or MOV file ({})", quoted(format_name)));
+        return refuse(format!("not an MP4 or MOV file ({})", quoted(format_name)));
     }
     // Only an MP4 or MOV is read further.
     let width = side(video.width)?;
@@ -273,7 +273,7 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
     let codec = match codec_name {
         "h264" => Codec::H264,
         "hevc" => Codec::Hevc,
-        other => return refuse(format!("Video codec {}", quoted(other))),
+        other => return refuse(format!("video codec {}", quoted(other))),
     };
     let rotation = quarter(turn)?;
     if video.side_data("DOVI configuration record").is_some() {
@@ -289,10 +289,10 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
         return refuse(format!("{bits}-bit video"));
     }
     if !matches!(pixel_format, "yuv420p" | "yuvj420p") {
-        return refuse(format!("Pixel format {}", quoted(pixel_format)));
+        return refuse(format!("pixel format {}", quoted(pixel_format)));
     }
     if let Some(ratio) = video.sample_aspect_ratio.as_deref().and_then(not_square) {
-        return refuse(format!("Pixels that are not square ({ratio})"));
+        return refuse(format!("pixels that are not square ({ratio})"));
     }
     // Two fields to a frame: encoded as progressive, the combing would be
     // baked into every frame, or the fields blended when scaled.
@@ -300,7 +300,7 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
         video.field_order.as_deref(),
         Some("tt" | "bb" | "tb" | "bt")
     ) {
-        return refuse("Interlaced video".to_owned());
+        return refuse("interlaced video".to_owned());
     }
     let audio: Vec<&Stream> = answer.streams.iter().filter(|s| s.is("audio")).collect();
     if audio.len() > 1 {
@@ -309,7 +309,7 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
     if let Some(stream) = audio.first() {
         let name = stream.codec_name.as_deref().ok_or_else(unreadable)?;
         if name != "aac" {
-            return refuse(format!("Audio codec {}", quoted(name)));
+            return refuse(format!("audio codec {}", quoted(name)));
         }
     }
 
@@ -529,7 +529,7 @@ fn trial_reason(stderr: &str, data_dir: &Path) -> String {
     let mut kept: Vec<&str> = lines.next().into_iter().collect();
     kept.extend(lines.filter(|line| line.contains("minimum required")));
     let reason = if kept.is_empty() {
-        "The trial failed and said nothing".to_owned()
+        "the trial failed and said nothing".to_owned()
     } else {
         kept.join(" ")
     };
@@ -579,7 +579,7 @@ pub async fn find_gpu(
             // Without its hardware or its driver, or missing from the build.
             Ok(ran) => trial_reason(&ran.stderr, data_dir),
             Err(JobError::Encoder(line)) if line == TOO_LONG => format!(
-                "The trial did not finish in {} seconds",
+                "the trial did not finish in {} seconds",
                 TRIAL_LIMIT.as_secs()
             ),
             // FFmpeg could not be started, or was lost.
@@ -737,8 +737,8 @@ const RESULT_ENTRIES: &str = "format=format_name,duration\
     :stream_disposition=attached_pic\
     :stream_side_data=side_data_type,rotation";
 
-const NOT_WHOLE: &str = "The result is not the whole video";
-const NOT_ASKED: &str = "The result is not what the recipe asks";
+const NOT_WHOLE: &str = "the result is not the whole video";
+const NOT_ASKED: &str = "the result is not what the recipe asks";
 
 fn not_whole(what: impl std::fmt::Display) -> JobError {
     JobError::Encoder(format!("{NOT_WHOLE}: {what}"))
@@ -1025,7 +1025,7 @@ pub async fn make_video(
     }
     made?;
     let size = std::fs::metadata(&out)
-        .map_err(|e| JobError::Encoder(format!("Cannot read the result: {e}")))?
+        .map_err(|e| JobError::Encoder(format!("cannot read the result: {e}")))?
         .len();
     let (width, height) = turn_sides(facts.rotation, target);
     progress(1.0);

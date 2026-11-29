@@ -208,7 +208,7 @@ async fn image_that_cannot_fit() {
     let outcome = make(&photo, &settings(64, 64, 10, ImageFormat::Avif), &work).await;
     match outcome.result {
         Err(JobError::Encoder(detail)) => {
-            assert_eq!(detail, "Cannot fit 10 bytes, even at 1 pixel a side");
+            assert_eq!(detail, "cannot fit 10 bytes, even at 1 pixel a side");
         }
         other => panic!("not an encoder error: {other:?}"),
     }
@@ -331,7 +331,7 @@ async fn odd_images() {
     ] {
         match make(&file, &jpeg, &work).await.result {
             Err(JobError::Unsupported(detail)) => {
-                assert_eq!(detail, "Not an image the app can read", "{file:?}");
+                assert_eq!(detail, "not an image the app can read", "{file:?}");
             }
             other => panic!("{file:?}: {other:?}"),
         }
@@ -341,7 +341,7 @@ async fn odd_images() {
         Err(JobError::Unsupported(detail)) => {
             assert_eq!(
                 detail,
-                "Not a JPEG, PNG, WebP, TIFF or AVIF image (gifload)"
+                "not a JPEG, PNG, WebP, TIFF or AVIF image (gifload)"
             );
         }
         other => panic!("a GIF: {other:?}"),
@@ -353,7 +353,7 @@ async fn odd_images() {
         Err(JobError::Unsupported(detail)) => {
             assert_eq!(
                 detail,
-                "Not a JPEG, PNG, WebP, TIFF or AVIF image (heifload)"
+                "not a JPEG, PNG, WebP, TIFF or AVIF image (heifload)"
             );
         }
         other => panic!("a HEIC: {other:?}"),
@@ -535,7 +535,7 @@ async fn with_no_limit_no_picture_is_too_large() {
     .await;
     match &outcome.result {
         Err(JobError::Encoder(detail)) => {
-            assert!(detail.starts_with("Cannot run vips"), "{detail}")
+            assert!(detail.starts_with("cannot run vips"), "{detail}")
         }
         other => panic!("{other:?}"),
     }
@@ -568,7 +568,7 @@ async fn a_picture_over_its_megapixels_is_refused_before_it_is_decoded() {
     .await;
     match outcome.result {
         Err(JobError::Unsupported(detail)) => {
-            assert_eq!(detail, "The picture is too large (2000 by 1000)");
+            assert_eq!(detail, "the picture is too large (2000 by 1000)");
         }
         other => panic!("not refused: {other:?}"),
     }
@@ -621,7 +621,7 @@ async fn the_shrink_goes_on_past_twelve_tries() {
     assert!(outcome.progress.len() > 14, "{:?}", outcome.progress);
     match outcome.result {
         Err(JobError::Encoder(detail)) => {
-            assert_eq!(detail, "Cannot fit 1 bytes, even at 1 pixel a side");
+            assert_eq!(detail, "cannot fit 1 bytes, even at 1 pixel a side");
         }
         other => panic!("not an encoder error: {other:?}"),
     }
@@ -656,7 +656,7 @@ async fn a_tool_that_takes_too_long_is_ended() {
     .await
     .expect("the limit ends the tool");
     match ran {
-        Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool took too long"),
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, "the tool took too long"),
         other => panic!("{:?}", other.map(|r| r.ok)),
     }
     assert!(started.elapsed() >= Duration::from_millis(500));
@@ -705,7 +705,7 @@ async fn a_file_in_the_vips_format_is_refused_before_any_tool_runs() {
         for tools in [support::tools(), missing.clone()] {
             match read_facts(&tools, file, &CancellationToken::new(), None).await {
                 Err(JobError::Unsupported(detail)) => {
-                    assert_eq!(detail, "Not an image the app can read", "{file:?}");
+                    assert_eq!(detail, "not an image the app can read", "{file:?}");
                 }
                 other => panic!("{file:?}: {other:?}"),
             }
@@ -720,7 +720,7 @@ async fn a_file_in_the_vips_format_is_refused_before_any_tool_runs() {
             )
             .await;
             assert!(
-                matches!(&made, Err(JobError::Unsupported(d)) if d == "Not an image the app can read"),
+                matches!(&made, Err(JobError::Unsupported(d)) if d == "not an image the app can read"),
                 "{file:?}: {made:?}"
             );
         }

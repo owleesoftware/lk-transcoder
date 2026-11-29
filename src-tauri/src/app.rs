@@ -987,7 +987,7 @@ impl Inner {
             Err(StartError::InUse) => return Err(Failure::Busy),
             Err(StartError::Unusable(_)) => {
                 return Err(Failure::Fetch(FetchError::Unpack(
-                    "The data folder cannot be used".into(),
+                    "the data folder cannot be used".into(),
                 )));
             }
         };

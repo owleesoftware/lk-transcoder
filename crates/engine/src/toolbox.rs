@@ -245,13 +245,13 @@ async fn answer(
         Ok(ran) => {
             let line = tools::last_line(&ran.stderr);
             Err(does_not_run(if line.is_empty() {
-                "It ended with an error".to_owned()
+                "it ended with an error".to_owned()
             } else {
                 line
             }))
         }
-        Err(JobError::Cancelled) => Err(does_not_run("The check was stopped".to_owned())),
-        // The system's own words: "Cannot run ffmpeg: <why>".
+        Err(JobError::Cancelled) => Err(does_not_run("the check was stopped".to_owned())),
+        // The system's own words: "cannot run ffmpeg: <why>".
         Err(JobError::Encoder(detail)) => Err(does_not_run(detail)),
         Err(other) => Err(does_not_run(other.to_string())),
     }
@@ -432,7 +432,7 @@ pub async fn fetch_with(
         .map(|pin| pin.size.saturating_mul(2).saturating_add(pin.unpacked))
         .fold(0u64, u64::saturating_add);
     std::fs::create_dir_all(&tools_dir)
-        .map_err(|_| FetchError::Unpack("The tools' folder cannot be made".into()))?;
+        .map_err(|_| FetchError::Unpack("the tools' folder cannot be made".into()))?;
     // A volume whose free space cannot be read is taken as full.
     let has = host.free_space(&tools_dir).unwrap_or(0);
     if has < needs {
@@ -459,7 +459,7 @@ pub async fn fetch_with(
             fetching.run(version).await
         }
         Err(_) => Err(FetchError::Unpack(
-            "The tools' folder cannot be made".into(),
+            "the tools' folder cannot be made".into(),
         )),
     };
     let _ = std::fs::remove_dir_all(&part);
@@ -504,14 +504,14 @@ fn check_pin(pin: &Pin) -> Result<(), FetchError> {
     let secure = url::Url::parse(&pin.url).is_ok_and(|url| pin_allowed(&url));
     if !secure {
         return Err(FetchError::Unreachable(format!(
-            "The address of {} is not https",
+            "the address of {} is not https",
             pin.name
         )));
     }
     for (from, to) in &pin.files {
         if !inside(from) || !inside(to) || from.ends_with('/') != to.ends_with('/') {
             return Err(FetchError::Unpack(format!(
-                "The lock maps {from} of {} to {to}, which is not a path inside the tools",
+                "the lock maps {from} of {} to {to}, which is not a path inside the tools",
                 pin.name
             )));
         }
@@ -799,7 +799,7 @@ impl Fetching<'_> {
                 Err(RenameFailed::Cancelled) => return Err(FetchError::Cancelled),
                 Err(RenameFailed::Failed) => {
                     return Err(FetchError::Unpack(
-                        "The earlier tools cannot be moved".into(),
+                        "the earlier tools cannot be moved".into(),
                     ));
                 }
             }
@@ -815,7 +815,7 @@ impl Fetching<'_> {
             return Err(match failed {
                 RenameFailed::Cancelled => FetchError::Cancelled,
                 RenameFailed::Failed => {
-                    FetchError::Unpack("The tools cannot be put in place".into())
+                    FetchError::Unpack("the tools cannot be put in place".into())
                 }
             });
         }
@@ -839,7 +839,7 @@ impl Fetching<'_> {
         done: u64,
         all: u64,
     ) -> Result<(), FetchError> {
-        let mut last = FetchError::Unreachable("The download did not start".into());
+        let mut last = FetchError::Unreachable("the download did not start".into());
         for attempt in 0..TRIES {
             if attempt > 0 {
                 let wait = self.pacing.retry_unit * attempt;
@@ -890,7 +890,7 @@ impl Fetching<'_> {
         };
         if response.status().is_redirection() {
             return Err(FetchError::Unreachable(
-                "The server sent the download to an address that is not allowed".into(),
+                "the server sent the download to an address that is not allowed".into(),
             ));
         }
         // A 403 or a 429 is a limit (a host's rate limit answers either),
@@ -904,7 +904,7 @@ impl Fetching<'_> {
         }
         if !response.status().is_success() {
             return Err(FetchError::Unreachable(format!(
-                "The server answered {}",
+                "the server answered {}",
                 response.status().as_u16()
             )));
         }
@@ -923,7 +923,7 @@ impl Fetching<'_> {
                 Err(_) => return Err(went_quiet()),
                 Ok(Err(_)) => {
                     return Err(FetchError::Unreachable(format!(
-                        "The download stopped after {received} of {} bytes",
+                        "the download stopped after {received} of {} bytes",
                         pin.size
                     )));
                 }
@@ -969,28 +969,28 @@ fn client(version: &str) -> Result<reqwest::Client, FetchError> {
         .referer(false)
         .user_agent(format!("lk-transcoder/{version}"))
         .build()
-        .map_err(|_| FetchError::Unreachable("The download cannot start".into()))
+        .map_err(|_| FetchError::Unreachable("the download cannot start".into()))
 }
 
 fn went_quiet() -> FetchError {
-    FetchError::Unreachable("The server sent no byte for too long".into())
+    FetchError::Unreachable("the server sent no byte for too long".into())
 }
 
 fn cannot_write() -> FetchError {
-    FetchError::Unpack("The tools cannot be written".into())
+    FetchError::Unpack("the tools cannot be written".into())
 }
 
 /// What a failure to send says, with no address and no cause's text.
 fn transport(error: reqwest::Error) -> String {
     let error = error.without_url();
     if error.is_connect() {
-        "The server could not be reached"
+        "the server could not be reached"
     } else if error.is_timeout() {
-        "The server did not answer in time"
+        "the server did not answer in time"
     } else if error.is_redirect() {
-        "The server sent the download on too many times"
+        "the server sent the download on too many times"
     } else {
-        "The request failed"
+        "the request failed"
     }
     .into()
 }
@@ -1001,7 +1001,7 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T, FetchError> {
     tokio::task::spawn_blocking(work)
         .await
-        .unwrap_or_else(|_| Err(FetchError::Unpack("The unpacking stopped".into())))
+        .unwrap_or_else(|_| Err(FetchError::Unpack("the unpacking stopped".into())))
 }
 
 /// One entry of a zip archive's central directory.
@@ -1031,7 +1031,7 @@ fn u32_at(bytes: &[u8], at: usize) -> u32 {
 }
 
 fn unreadable(pin: &Pin, why: impl std::fmt::Display) -> FetchError {
-    FetchError::Unpack(format!("The archive of {} cannot be read: {why}", pin.name))
+    FetchError::Unpack(format!("the archive of {} cannot be read: {why}", pin.name))
 }
 
 /// The entries of the archive at `file` (no Zip64, no encryption, every name
@@ -1054,7 +1054,7 @@ fn plan(pin: &Pin, file: &Path) -> Result<Vec<Chosen>, FetchError> {
             .collect();
         if picked.is_empty() {
             return Err(FetchError::Unpack(format!(
-                "The archive of {} has no {from}, which the lock names",
+                "the archive of {} has no {from}, which the lock names",
                 pin.name
             )));
         }

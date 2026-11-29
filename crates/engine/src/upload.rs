@@ -82,7 +82,7 @@ pub async fn send_result_with(
         })?;
 
     let http =
-        storage_client().ok_or_else(|| JobError::Upload("The upload cannot start".into()))?;
+        storage_client().ok_or_else(|| JobError::Upload("the upload cannot start".into()))?;
     let sender = Sender {
         http: &http,
         server: client.server(),
@@ -135,7 +135,7 @@ async fn send_parts(
         && parts.checked_mul(part_bytes).is_some_and(|b| b >= size);
     if !fits {
         return Err(JobError::Upload(
-            "The upload plan does not fit the result".into(),
+            "the upload plan does not fit the result".into(),
         ));
     }
     let numbers: Vec<u32> = (1..=plan.parts).collect();
@@ -151,7 +151,7 @@ async fn send_parts(
         for &number in batch {
             let Some(url) = addresses.remove(&number) else {
                 return Err(JobError::Upload(
-                    "The server gave no address for a part".into(),
+                    "the server gave no address for a part".into(),
                 ));
             };
             let start = u64::from(number - 1) * part_bytes;
@@ -194,7 +194,7 @@ async fn address_again(
         .into_iter()
         .find(|a| a.number == number)
         .map(|a| a.url)
-        .ok_or_else(|| JobError::Upload("The server gave no address for a part".into()))
+        .ok_or_else(|| JobError::Upload("the server gave no address for a part".into()))
 }
 
 /// The `again` of a whole upload, which has no other address to ask for.
@@ -291,14 +291,14 @@ impl Sender<'_> {
             .ok()
             .filter(|a| crate::code::signed_address_allowed(a, self.server))
         else {
-            return Err(Miss::from("The storage's address is not secure"));
+            return Err(Miss::from("the storage's address is not secure"));
         };
         let mut file = tokio::fs::File::open(self.file)
             .await
-            .map_err(|_| Miss::from("The result cannot be read"))?;
+            .map_err(|_| Miss::from("the result cannot be read"))?;
         file.seek(SeekFrom::Start(start))
             .await
-            .map_err(|_| Miss::from("The result cannot be read"))?;
+            .map_err(|_| Miss::from("the result cannot be read"))?;
         let moved = Arc::new(Mutex::new(Instant::now()));
         let watched = Watched {
             inner: file.take(len),
@@ -321,7 +321,7 @@ impl Sender<'_> {
             || (matches!(answer, Answer::Whole) && status == StatusCode::PRECONDITION_FAILED);
         if !sent {
             return Err(Miss {
-                detail: format!("The storage answered {}", status.as_u16()),
+                detail: format!("the storage answered {}", status.as_u16()),
                 forbidden: status == StatusCode::FORBIDDEN,
             });
         }
@@ -329,7 +329,7 @@ impl Sender<'_> {
             Answer::Whole => Ok(None),
             Answer::Part => match response.headers().get(ETAG).map(|v| v.to_str()) {
                 Some(Ok(etag)) if !etag.is_empty() => Ok(Some(etag.to_owned())),
-                _ => Err(Miss::from("The storage answered with no ETag")),
+                _ => Err(Miss::from("the storage answered with no ETag")),
             },
         }
     }
@@ -351,7 +351,7 @@ impl<T: Into<String>> From<T> for Miss {
     }
 }
 
-const NO_ANSWER_IN_TIME: &str = "The storage did not answer in time";
+const NO_ANSWER_IN_TIME: &str = "the storage did not answer in time";
 
 /// The file's bytes of one try, which mark the time each time the body's stream
 /// takes some: a bucket that reads keeps the try alive.
@@ -392,11 +392,11 @@ async fn stalled(moved: &Mutex<Instant>, idle: Duration) {
 fn transport(error: reqwest::Error) -> String {
     let error = error.without_url();
     if error.is_connect() {
-        "The storage could not be reached"
+        "the storage could not be reached"
     } else if error.is_timeout() {
         NO_ANSWER_IN_TIME
     } else {
-        "The upload stopped"
+        "the upload stopped"
     }
     .into()
 }

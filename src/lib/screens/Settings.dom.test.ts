@@ -84,7 +84,7 @@ describe('settings_limits_typed', () => {
 		expect(field.type).toBe('text');
 		expect(field.getAttribute('inputmode')).toBe('numeric');
 		expect(field.getAttribute('autocomplete')).toBe('off');
-		expect(field.labels![0].textContent).toBe('Largest picture (megapixels)');
+		expect(field.labels![0].textContent).toBe('largest picture (megapixels)');
 	});
 
 	for (const bad of ['-3', '2.5', '1e3', '0', '1000001', 'twelve']) {
@@ -96,7 +96,7 @@ describe('settings_limits_typed', () => {
 				await leave(field, how);
 				expect(saves).toEqual([]);
 				expect(field.value).toBe('50');
-				expect(lineUnder(field)).toBe('Enter a whole number, or leave it empty.');
+				expect(lineUnder(field)).toBe('enter a whole number, or leave it empty.');
 				expect(field.getAttribute('aria-invalid')).toBe('true');
 			});
 		}
@@ -119,7 +119,7 @@ describe('settings_limits_typed', () => {
 		expect(saves).toHaveLength(1);
 		expect(saves[0].maxMegapixels).toBeNull();
 		expect(field.value).toBe('');
-		expect(field.placeholder).toBe('No limit');
+		expect(field.placeholder).toBe('no limit');
 		expect(lineUnder(field)).toBe('');
 	});
 });

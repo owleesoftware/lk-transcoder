@@ -434,7 +434,7 @@ mod tests {
         let config = context.config();
         assert_eq!(
             config.product_name.as_deref(),
-            Some("Lightkeeper Transcoder")
+            Some("lightkeeper transcoder")
         );
         assert_eq!(config.identifier, "software.owlee.lightkeeper.transcoder");
         assert_eq!(config.version.as_deref(), Some(engine::VERSION));

@@ -808,7 +808,7 @@ async fn the_limits_are_kept_and_apply_from_the_next_job() {
     assert_eq!(second.reason.as_deref(), Some("unsupported_input"));
     assert_eq!(
         second.detail.as_deref(),
-        Some("The picture is too large (2000 by 1000)")
+        Some("the picture is too large (2000 by 1000)")
     );
 
     // The switch keeps the limits beside it.
@@ -983,7 +983,7 @@ impl Toolbox for FakeToolbox {
                 cancel.cancelled().await;
                 return Err(Missing::DoesNotRun {
                     tool: "ffmpeg".into(),
-                    detail: "The check was stopped".into(),
+                    detail: "the check was stopped".into(),
                 });
             }
             answer
@@ -1300,7 +1300,7 @@ async fn folders_of_ones_own_are_kept_and_probed() {
         &ffmpeg_dir,
         Err(Missing::DoesNotRun {
             tool: "ffprobe".into(),
-            detail: "It ended with an error".into(),
+            detail: "it ended with an error".into(),
         }),
     );
     let view = until(&app, "a tool that does not start", |v| {
@@ -1608,7 +1608,7 @@ async fn download_again_downloads_and_keeps_the_copies_when_it_fails() {
         &home,
         Err(Missing::DoesNotRun {
             tool: "ffmpeg".into(),
-            detail: "It ended with an error".into(),
+            detail: "it ended with an error".into(),
         }),
     );
     let again = w.gated(toolbox.clone());

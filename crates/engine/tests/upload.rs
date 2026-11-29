@@ -402,7 +402,7 @@ async fn an_expired_part_address_is_asked_again() {
     let JobError::Upload(detail) = err else {
         panic!("expected Upload, got {err:?}")
     };
-    assert_eq!(detail, "The storage answered 403");
+    assert_eq!(detail, "the storage answered 403");
     assert_eq!(w.asked_numbers().await, [json!([1, 2, 3]), json!([2])]);
     assert_eq!(
         w.part_two_puts().await,
@@ -426,7 +426,7 @@ async fn upload_gives_up_after_three_tries() {
     let JobError::Upload(detail) = err else {
         panic!("expected Upload, got {err:?}")
     };
-    assert_eq!(detail, "The storage answered 500");
+    assert_eq!(detail, "the storage answered 500");
     assert_eq!(w.requests("PUT", "/bucket").await.len(), 3);
     assert!(w.requests("POST", &route("done")).await.is_empty());
 
@@ -501,7 +501,7 @@ async fn a_plain_http_address_is_never_sent_to() {
     let JobError::Upload(detail) = err else {
         panic!("expected Upload, got {err:?}")
     };
-    assert_eq!(detail, "The storage's address is not secure");
+    assert_eq!(detail, "the storage's address is not secure");
     assert!(w.requests("POST", &route("done")).await.is_empty());
 }
 
@@ -548,7 +548,7 @@ async fn a_refusal_of_output_with_no_code_says_its_status() {
     w.answer("output", 409, json!({})).await;
     let err = w.send(&w.made(10)).await.unwrap_err();
     assert!(
-        matches!(&err, JobError::Upload(detail) if detail == "The server answered 409"),
+        matches!(&err, JobError::Upload(detail) if detail == "the server answered 409"),
         "{err:?}"
     );
 }
@@ -685,7 +685,7 @@ async fn a_stalled_bucket_fails_the_try_at_the_idle_limit() {
         let JobError::Upload(detail) = err else {
             panic!("expected Upload, got {err:?}")
         };
-        assert_eq!(detail, "The storage did not answer in time");
+        assert_eq!(detail, "the storage did not answer in time");
         assert_eq!(connections.load(Ordering::SeqCst), 3);
         assert!(started.elapsed() >= Duration::from_millis(600));
         assert!(w.requests("POST", &route("done")).await.is_empty());

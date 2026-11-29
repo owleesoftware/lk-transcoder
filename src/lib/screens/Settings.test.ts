@@ -44,11 +44,11 @@ function fake(saved: boolean) {
 }
 
 const LABELS = [
-	'Largest picture (megapixels)',
-	'Longest a picture may take (minutes)',
-	'Longest a video may take (hours)',
-	'End an encode that makes no progress for (minutes)',
-	'Stop using the GPU after this many failures in a row'
+	'largest picture (megapixels)',
+	'longest a picture may take (minutes)',
+	'longest a video may take (hours)',
+	'end an encode that makes no progress for (minutes)',
+	'stop using the GPU after this many failures in a row'
 ];
 
 /** Each number field of Limits, with its label and its line under it. */
@@ -81,23 +81,23 @@ describe('settings_screen_words', () => {
 
 	test('the encoder found, above the cache', () => {
 		const body = page(appWith(fake(true).backend, { ...status, gpu: 'NVENC' }));
-		expect(body).toContain('Video encoder');
+		expect(body).toContain('video encoder');
 		expect(body).toContain('NVENC found on this PC');
 		expect(body).not.toContain('No GPU encoder found.');
 		expect(body).not.toContain('Looking for a GPU encoder');
-		expect(body.indexOf('Video encoder')).toBeLessThan(body.indexOf('Downloaded originals'));
+		expect(body.indexOf('video encoder')).toBeLessThan(body.indexOf('downloaded originals'));
 	});
 
 	test('no encoder found', () => {
 		const body = page(appWith(fake(true).backend, status));
-		expect(body).toContain('No GPU encoder found. Videos are encoded in software.');
+		expect(body).toContain('no GPU encoder found. videos are encoded in software.');
 		expect(body).not.toContain('found on this PC');
 		expect(body).not.toContain('Looking for a GPU encoder');
 	});
 
 	test('still looking', () => {
 		const body = page(appWith(fake(true).backend, { ...status, lookingForGpu: true }));
-		expect(body).toContain('Looking for a GPU encoder…');
+		expect(body).toContain('looking for a GPU encoder…');
 		expect(body).not.toContain('No GPU encoder found.');
 		expect(body).not.toContain('found on this PC');
 	});
@@ -112,7 +112,7 @@ describe('settings_screen_words', () => {
 			})
 		);
 		expect(body).toContain(
-			'QSV found on this PC, but it failed 5 times in a row. Videos are encoded in software until the app is started again.'
+			'QSV found on this PC, but it failed 5 times in a row. videos are encoded in software until the app is started again.'
 		);
 		expect(body).not.toContain('No GPU encoder found.');
 	});
@@ -161,7 +161,7 @@ describe('settings_screen_words', () => {
 				gpuSkipped: [...SKIPPED, { name: 'AMF', reason: 'DLL amfrt64.dll failed to open' }]
 			})
 		);
-		const none = body.indexOf('No GPU encoder found. Videos are encoded in software.');
+		const none = body.indexOf('no GPU encoder found. videos are encoded in software.');
 		expect(none).toBeGreaterThan(-1);
 		const lines = skippedLines(body);
 		expect(lines).toHaveLength(3);
@@ -186,7 +186,7 @@ describe('settings_screen_words', () => {
 	test('the switch is named and says its state', () => {
 		for (const on of [false, true]) {
 			const button = theSwitch(page(appWith(fake(true).backend, { ...status, forceSoftware: on })));
-			expect(button).toContain('aria-label="Always encode in software"');
+			expect(button).toContain('aria-label="always encode in software"');
 			expect(button).toContain(`aria-checked="${on}"`);
 		}
 	});
@@ -218,21 +218,21 @@ describe('settings_screen_words', () => {
 		await app.setForceSoftware(true);
 		expect(f.calls).toEqual([true]);
 		expect(app.forceSoftware).toBe(false);
-		expect(app.forceSoftwareMessage).toBe('The setting could not be saved. Try again.');
+		expect(app.forceSoftwareMessage).toBe('the setting could not be saved. try again.');
 		const body = page(app);
 		expect(theSwitch(body)).toContain('aria-checked="false"');
-		expect(body).toContain('The setting could not be saved. Try again.');
+		expect(body).toContain('the setting could not be saved. try again.');
 	});
 });
 
 describe('settings_screen_limits', () => {
 	test('five fields under the encoder, above the cache, with their labels and the hint', () => {
 		const body = page(appWith(fake(true).backend, status));
-		expect(body).toContain('Limits');
-		expect(body).toContain('Leave a field empty for no limit. A change applies from the next job.');
+		expect(body).toContain('>limits<');
+		expect(body).toContain('leave a field empty for no limit. a change applies from the next job.');
 		const at = (words: string) => body.indexOf(words);
-		expect(at('Video encoder')).toBeLessThan(at('>Limits<'));
-		expect(at('>Limits<')).toBeLessThan(at('Downloaded originals'));
+		expect(at('video encoder')).toBeLessThan(at('>limits<'));
+		expect(at('>limits<')).toBeLessThan(at('downloaded originals'));
 		const fields = limitFields(body);
 		expect(fields).toHaveLength(5);
 		LABELS.forEach((label, n) => {
@@ -252,7 +252,7 @@ describe('settings_screen_limits', () => {
 	test('an empty field says "No limit"', () => {
 		const fields = limitFields(page(appWith(fake(true).backend, status)));
 		for (const field of fields) {
-			expect(field).toContain('placeholder="No limit"');
+			expect(field).toContain('placeholder="no limit"');
 			expect(field).toContain('value=""');
 		}
 		const set = limitFields(page(appWith(fake(true).backend, { ...status, limits: { videoHours: 12 } })));
@@ -268,11 +268,11 @@ describe('settings_screen_limits', () => {
 			await app.commitLimit('maxMegapixels');
 			expect(f.limits, bad).toEqual([]);
 			expect(app.limitText('maxMegapixels')).toBe('50');
-			expect(app.limitMessage('maxMegapixels')).toBe('Enter a whole number, or leave it empty.');
+			expect(app.limitMessage('maxMegapixels')).toBe('enter a whole number, or leave it empty.');
 			const body = page(app);
 			expect(limitFields(body)[0]).toContain('value="50"');
 			expect(limitFields(body)[0]).toContain('aria-invalid="true"');
-			expect(body).toContain('Enter a whole number, or leave it empty.');
+			expect(body).toContain('enter a whole number, or leave it empty.');
 			// The other fields say nothing.
 			expect(app.limitMessage('videoHours')).toBe('');
 		}
@@ -310,9 +310,9 @@ describe('settings_screen_limits', () => {
 		await app.commitLimit('imageMinutes');
 		expect(f.limits).toHaveLength(1);
 		expect(app.limitText('imageMinutes')).toBe('10');
-		expect(app.limitsMessage).toBe('The setting could not be saved. Try again.');
+		expect(app.limitsMessage).toBe('the setting could not be saved. try again.');
 		const body = page(app);
-		expect(body).toContain('The setting could not be saved. Try again.');
+		expect(body).toContain('the setting could not be saved. try again.');
 		expect(limitFields(body)[1]).toContain('value="10"');
 	});
 
@@ -343,11 +343,11 @@ describe('settings_screen_licences', () => {
 	test('the copyright, the licence and no warranty are said, with a button to the licences', () => {
 		const body = page(appWith(opener(true).backend, status));
 		expect(body).toContain(
-			'Copyright (C) 2026 Owlee Software Ltd. This app is free software: you may share and change it under the GNU General Public License, version 3 or later. It comes with no warranty. The licence, and those of the parts it includes, are in the licences folder. FFmpeg and libvips are separate programs that this app downloads from their makers; their licences come with them.'
+			'copyright (C) 2026 Owlee Software Ltd. this app is free software: you may share and change it under the GNU General Public License, version 3 or later. it comes with no warranty. the licence, and those of the parts it includes, are in the licences folder. FFmpeg and libvips are separate programs that this app downloads from their makers; their licences come with them.'
 		);
-		const button = body.match(/<button[^>]*>[^<]*Show licences[^<]*<\/button>/);
+		const button = body.match(/<button[^>]*>[^<]*show licences[^<]*<\/button>/);
 		expect(button, 'the button is rendered').not.toBeNull();
-		expect(body).not.toContain('The folder could not be opened.');
+		expect(body).not.toContain('the folder could not be opened.');
 	});
 
 	test('the button opens the folder; a folder that cannot be opened is said', async () => {
@@ -360,8 +360,8 @@ describe('settings_screen_licences', () => {
 		let opens = false;
 		const other = appWith({ showLicences: async () => opens } as Backend, status);
 		await other.showLicences();
-		expect(other.licencesMessage).toBe('The folder could not be opened.');
-		expect(page(other)).toContain('The folder could not be opened.');
+		expect(other.licencesMessage).toBe('the folder could not be opened.');
+		expect(page(other)).toContain('the folder could not be opened.');
 		// A later try that opens it takes the sentence away.
 		opens = true;
 		await other.showLicences();
@@ -393,17 +393,17 @@ describe('settings_screen_tools', () => {
 		return app;
 	}
 
-	test('each tool, downloaded, above the encoder, with the fields and Download again', () => {
+	test('each tool, downloaded, above the encoder, with the fields and download again', () => {
 		const body = page(withTools(fake(true).backend, {}));
-		expect(body).toMatch(/<h2[^>]*>Tools<\/h2>/);
+		expect(body).toMatch(/<h2[^>]*>tools<\/h2>/);
 		expect(body).toContain('FFmpeg 9.1, downloaded');
 		expect(body).toContain('libvips 8.18.8, downloaded');
-		expect(body).toContain('Folder with ffmpeg.exe and ffprobe.exe');
-		expect(body).toContain('Folder with vips.exe and vipsheader.exe');
-		expect(body.match(/Choose folder…/g)).toHaveLength(2);
-		expect(body).toContain('Leave empty to use the copies this app downloads.');
-		expect(body).toMatch(/<button[^>]*>\s*Download again\s*<\/button>/);
-		expect(body.indexOf('>Tools<')).toBeLessThan(body.indexOf('Video encoder'));
+		expect(body).toContain('folder with ffmpeg.exe and ffprobe.exe');
+		expect(body).toContain('folder with vips.exe and vipsheader.exe');
+		expect(body.match(/choose folder…/g)).toHaveLength(2);
+		expect(body).toContain('leave empty to use the copies this app downloads.');
+		expect(body).toMatch(/<button[^>]*>\s*download again\s*<\/button>/);
+		expect(body.indexOf('>tools<')).toBeLessThan(body.indexOf('video encoder'));
 	});
 
 	test('a tool from a folder of one\'s own names the folder as given', () => {
@@ -412,13 +412,13 @@ describe('settings_screen_tools', () => {
 		expect(body).not.toContain('FFmpeg 9.1, downloaded');
 		expect(body).toContain('libvips 8.18.8, downloaded');
 		expect(body).toContain('value="C:\\Tools\\ffmpeg"');
-		expect(body).toContain('Download again');
+		expect(body).toContain('download again');
 	});
 
 	test('both from folders of one\'s own: nothing to download again', () => {
 		const body = page(withTools(fake(true).backend, { ffmpegDir: 'C:\\f', vipsDir: 'C:\\v' }));
 		expect(body).toContain('libvips from C:\\v');
-		expect(body).not.toContain('Download again');
+		expect(body).not.toContain('download again');
 	});
 
 	test('a job in hand: nothing of the tools can be changed, and the line says why', () => {
@@ -426,31 +426,31 @@ describe('settings_screen_tools', () => {
 		const app = withTools(fake(true).backend, {});
 		app.view = { ...app.view!, status: { ...status, job } };
 		const body = page(app);
-		expect(body).toMatch(/role="status"[^>]*>\s*The tools can be changed when the job in hand has finished\./);
+		expect(body).toMatch(/role="status"[^>]*>\s*the tools can be changed when the job in hand has finished\./);
 		for (const id of ['tools-ffmpegDir', 'tools-vipsDir']) {
 			expect(body.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))![0]).toMatch(DISABLED);
 		}
-		for (const name of ['Choose folder…', 'Use the downloaded copy', 'Download again']) {
+		for (const name of ['choose folder…', 'use the downloaded copy', 'download again']) {
 			const buttons = [...body.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].filter((b) => b[1].trim() === name);
 			expect(buttons.length, name).toBeGreaterThan(0);
 			for (const button of buttons) expect(button[0], name).toMatch(DISABLED);
 		}
 	});
 
-	test('no job in hand: the line is empty and Download again can be pressed', () => {
+	test('no job in hand: the line is empty and download again can be pressed', () => {
 		const body = page(withTools(fake(true).backend, {}));
-		expect(body).not.toContain('The tools can be changed');
-		const again = body.match(/<button[^>]*>\s*Download again\s*<\/button>/)![0];
+		expect(body).not.toContain('the tools can be changed');
+		const again = body.match(/<button[^>]*>\s*download again\s*<\/button>/)![0];
 		expect(again).not.toMatch(DISABLED);
 	});
 
 	test('a download again that failed, with the copies in place used', () => {
 		const body = page(withTools(fake(true).backend, { downloadFailed: true }));
-		expect(body).toContain('The download failed. The copies already here are still used.');
+		expect(body).toContain('the download failed. the copies already here are still used.');
 		expect(page(withTools(fake(true).backend, {}))).not.toContain('The download failed.');
 	});
 
-	test('Download again downloads', () => {
+	test('download again downloads', () => {
 		const calls: string[] = [];
 		const app = withTools(
 			{
@@ -467,8 +467,8 @@ describe('settings_screen_tools', () => {
 
 	test('tools the app does not download (a debug build): no part', () => {
 		const body = page(appWith(fake(true).backend, status));
-		expect(body).not.toMatch(/<h2[^>]*>Tools<\/h2>/);
-		expect(body).not.toContain('Download again');
+		expect(body).not.toMatch(/<h2[^>]*>tools<\/h2>/);
+		expect(body).not.toContain('download again');
 	});
 
 	test('the tools\' commands, with nothing from the page but the folders typed or chosen', async () => {
@@ -510,10 +510,10 @@ describe('settings_screen_tools', () => {
 		expect(await backend.cancelFetchTools()).toBe(true);
 	});
 
-	test('Download again that fails unexpectedly says the download failed', async () => {
+	test('download again that fails unexpectedly says the download failed', async () => {
 		const app = withTools({ fetchTools: async () => 'failed' } as Backend, {});
 		expect(page(app)).not.toContain('The download failed.');
 		await app.fetchTools();
-		expect(page(app)).toContain('The download failed. The copies already here are still used.');
+		expect(page(app)).toContain('the download failed. the copies already here are still used.');
 	});
 });

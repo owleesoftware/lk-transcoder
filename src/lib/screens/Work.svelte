@@ -5,6 +5,15 @@
 
 	let { app, status }: { app: AppState; status: Status } = $props();
 
+	// The light before the words that say how the connection stands. Online
+	// is the main green and glows; the other two are still. The words say it
+	// all, so the light is hidden from a screen reader.
+	const lights: Record<string, string> = {
+		online: 'bg-main text-main shadow-[0_0_0.6rem_0.1rem_currentColor] animate-glow motion-reduce:animate-none',
+		connecting: 'bg-neutral',
+		unreachable: 'bg-warning'
+	};
+
 	function result(finished: Finished): string {
 		if (finished.result === 'done') {
 			if (!finished.encoder) return text.work.done;
@@ -25,7 +34,16 @@
 		<p class="mt-1 text-sm text-muted [overflow-wrap:anywhere]">
 			{text.work.connectedTo(status.server, status.account)}
 		</p>
-		<p class="mt-2 text-base font-bold" role="status">{connectionText(status.connection)}</p>
+		<p class="mt-2 flex items-center gap-2.5 text-base font-bold" role="status">
+			{#if lights[status.connection]}
+				<span
+					aria-hidden="true"
+					data-light={status.connection}
+					class="size-2.5 shrink-0 rounded-full {lights[status.connection]}"
+				></span>
+			{/if}
+			{connectionText(status.connection)}
+		</p>
 	</header>
 
 	<div class="flex items-center gap-4">

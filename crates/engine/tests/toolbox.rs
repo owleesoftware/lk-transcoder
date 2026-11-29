@@ -806,7 +806,7 @@ async fn a_tool_that_does_not_work_is_not_ready() {
     match toolbox::probe(&tools, &cancel).await {
         Err(Missing::DoesNotRun { tool, detail }) => {
             assert_eq!(tool, "ffmpeg");
-            assert!(detail.starts_with("Cannot run ffmpeg: "), "{detail}");
+            assert!(detail.starts_with("cannot run ffmpeg: "), "{detail}");
         }
         other => panic!("{other:?}"),
     }
@@ -1075,7 +1075,7 @@ async fn the_earlier_copy_is_kept_when_a_rename_fails_twice() {
     assert_eq!(
         failed,
         Err(FetchError::Unpack(
-            "The tools cannot be put in place".into()
+            "the tools cannot be put in place".into()
         ))
     );
     assert!(!home.exists());

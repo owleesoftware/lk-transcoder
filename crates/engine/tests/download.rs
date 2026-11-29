@@ -344,7 +344,7 @@ async fn the_storage_refusing_is_said_without_the_address() {
     let JobError::Download(detail) = err else {
         panic!("expected Download")
     };
-    assert_eq!(detail, "The storage answered 403");
+    assert_eq!(detail, "the storage answered 403");
 }
 
 #[tokio::test]
@@ -372,7 +372,7 @@ async fn no_space_before_any_download() {
     let JobError::NoSpace(detail) = err else {
         panic!("expected NoSpace")
     };
-    assert_eq!(detail, "Needs 2000 bytes free, has 1999");
+    assert_eq!(detail, "needs 2000 bytes free, has 1999");
     assert!(w.server.received_requests().await.unwrap().is_empty());
 
     // Exactly twice is enough.
@@ -712,7 +712,7 @@ async fn a_plain_http_address_is_never_requested() {
     let JobError::Download(detail) = err else {
         panic!("expected Download, got {err:?}")
     };
-    assert_eq!(detail, "The storage's address is not secure");
+    assert_eq!(detail, "the storage's address is not secure");
     assert_eq!(w.calls("/source").await, 3);
     assert_eq!(w.parts_left(), 0);
 }

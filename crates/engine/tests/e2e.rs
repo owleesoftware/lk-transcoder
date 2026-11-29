@@ -251,7 +251,7 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     };
     println!("failed on the server");
     assert_eq!(failed["reason"], "unsupported_input");
-    assert_eq!(failed["detail"], "Not an image the app can read");
+    assert_eq!(failed["detail"], "not an image the app can read");
     let recent = engine.status().borrow().recent.clone();
     assert_eq!(recent[0].result, "failed");
     assert_eq!(recent[0].reason.as_deref(), Some("unsupported_input"));

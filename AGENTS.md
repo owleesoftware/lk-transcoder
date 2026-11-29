@@ -119,7 +119,7 @@ Tests that run no encode take nothing.
   its tests replace; Explorer answers 1 even when it opened the folder, so
   only a failure to start it counts. A folder that is not there, or a file
   manager that cannot be started, is the error `licences`, and Settings
-  then says "The folder could not be opened." under the button.
+  then says "the folder could not be opened." under the button.
 - `open_lightkeeper` (`src-tauri/src/lightkeeper.rs`), the seventeenth
   command, opens the person's default browser at
   `https://app.lkpr.site/queue?add=transcoder`, where the web client opens
@@ -185,6 +185,22 @@ Tests that run no encode take nothing.
   `src/lib/backend.ts` is the only module that imports `@tauri-apps/api`.
 - Every word and sentence is in `src/lib/text.ts`; sizes are in decimal
   units.
+- Everything the app shows is in lowercase, sentence starts and the product's
+  own name included ("lightkeeper transcoder", the window's title and the
+  program's name in Windows too): a capital is rare and deliberate (Seb,
+  2026-11-29). The few kept are units and abbreviations (MB, GPU, PC), other
+  makers' names as they write them (FFmpeg, NVENC, Dolby Vision) and the
+  names in the legal line. `text.test.ts` fails on any other capital in
+  `text.ts`. The sentences the engine gives a failed job (`detail`) start in
+  lowercase too. Not lowered: what a tool said in its own words, the
+  licence files, and the name of the entry in the credential store
+  (`SERVICE` in `src-tauri/src/store.rs` stays "Lightkeeper Transcoder", or
+  an installed app would lose its key).
+- Work says how the connection stands with a light before the words
+  (`lights` in `Work.svelte`): the main green, glowing, for online (the
+  `glow` animation of `src/app.css`, still when the system asks for less
+  motion), grey while connecting, orange when the server cannot be reached.
+  The words say it all; the light is hidden from a screen reader.
 - The view's `tools` is the gate (`ToolsView` in `src-tauri/src/app.rs`,
   `src/lib/app.svelte.ts`): `state` (`checking`, `missing`, `downloading`,
   `failed`, `ready`; anything but `ready` shows the Tools screen before
@@ -218,7 +234,7 @@ Tests that run no encode take nothing.
   the page that fails as a command (a refused permission, a broken bridge)
   is never swallowed: `fetch_tools` then shows "The
   download failed. Check the connection and try again." on the Tools screen
-  and "The download failed. The copies already here are still used." in
+  and "the download failed. the copies already here are still used." in
   Settings, and the folder picker "The setting could not be saved. Try
   again.". That failure of `fetch_tools` is cleared by a download that shows
   its progress and by a change of folders, and a file, tool or encoder
@@ -231,7 +247,7 @@ Tests that run no encode take nothing.
 - Settings ends with the version and the app's notices: the copyright line
   ("Copyright (C) 2026 Owlee Software Ltd"), that it is free software under
   the GPL, version 3 or later, with no warranty, and where the licences are,
-  with the button "Show licences" (`show_licences`, above).
+  with the button "show licences" (`show_licences`, above).
 - Vitest runs two projects (`vite.config.ts`): `node`, where the screens are
   rendered to text with `svelte/server`, and `dom`, the `*.dom.test.ts`
   files, where a screen is mounted in `jsdom` with Svelte's browser build
@@ -243,7 +259,10 @@ Tests that run no encode take nothing.
   the window's policy blocks; the policy blocks inline styles too, so
   `src/app.html`'s element for the page is styled by `.page-root` there), and `Button`, `Field`, `Notice` and `Toggle` in
   `src/lib/components/` are its components with their icons left out
-  (`Toggle` also takes `describedby`). `static/grain.png` is this repo's own.
+  (`Toggle` also takes `describedby`, and, having no icon, tells its knob
+  from its track by colour alone: grey on the field's ground when off, dark
+  on the main colour when on, each held to 3 to 1 in both themes by
+  `Toggle.test.ts`). `static/grain.png` is this repo's own.
   The typefaces are the same `@fontsource-variable` packages, bundled, so no
   request leaves the app for a font.
 - The app's icon is the emblem of the Lightkeeper logo (the L and the sun)
@@ -258,6 +277,15 @@ Tests that run no encode take nothing.
   the drawing changes and commit what it writes. Windows takes `icon.ico`
   (16 to 256 pixels) for the program, its window, its shortcuts and the
   installer.
+- The taskbar draws a running program's icon from the Windows shell's own
+  copy of it, not from the file: the window gives Windows a small icon only
+  (Tauri sets no large one). An update that brings a new icon therefore
+  showed the old one in the taskbar until the user signed out (seen with
+  0.1.2 on 2026-11-29: the title bar had the new icon, the taskbar the old).
+  So the installer tells the shell that icons may have changed after every
+  install and update: `src-tauri/windows/hooks.nsh`, the post-install hook
+  that `bundle.windows.nsis.installerHooks` names (`SHChangeNotify` with
+  `SHCNE_ASSOCCHANGED`).
 
 ## Video jobs
 
@@ -269,7 +297,7 @@ server plans parts: the server signs each part's address for an hour, so
 `PUT` is answered 403 has its address asked again once, one more `parts`
 call for that number, the try made again on the new one before its three
 tries count); settings that do not read as `VideoSettings` are
-`encoder_error` "Settings the app cannot read", a refusal is
+`encoder_error` "settings the app cannot read", a refusal is
 `unsupported_input` with its sentence as the detail, and the work directory
 goes however the job ends. A job of a kind the app does not know is still
 `unsupported_input`.
@@ -287,23 +315,23 @@ goes however the job ends. A job of a kind the app does not know is still
   with square pixels, progressive (a `field_order` of `progressive`,
   `unknown` or none), and no audio or one AAC stream. The detail names the
   first rule broken, in this order:
-  1. no answer, no format or no video stream: "Not a video the app can read";
-  2. the container, named first: "Not an MP4 or MOV file (matroska,webm)"
+  1. no answer, no format or no video stream: "not a video the app can read";
+  2. the container, named first: "not an MP4 or MOV file (matroska,webm)"
      (after it, a side outside 2 to 65535, no duration, a rotation that is
      not a number, a video stream without a codec name or a pixel format,
      and an audio stream without a codec name are "Not a video the app can
      read" too, each where its rule is read);
   3. "2 video streams";
-  4. "Video codec vp9";
-  5. a turn that is not a quarter: "Rotation 45 degrees";
+  4. "video codec vp9";
+  5. a turn that is not a quarter: "rotation 45 degrees";
   6. "Dolby Vision video";
   7. "HDR video (PQ)", "HDR video (HLG)";
   8. "10-bit video";
-  9. "Pixel format yuv422p";
-  10. pixels that are not square: "Pixels that are not square (4:3)";
-  11. a `field_order` of `tt`, `bb`, `tb` or `bt`: "Interlaced video";
+  9. "pixel format yuv422p";
+  10. pixels that are not square: "pixels that are not square (4:3)";
+  11. a `field_order` of `tt`, `bb`, `tb` or `bt`: "interlaced video";
   12. "2 audio streams";
-  13. "Audio codec opus".
+  13. "audio codec opus".
 
   The file's own text in a detail keeps only `[A-Za-z0-9_,.-]`, at most 40
   characters. Rows 2, 5, 10 and 11 came after the plan. The tests' interlaced
@@ -384,7 +412,7 @@ goes however the job ends. A job of a kind the app does not know is still
   prefixes taken off, its first line and after it any line that names a
   "minimum required" driver, joined by a space, cut to 300 characters, the
   data folder's path taken out as in a failure's detail; a trial ended by its
-  limit says "The trial did not finish in 20 seconds". Kinds after the one
+  limit says "the trial did not finish in 20 seconds". Kinds after the one
   taken are not tried and have no reason. The status (and so the view)
   carries them as `gpuSkipped`, a list of `{ name, reason }` in the order
   tried (`name` is "NVENC", "Quick Sync" or "AMF"), empty when nothing failed
@@ -419,7 +447,7 @@ goes however the job ends. A job of a kind the app does not know is still
   device" among it, for a build without `strerror_r`, as the MinGW-built
   Windows packages are; on a Mac it comes from the C library's `strerror`.
   Before a video's encode the volume of the work directory must have the
-  original's size free, else `no_space` "Needs <n> bytes free, has <m>"
+  original's size free, else `no_space` "needs <n> bytes free, has <m>"
   and no tool runs (`room_to_encode` in `job.rs`: the download's check
   leaves that much only when it ran, and a cached original skips it).
 - **The retry.** A GPU encode whose tool fails, whose result fails the check,
@@ -433,7 +461,7 @@ goes however the job ends. A job of a kind the app does not know is still
 - **The watchdog.** An encode, on the GPU or in software, whose `-progress`
   shows no `out_time_us` past the last one for the device's `quietMinutes`,
   when it is set, is ended as
-  `encoder_error` "The tool stopped answering" (`run_lines` in `tools.rs`,
+  `encoder_error` "the tool stopped answering" (`run_lines` in `tools.rs`,
   given what counts as a moving line). FFmpeg 9.1 writes a block of
   progress every half second even while it is stuck (`out_time_us=N/A`, or
   the same time again; tried by feeding it frames through a pipe and then
@@ -441,8 +469,8 @@ goes however the job ends. A job of a kind the app does not know is still
 - **Which encoder made it, and a GPU that keeps failing.** A video's `Made`
   names its encoder, and a job done says it (`Outcome::Done { encoder }`):
   the status's `recent` entry carries `encoder` ("NVENC", "QSV", "AMF" or
-  "software"; absent for an image), and Work's "Last results" shows "Done
-  (NVENC)" or "Done (software)". Each GPU run is counted
+  "software"; absent for an image), and Work's "last results" shows "done
+  (NVENC)" or "done (software)". Each GPU run is counted
   (`Encoders::gpu_ended`): when the device's `gpuFailures` is set, after
   that many GPU encodes in a row that each had to be made again in software,
   no job uses the GPU until the app is started again (or the count is
@@ -466,7 +494,7 @@ goes however the job ends. A job of a kind the app does not know is still
   more megapixels, as stored, is refused before it is decoded, "The picture
   is too large (<width> by <height>)", `unsupported_input`: a 69-byte PNG can
   claim 65535 by 65535), `imageMinutes` (each run of an image tool, the
-  header reads too: "The tool took too long", `encoder_error`),
+  header reads too: "the tool took too long", `encoder_error`),
   `videoHours` (each video encode, the GPU's and the software's, and each
   probe), `quietMinutes` (the watchdog) and `gpuFailures` (above). Reading
   the file takes each key on its own: 0, a negative number, a fraction,
@@ -476,14 +504,14 @@ goes however the job ends. A job of a kind the app does not know is still
   what the app understood, so a value outside 1 to 1,000,000, or a key the
   app does not know, written there by hand, is gone after the next save of
   either setting. Settings shows them under
-  "Limits" (one command, `set_limits`, takes all five; a value is saved when
+  "limits" (one command, `set_limits`, takes all five; a value is saved when
   its field loses focus or on Enter). Each field is `type="text"` with
   `inputmode="numeric"` and `autocomplete="off"`, so what was typed is what
   is read: a number input empties itself on a minus sign, a point or an
   exponent typed part-way, and the digits after it would be saved. Spaces
   around a whole number are trimmed; anything else that is not a whole
   number from 1 to 1,000,000 puts the field back, saves nothing and says
-  "Enter a whole number, or leave it empty." The status carries them
+  "enter a whole number, or leave it empty." The status carries them
   (`limits`, a key absent for no limit). A job reads them once, as it
   starts (`JobContext::limits`, a `JobLimits` of `Option<Duration>`s and
   the pixel count, beside `Encoders::for_a_job()`), so a change applies
@@ -541,9 +569,9 @@ goes however the job ends. A job of a kind the app does not know is still
 - The gate (`App` in `src-tauri/src/app.rs`): after the update check and
   before pairing, the app looks for its tools; until they are ready the
   engine is not started (no check-in, no job), and the page shows the Tools
-  screen (`src/lib/screens/Tools.svelte`), "Two tools to download": what will
+  screen (`src/lib/screens/Tools.svelte`), "two tools to download": what will
   be downloaded, from whom, under which licence, how large, and one button
-  (Download, Cancel, Try again), with "I have them already" for folders of
+  (Download, Cancel, Try again), with "use my own copies" for folders of
   one's own. A tool that vanishes later stops the asking for work before the
   next check-in and brings the screen back; the job in hand ends as it would
   have. A release build is always behind the gate (`ToolSource::Toolbox`,
@@ -708,7 +736,7 @@ goes however the job ends. A job of a kind the app does not know is still
   button found in the WebView2's accessibility tree by its name and control
   type, and invoked by its Invoke pattern, never at a place on the screen or
   by keys), waits up to 5 minutes for the pairing screen's heading
-  "Connect this transcoder", saves `screens/after-download.png`, and checks
+  "connect this transcoder", saves `screens/after-download.png`, and checks
   that the data folder holds `tools\<id>\ffmpeg\ffmpeg.exe` (so the
   `installer` job reaches the makers' addresses too; a button or heading
   not found prints the accessibility tree); presses "Get a code in
@@ -837,7 +865,7 @@ root: this repository is public and its build must never read a workspace's
 - `make_image` is bounded by the device's limits only (see "Limits"
   under Video jobs). The shrink has no cap of its own: each try is at most
   0.95 of the last on each side, with the source's proportions (`fit`),
-  until the picture fits or is 1 by 1 ("Cannot fit <n> bytes, even at 1
+  until the picture fits or is 1 by 1 ("cannot fit <n> bytes, even at 1
   pixel a side"). A result outside the recipe's limits or larger than its
   source is an error, never sent.
 - libvips 8.18.7 reads a JPEG with an Ultra HDR gain map (as recent phones

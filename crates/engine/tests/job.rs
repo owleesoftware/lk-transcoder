@@ -284,7 +284,7 @@ async fn a_job_works_to_the_limits_of_its_context() {
         w.run(&the_job).await,
         Outcome::Failed {
             reason: "unsupported_input".into(),
-            detail: "The picture is too large (2000 by 1500)".into(),
+            detail: "the picture is too large (2000 by 1500)".into(),
             reported: true,
         }
     );
@@ -474,7 +474,7 @@ async fn a_video_without_room_for_its_encode_is_no_space() {
         .keep(the_job.asset.object_id, size, std::time::SystemTime::now())
         .unwrap();
     w.answer("fail", 204, json!({})).await;
-    let detail = format!("Needs {size} bytes free, has 0");
+    let detail = format!("needs {size} bytes free, has 0");
     assert_eq!(
         w.run(&the_job).await,
         Outcome::Failed {
@@ -505,7 +505,7 @@ async fn job_failures_are_reported() {
 
     // A GIF: `unsupported_input`, with the loader said.
     let w = world().await;
-    let gif_detail = "Not a JPEG, PNG, WebP, TIFF or AVIF image (gifload)";
+    let gif_detail = "not a JPEG, PNG, WebP, TIFF or AVIF image (gifload)";
     let the_job = w.original(&w.pics.gif(40, 30), webp(100_000)).await;
     w.answer("fail", 204, json!({})).await;
     assert_eq!(
@@ -539,19 +539,19 @@ async fn job_failures_are_reported() {
     let video = job(Kind::Video, 10, json!({ "maxWidth": 320, "codec": "VP9" }));
     assert_eq!(
         w.run(&video).await,
-        failed("encoder_error", "Settings the app cannot read")
+        failed("encoder_error", "settings the app cannot read")
     );
     let fails = w.requests("POST", &route("fail")).await;
     assert_eq!(
         body_of(&fails[0]),
-        fail_body("encoder_error", "Settings the app cannot read")
+        fail_body("encoder_error", "settings the app cannot read")
     );
     assert!(w.requests("POST", &route("source")).await.is_empty());
 
     // A kind this version does not know.
     let w = world().await;
     w.answer("fail", 204, json!({})).await;
-    let other = "This version of the app cannot do this kind of job";
+    let other = "this version of the app cannot do this kind of job";
     assert_eq!(
         w.run(&job(Kind::Other, 10, json!({}))).await,
         failed("unsupported_input", other)
@@ -564,7 +564,7 @@ async fn job_failures_are_reported() {
     let odd = job(Kind::Image, 10, json!({ "maxWidth": "wide" }));
     assert_eq!(
         w.run(&odd).await,
-        failed("encoder_error", "Settings the app cannot read")
+        failed("encoder_error", "settings the app cannot read")
     );
     assert!(w.requests("POST", &route("source")).await.is_empty());
 
@@ -831,7 +831,7 @@ async fn a_refused_source_is_reported() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_that_cannot_be_read_fails_the_job() {
     let _encodes = support::heavy().await;
-    let unreadable = "The server's answer cannot be read";
+    let unreadable = "the server's answer cannot be read";
     // `output`: asked once (each call would reserve an object), then reported.
     let w = world().await;
     let the_job = w.original(&w.pics.flat(64, 48), webp(100_000)).await;

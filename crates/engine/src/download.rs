@@ -143,14 +143,14 @@ async fn fetch(
     let needed = size.saturating_mul(2);
     let free = host
         .free_space(cache.dir())
-        .map_err(|_| JobError::NoSpace("The free space cannot be read".into()))?;
+        .map_err(|_| JobError::NoSpace("the free space cannot be read".into()))?;
     if free < needed {
         return Err(JobError::NoSpace(format!(
-            "Needs {needed} bytes free, has {free}"
+            "needs {needed} bytes free, has {free}"
         )));
     }
     let http =
-        storage_client().ok_or_else(|| JobError::Download("The download cannot start".into()))?;
+        storage_client().ok_or_else(|| JobError::Download("the download cannot start".into()))?;
 
     let mut last = String::new();
     for attempt in 0..TRIES {
@@ -217,7 +217,7 @@ async fn try_once(
                 ApiError::Unreadable => {
                     Failed::End(Stopped::Unreadable.into_error(JobError::Download))
                 }
-                ApiError::Unreachable(_) => failed("The server could not be reached"),
+                ApiError::Unreachable(_) => failed("the server could not be reached"),
             })?
         }
         // A refusal of `source` does not fail the job on the server: it is a
@@ -230,7 +230,7 @@ async fn try_once(
     // for: when the server's answer names another object or size, nothing is
     // fetched and the try fails.
     if source.size != size || source.object_id != object {
-        return Err(failed("The server's answers about the original disagree"));
+        return Err(failed("the server's answers about the original disagree"));
     }
 
     // The address is signed and secret: it goes over https only (http for the
@@ -239,7 +239,7 @@ async fn try_once(
         .ok()
         .filter(|a| crate::code::signed_address_allowed(a, client.server()));
     let Some(address) = address else {
-        return Err(failed("The storage's address is not secure"));
+        return Err(failed("the storage's address is not secure"));
     };
 
     let idle = pacing.idle_limit;
@@ -254,7 +254,7 @@ async fn try_once(
     };
     if !response.status().is_success() {
         return Err(failed(format!(
-            "The storage answered {}",
+            "the storage answered {}",
             response.status().as_u16()
         )));
     }
@@ -262,7 +262,7 @@ async fn try_once(
     let part = cache.part_path(object);
     let mut file = tokio::fs::File::create(&part)
         .await
-        .map_err(|_| failed("The file cannot be written"))?;
+        .map_err(|_| failed("the file cannot be written"))?;
     let mut received: u64 = 0;
     loop {
         let chunk = tokio::select! {
@@ -273,55 +273,55 @@ async fn try_once(
             Err(_) => return Err(failed(idle_detail())),
             Ok(Err(_)) => {
                 return Err(failed(format!(
-                    "The download stopped after {received} of {size} bytes"
+                    "the download stopped after {received} of {size} bytes"
                 )));
             }
             Ok(Ok(None)) => break,
             Ok(Ok(Some(chunk))) => {
                 received += chunk.len() as u64;
                 if received > size {
-                    return Err(failed(format!("The storage sent more than {size} bytes")));
+                    return Err(failed(format!("the storage sent more than {size} bytes")));
                 }
                 file.write_all(&chunk)
                     .await
-                    .map_err(|_| failed("The file cannot be written"))?;
+                    .map_err(|_| failed("the file cannot be written"))?;
                 progress(received as f32 / size.max(1) as f32);
             }
         }
     }
     file.flush()
         .await
-        .map_err(|_| failed("The file cannot be written"))?;
+        .map_err(|_| failed("the file cannot be written"))?;
     // All of it on the disk before the rename gives the part its name.
     file.sync_all()
         .await
-        .map_err(|_| failed("The file cannot be written"))?;
+        .map_err(|_| failed("the file cannot be written"))?;
     drop(file);
     if received != size {
         return Err(failed(format!(
-            "The download stopped after {received} of {size} bytes"
+            "the download stopped after {received} of {size} bytes"
         )));
     }
     let path = cache
         .keep(object, size, SystemTime::now())
-        .map_err(|_| failed("The file cannot be kept"))?;
+        .map_err(|_| failed("the file cannot be kept"))?;
     progress(1.0);
     Ok(path)
 }
 
 fn idle_detail() -> String {
-    "The storage sent no byte for too long".into()
+    "the storage sent no byte for too long".into()
 }
 
 /// What a failure to send says, with no address, no host and no cause's text.
 fn transport(error: reqwest::Error) -> String {
     let error = error.without_url();
     if error.is_connect() {
-        "The storage could not be reached"
+        "the storage could not be reached"
     } else if error.is_timeout() {
-        "The storage did not answer in time"
+        "the storage did not answer in time"
     } else {
-        "The request to the storage failed"
+        "the request to the storage failed"
     }
     .into()
 }

@@ -323,7 +323,7 @@ async fn a_trial_ended_by_its_limit_says_so() {
     assert_eq!(found.encoder, Some(Encoder::Qsv));
     assert_eq!(
         found.skipped,
-        [skipped("NVENC", "The trial did not finish in 20 seconds")]
+        [skipped("NVENC", "the trial did not finish in 20 seconds")]
     );
 }
 
@@ -752,7 +752,7 @@ async fn a_gpu_encode_past_its_limit_is_made_in_software() {
     // Both runs past their limit: the limit is what each run ended with, and
     // the second is what the job says.
     match result {
-        Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool took too long"),
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, "the tool took too long"),
         other => panic!("{other:?}"),
     }
     assert_eq!(seen.into_inner().unwrap(), [0.0, 0.0], "two runs");
@@ -850,7 +850,7 @@ async fn a_tool_that_goes_quiet_is_ended() {
     .await
     .expect("the quiet ends the tool");
     match ran {
-        Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool stopped answering"),
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, "the tool stopped answering"),
         other => panic!("{:?}", other.map(|r| r.ok)),
     }
     assert!(started.elapsed() < Duration::from_secs(30));
@@ -899,7 +899,7 @@ async fn a_tool_that_goes_quiet_is_ended() {
     )
     .await;
     match ran {
-        Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool stopped answering"),
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, "the tool stopped answering"),
         other => panic!("{:?}", other.map(|r| r.ok)),
     }
 
@@ -962,7 +962,7 @@ async fn a_gpu_encode_that_goes_quiet_is_made_in_software() {
     )
     .await;
     match result {
-        Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool stopped answering"),
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, "the tool stopped answering"),
         other => panic!("{other:?}"),
     }
     assert_eq!(seen.into_inner().unwrap(), [0.0, 0.0], "two runs");

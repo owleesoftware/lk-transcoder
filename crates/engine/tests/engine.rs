@@ -1315,7 +1315,7 @@ async fn a_lost_job_is_reported() {
     assert_eq!(s.recent[0].reason.as_deref(), Some("encoder_error"));
     assert_eq!(
         s.recent[0].detail.as_deref(),
-        Some("The job stopped unexpectedly")
+        Some("the job stopped unexpectedly")
     );
     // Check-ins go on after it; still one `fail`.
     let after = w.check_in_bodies().await.len();
@@ -1328,7 +1328,7 @@ async fn a_lost_job_is_reported() {
     assert_eq!(job_of(&fails[0]), Uuid::from_u128(1));
     assert_eq!(
         body_of(&fails[0]),
-        json!({ "reason": "encoder_error", "detail": "The job stopped unexpectedly" })
+        json!({ "reason": "encoder_error", "detail": "the job stopped unexpectedly" })
     );
     assert!(w.work_files().is_empty(), "{:?}", w.work_files());
     assert_eq!(w.host.awake(), [true, false]);

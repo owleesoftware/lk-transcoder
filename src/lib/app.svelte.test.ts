@@ -159,7 +159,7 @@ describe('app_state', () => {
 		expect(app.code).toBe('https://api.example.org#spent');
 		expect(app.connecting).toBe(false);
 		expect(app.message).toBe(
-			'This code is not valid or has been used. Get a new code under Queue in Lightkeeper.'
+			'this code is not valid or has been used. get a new code under queue in lightkeeper.'
 		);
 	});
 
@@ -167,7 +167,7 @@ describe('app_state', () => {
 		const app = new AppState(fake({ ...connectView, notice: 'unauthorized' }).backend);
 		await app.init();
 		expect(app.notice).toBe(
-			'This transcoder is no longer connected. Get a new code under Queue in Lightkeeper.'
+			'this transcoder is no longer connected. get a new code under queue in lightkeeper.'
 		);
 	});
 });
@@ -186,7 +186,7 @@ describe('update_gate', () => {
 		expect(app.screen).toBe('work');
 	});
 
-	test('a newer version shows only Update required, and the view is never asked for', async () => {
+	test('a newer version shows only update required, and the view is never asked for', async () => {
 		const f = fake(workView, null, async () => '0.2.0');
 		const app = new AppState(f.backend);
 		await app.init();
@@ -217,7 +217,7 @@ describe('update_gate', () => {
 		expect(app.installing).toBe(true);
 		await installing;
 		expect(app.installing).toBe(false);
-		expect(app.updateMessage).toBe('The update could not be installed. Try again.');
+		expect(app.updateMessage).toBe('the update could not be installed. try again.');
 		await app.installUpdate();
 		expect(f.calls).toEqual(['updateInstall', 'updateInstall']);
 		expect(app.updateMessage).toBe('');
@@ -302,30 +302,30 @@ describe('tools_state', () => {
 			return app.toolsMessage;
 		};
 		expect(said({ state: 'failed', reason: 'unreachable' })).toBe(
-			'The download failed. Check the connection and try again.'
+			'the download failed. check the connection and try again.'
 		);
 		expect(said({ state: 'failed', reason: 'refused', name: 'libvips' })).toBe(
-			"libvips could not be downloaded from its maker's address. Use a copy of your own, or look for a newer version of this app."
+			"libvips could not be downloaded from its maker's address. use a copy of your own, or look for a newer version of this app."
 		);
 		expect(said({ state: 'failed', reason: 'refused', name: 'ffmpeg' })).toBe(
-			"FFmpeg could not be downloaded from its maker's address. Use a copy of your own, or look for a newer version of this app."
+			"FFmpeg could not be downloaded from its maker's address. use a copy of your own, or look for a newer version of this app."
 		);
 		expect(said({ state: 'missing', reason: 'removed', name: 'ffprobe.exe', bytes: 1 })).toBe(
-			'ffprobe.exe was removed after the download, perhaps by an antivirus program. Allow it there, or use a copy of your own.'
+			'ffprobe.exe was removed after the download, perhaps by an antivirus program. allow it there, or use a copy of your own.'
 		);
 		expect(said({ state: 'failed', reason: 'notTheFile' })).toBe(
-			'The file was not the one expected. Try again later, or use a copy of your own.'
+			'the file was not the one expected. try again later, or use a copy of your own.'
 		);
 		expect(said({ state: 'failed', reason: 'noSpace', needs: 262_011_421 })).toBe(
-			'Needs 262 MB free on this disk.'
+			'needs 262 MB free on this disk.'
 		);
-		expect(said({ state: 'failed', reason: 'unpack' })).toBe('The files could not be unpacked.');
+		expect(said({ state: 'failed', reason: 'unpack' })).toBe('the files could not be unpacked.');
 		expect(said({ state: 'missing', reason: 'file', name: 'ffprobe.exe', bytes: 0 })).toBe(
 			'ffprobe.exe is not in that folder.'
 		);
 		expect(said({ state: 'missing', reason: 'tool', name: 'vips', bytes: 0 })).toBe('vips did not start.');
 		expect(said({ state: 'missing', reason: 'encoder', name: 'libx265', bytes: 0 })).toBe(
-			'That FFmpeg has no libx265 encoder.'
+			'that FFmpeg has no libx265 encoder.'
 		);
 		expect(said({ state: 'missing', reason: null, name: null, bytes: 1 })).toBe('');
 		expect(said({ state: 'downloading', done: 0, total: 1 })).toBe('');
@@ -366,8 +366,8 @@ describe('tools_state', () => {
 
 	test('a folder refused puts the field back and says why', async () => {
 		for (const [word, sentence] of [
-			['folder', 'Enter the whole path of a folder, or leave it empty.'],
-			['settings', 'The setting could not be saved. Try again.']
+			['folder', 'enter the whole path of a folder, or leave it empty.'],
+			['settings', 'the setting could not be saved. try again.']
 		]) {
 			const f = fake(toolsView({ state: 'missing', reason: null, name: null, bytes: 1 }), null, async () => null, word);
 			const app = new AppState(f.backend);
@@ -386,7 +386,7 @@ describe('tools_state', () => {
 		await app.init();
 		expect(app.toolsMessage).toBe('');
 		await app.fetchTools();
-		expect(app.toolsMessage).toBe('The download failed. Check the connection and try again.');
+		expect(app.toolsMessage).toBe('the download failed. check the connection and try again.');
 		expect(app.toolsBusy).toBe(false);
 		// A download that shows progress after all: the sentence goes.
 		f.sendView(toolsView({ state: 'downloading', done: 0, total: 1 }));
@@ -395,7 +395,7 @@ describe('tools_state', () => {
 		// A change of folders clears it.
 		f.sendView(toolsView(MISSING));
 		await app.fetchTools();
-		expect(app.toolsMessage).toBe('The download failed. Check the connection and try again.');
+		expect(app.toolsMessage).toBe('the download failed. check the connection and try again.');
 		await app.useDownload('vipsDir');
 		expect(app.toolsMessage).toBe('');
 		expect(app.toolsDownloadFailed).toBe(false);
@@ -427,7 +427,7 @@ describe('tools_state', () => {
 		const app = new AppState(f.backend);
 		await app.init();
 		await app.chooseFolder('vipsDir');
-		expect(app.dirsMessage).toBe('The setting could not be saved. Try again.');
+		expect(app.dirsMessage).toBe('the setting could not be saved. try again.');
 	});
 
 	test('a folder picker closed without a choice saves nothing', async () => {
@@ -481,7 +481,7 @@ describe('tools_held_and_busy', () => {
 		const job = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
 		app.view = { ...workView, status: { ...status, job }, tools: { ...READY, pins: PINS } };
 		expect(app.toolsHeld).toBe(true);
-		expect(app.toolsHeldMessage).toBe('The tools can be changed when the job in hand has finished.');
+		expect(app.toolsHeldMessage).toBe('the tools can be changed when the job in hand has finished.');
 	});
 
 	test('a command refused for a job in hand says so too', async () => {
@@ -489,7 +489,7 @@ describe('tools_held_and_busy', () => {
 		const app = new AppState(f.backend);
 		await app.init();
 		await app.fetchTools();
-		expect(app.toolsHeldMessage).toBe('The tools can be changed when the job in hand has finished.');
+		expect(app.toolsHeldMessage).toBe('the tools can be changed when the job in hand has finished.');
 		app.editDir('vipsDir', 'C:\\v');
 		await app.commitDir('vipsDir');
 		expect(app.dirText('vipsDir')).toBe('');

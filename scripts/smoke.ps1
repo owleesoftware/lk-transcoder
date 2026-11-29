@@ -8,7 +8,7 @@ The smoke test of the installed app, run by the `installer` job of
 2. checks the installed folder: the licences folder holds the app's own files
    and no tools folder is installed;
 3. starts the app and waits up to 60 seconds for a top-level window titled
-   "Lightkeeper Transcoder", then a few seconds more for the page to draw;
+   "lightkeeper transcoder", then a few seconds more for the page to draw;
 4. takes a picture of the app's window (its rectangle on the screen),
    screens/first-start.png (a first start shows the Tools screen);
 5. presses "Download" through UI Automation (the button found by its name in
@@ -17,8 +17,8 @@ The smoke test of the installed app, run by the `installer` job of
    minutes for the heading of the pairing screen, "Connect this
    transcoder", takes screens/after-download.png, and checks that the data
    folder holds tools\<id>\ffmpeg\ffmpeg.exe;
-6. presses "Get a code in Lightkeeper" the same way and, within 15 seconds,
-   requires that the window does not say "The browser could not be opened"
+6. presses "get a code in lightkeeper" the same way and, within 15 seconds,
+   requires that the window does not say "the browser could not be opened"
    and that a browser process that was not running before the press has
    started (it prints what started, and the handler Windows has for
    `https`); then it ends the processes the press started, and only those;
@@ -44,7 +44,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$Product = 'Lightkeeper Transcoder'
+$Product = 'lightkeeper transcoder'
 $Identifier = 'software.owlee.lightkeeper.transcoder'
 $WindowWait = 60
 $DrawWait = 12
@@ -55,10 +55,10 @@ $TreeWait = 60
 $DownloadWait = 300
 $BrowserWait = 15
 # The words of the page it looks for, as src/lib/text.ts has them.
-$DownloadButton = 'Download'
-$ConnectHeading = 'Connect this transcoder'
-$LightkeeperButton = 'Get a code in Lightkeeper'
-$LightkeeperFailed = 'The browser could not be opened. Go to app.lkpr.site and open Queue.'
+$DownloadButton = 'download'
+$ConnectHeading = 'connect this transcoder'
+$LightkeeperButton = 'get a code in lightkeeper'
+$LightkeeperFailed = 'the browser could not be opened. go to app.lkpr.site and open queue.'
 # The programs of the browsers a runner may have, without `.exe`; the one the
 # handler of `https` names is added to them.
 $Browsers = @('msedge', 'chrome', 'firefox', 'brave', 'opera', 'iexplore', 'OpenWith')

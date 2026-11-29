@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { CONNECT_WORDS, REASONS, STAGES, bytes, connectMessage, reasonText, stageText } from './text';
+import { CONNECT_WORDS, REASONS, STAGES, bytes, connectMessage, connectionText, reasonText, stageText, text } from './text';
 
 describe('text_table', () => {
 	test('each connect word has its sentence', () => {
@@ -16,21 +16,21 @@ describe('text_table', () => {
 		]);
 		for (const word of CONNECT_WORDS) {
 			const sentence = connectMessage(word);
-			expect(sentence, word).toMatch(/^[A-Z].*\.$/);
+			expect(sentence, word).toMatch(/^[a-z].*\.$/);
 			expect(sentence).not.toContain('_');
 		}
 		expect(connectMessage('data_dir')).toBe(
-			'The app cannot use its data folder. Check that the disk has room and that the folder can be written to, then start the app again.'
+			'the app cannot use its data folder. check that the disk has room and that the folder can be written to, then start the app again.'
 		);
 		expect(connectMessage('store')).toBe(
-			"The key could not be kept on this PC. Ask for a new code on the transcoder's page under Queue, and try again."
+			"the key could not be kept on this PC. ask for a new code on the transcoder's page under queue, and try again."
 		);
 		expect(connectMessage('unreadable')).toBe(
-			"The saved key cannot be read. Ask for a new code on the transcoder's page under Queue."
+			"the saved key cannot be read. ask for a new code on the transcoder's page under queue."
 		);
-		expect(connectMessage('connected')).toBe('This transcoder is already connected.');
+		expect(connectMessage('connected')).toBe('this transcoder is already connected.');
 		expect(connectMessage('unauthorized')).toBe(
-			'This transcoder is no longer connected. Get a new code under Queue in Lightkeeper.'
+			'this transcoder is no longer connected. get a new code under queue in lightkeeper.'
 		);
 	});
 
@@ -47,10 +47,10 @@ describe('text_table', () => {
 			'object_too_large'
 		]);
 		for (const reason of REASONS) {
-			expect(reasonText(reason), reason).toMatch(/^[A-Z].*\.$/);
+			expect(reasonText(reason), reason).toMatch(/^[a-z].*\.$/);
 		}
 		expect(reasonText('quota_exceeded')).toBe(
-			"The owner of the directory has no room left at the variant's location."
+			"the owner of the directory has no room left at the variant's location."
 		);
 	});
 
@@ -63,7 +63,7 @@ describe('text_table', () => {
 	});
 
 	test('each stage has its word', () => {
-		expect(STAGES.map(stageText)).toEqual(['Downloading', 'Encoding', 'Uploading']);
+		expect(STAGES.map(stageText)).toEqual(['downloading', 'encoding', 'uploading']);
 	});
 
 	test('sizes are in decimal units', () => {
@@ -74,5 +74,35 @@ describe('text_table', () => {
 		expect(bytes(999_960)).toBe('1 MB');
 		expect(bytes(2_340_000_000)).toBe('2.3 GB');
 		expect(bytes(5_000_000_000_000)).toBe('5 TB');
+	});
+});
+
+describe('lowercase', () => {
+	/**
+	 * What keeps its capitals on purpose: units and abbreviations, other
+	 * makers' names as they write them, and the names in the legal line.
+	 */
+	const KEPT = ['FFmpeg', 'GPU', 'PC', 'MB', '(C)', 'Owlee Software Ltd', 'GNU General Public License'];
+
+	/** Every string under `value`; a function is called with a lowercase word for each argument. */
+	function strings(value: unknown): string[] {
+		if (typeof value === 'string') return [value];
+		if (typeof value === 'function') return strings(value(...Array(value.length).fill('x')));
+		if (value && typeof value === 'object') return Object.values(value).flatMap(strings);
+		return [];
+	}
+
+	test('every word the screens show is in lowercase, sentence starts and the product\'s name included', () => {
+		const shown = [
+			...strings(text),
+			text.tools.body(null),
+			...[...CONNECT_WORDS, 'unauthorized', 'unreadable'].map(connectMessage),
+			...REASONS.map(reasonText),
+			...STAGES.map(stageText),
+			...['online', 'connecting', 'unreachable'].map(connectionText)
+		];
+		expect(shown.length).toBeGreaterThan(100);
+		const capitals = shown.filter((sentence) => /[A-Z]/.test(KEPT.reduce((rest, kept) => rest.replaceAll(kept, ''), sentence)));
+		expect(capitals).toEqual([]);
 	});
 });

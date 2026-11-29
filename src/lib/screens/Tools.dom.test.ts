@@ -63,22 +63,22 @@ const MISSING = { state: 'missing', reason: null, name: null, bytes: 1_000_000 }
 describe('tools_screen_in_a_document', () => {
 	test('Download is a button pressed by keyboard', () => {
 		const { calls } = open(MISSING);
-		const download = button('Download');
+		const download = button('download');
 		download.focus();
 		expect(document.activeElement).toBe(download);
 		download.click();
 		expect(calls).toEqual(['fetchTools']);
 	});
 
-	test('"I have them already" opens the fields, and a folder typed is saved on Enter', async () => {
+	test('"use my own copies" opens the fields, and a folder typed is saved on Enter', async () => {
 		const { calls } = open(MISSING);
-		const toggle = button('I have them already');
+		const toggle = button('use my own copies');
 		expect(toggle.getAttribute('aria-expanded')).toBe('false');
 		toggle.click();
 		flushSync();
 		expect(toggle.getAttribute('aria-expanded')).toBe('true');
 		const field = document.querySelector<HTMLInputElement>('#tools-ffmpegDir')!;
-		expect(field.labels![0].textContent).toBe('Folder with ffmpeg.exe and ffprobe.exe');
+		expect(field.labels![0].textContent).toBe('folder with ffmpeg.exe and ffprobe.exe');
 		expect(toggle.getAttribute('aria-controls')).toBe(document.getElementById('tools-folders')!.id);
 		field.value = 'C:\\ffmpeg';
 		field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -86,7 +86,7 @@ describe('tools_screen_in_a_document', () => {
 		await tick();
 		await Promise.resolve();
 		expect(calls).toEqual(['setToolsDirs C:\\ffmpeg null']);
-		button('Choose folder…').click();
+		button('choose folder…').click();
 		await tick();
 		expect(calls).toContain('chooseFolder');
 	});
@@ -96,11 +96,11 @@ describe('tools_screen_in_a_document', () => {
 		const region = document.getElementById('tools-message')!;
 		expect(region.getAttribute('role')).toBe('alert');
 		expect(region.textContent!.trim()).toBe('');
-		button('Cancel').click();
+		button('cancel').click();
 		app.view = viewOf({ state: 'failed', reason: 'unreachable' });
 		flushSync();
 		expect(document.getElementById('tools-message')).toBe(region);
-		expect(region.textContent!.trim()).toBe('The download failed. Check the connection and try again.');
+		expect(region.textContent!.trim()).toBe('the download failed. check the connection and try again.');
 		const progress = document.querySelector('progress');
 		expect(progress).toBeNull();
 	});
@@ -132,14 +132,14 @@ describe('tools_screen_in_a_document', () => {
 		const progress = document.querySelector('progress')!;
 		expect(progress.value).toBe(25);
 		const label = document.getElementById(progress.getAttribute('aria-labelledby')!)!;
-		expect(label.textContent!.trim()).toBe('Downloading… 25%');
+		expect(label.textContent!.trim()).toBe('downloading… 25%');
 	});
 });
 
 describe('tools_screen_busy', () => {
 	test('Download is disabled while a download is asked for', async () => {
 		const { app } = open(MISSING);
-		const download = button('Download');
+		const download = button('download');
 		expect(download.disabled).toBe(false);
 		const asked = app.fetchTools();
 		flushSync();

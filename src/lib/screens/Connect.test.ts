@@ -29,20 +29,20 @@ describe('connect_screen', () => {
 		const app = new AppState(backend);
 		app.connectError = 'invalid_code';
 		const { region, input } = parts(app);
-		expect(region![1]).toContain('This code is not valid or has been used.');
+		expect(region![1]).toContain('this code is not valid or has been used.');
 		expect(input).toMatch(/aria-describedby="[^"]*code-message/);
 		expect(input).toContain('aria-invalid="true"');
 	});
 });
 
 describe('connect_screen_lightkeeper', () => {
-	const SENTENCE = 'The browser could not be opened. Go to app.lkpr.site and open Queue.';
+	const SENTENCE = 'the browser could not be opened. go to app.lkpr.site and open queue.';
 
-	/** The region under "Get a code in Lightkeeper", and the button. */
+	/** The region under "get a code in lightkeeper", and the button. */
 	function lightkeeper(app: AppState) {
 		const { body } = render(Connect, { props: { app } });
 		const region = body.match(/<[a-z]+[^>]*id="lightkeeper-message"[^>]*>([\s\S]*?)<\/[a-z]+>/);
-		const button = body.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*Get a code in Lightkeeper(?:(?!<\/button>)[\s\S])*<\/button>/);
+		const button = body.match(/<button[^>]*>(?:(?!<\/button>)[\s\S])*get a code in lightkeeper(?:(?!<\/button>)[\s\S])*<\/button>/);
 		return { body, region, button: button?.[0] ?? null };
 	}
 
@@ -50,8 +50,8 @@ describe('connect_screen_lightkeeper', () => {
 		const { body, region, button } = lightkeeper(new AppState(backend));
 		expect(button, 'the button is rendered').not.toBeNull();
 		expect(button).toContain('type="button"');
-		expect(body.indexOf('Get a code in Lightkeeper')).toBeGreaterThan(body.indexOf('type="submit"'));
-		expect(body).toContain('Paste the code shown under Queue in Lightkeeper.');
+		expect(body.indexOf('get a code in lightkeeper')).toBeGreaterThan(body.indexOf('type="submit"'));
+		expect(body).toContain('paste the code shown under queue in lightkeeper.');
 		// The live region is there before it has anything to say.
 		expect(region, 'the region is rendered').not.toBeNull();
 		expect(region![0]).toContain('role="alert"');

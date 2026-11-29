@@ -20,8 +20,8 @@ use crate::tools::Tools;
 use crate::upload::send_result_with;
 use crate::video::{Encoder, make_video};
 
-const OTHER_KIND: &str = "This version of the app cannot do this kind of job";
-const UNREADABLE_SETTINGS: &str = "Settings the app cannot read";
+const OTHER_KIND: &str = "this version of the app cannot do this kind of job";
+const UNREADABLE_SETTINGS: &str = "settings the app cannot read";
 /// The first wait for a server that does not answer.
 const SERVER_WAIT: Duration = Duration::from_secs(5);
 /// The longest wait is this many first waits: 60 seconds.
@@ -58,7 +58,7 @@ pub(crate) enum Stopped {
 }
 
 /// The detail of a job failed by an answer of the server that cannot be read.
-const UNREADABLE_ANSWER: &str = "The server's answer cannot be read";
+const UNREADABLE_ANSWER: &str = "the server's answer cannot be read";
 
 impl Stopped {
     /// What the job ends with. A refusal and an answer that cannot be read fail
@@ -69,7 +69,7 @@ impl Stopped {
             Stopped::Unauthorized => JobError::Unauthorized,
             Stopped::Gone => JobError::Gone,
             Stopped::Refused { code, .. } if !code.is_empty() => failed(code),
-            Stopped::Refused { status, .. } => failed(format!("The server answered {status}")),
+            Stopped::Refused { status, .. } => failed(format!("the server answered {status}")),
             Stopped::Unreadable => failed(UNREADABLE_ANSWER.into()),
         }
     }
@@ -397,10 +397,10 @@ async fn produce(
 fn room_to_encode(host: &dyn Host, work: &Path, needed: u64) -> Result<(), JobError> {
     let free = host
         .free_space(work)
-        .map_err(|_| JobError::NoSpace("The free space cannot be read".into()))?;
+        .map_err(|_| JobError::NoSpace("the free space cannot be read".into()))?;
     if free < needed {
         return Err(JobError::NoSpace(format!(
-            "Needs {needed} bytes free, has {free}"
+            "needs {needed} bytes free, has {free}"
         )));
     }
     Ok(())
@@ -512,7 +512,7 @@ pub(crate) fn without_data_dir(detail: &str, data_dir: &Path) -> String {
 }
 
 /// The detail of a job whose run ended without an outcome (it panicked).
-pub(crate) const LOST_JOB: &str = "The job stopped unexpectedly";
+pub(crate) const LOST_JOB: &str = "the job stopped unexpectedly";
 
 /// A job whose run was lost: its work directory removed and `encoder_error`
 /// reported, so the server does not hand it out again as if it still ran.
@@ -553,7 +553,7 @@ impl WorkDir {
     fn make(path: PathBuf) -> Result<WorkDir, String> {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path)
-            .map_err(|_| "The work directory cannot be made".to_owned())?;
+            .map_err(|_| "the work directory cannot be made".to_owned())?;
         Ok(WorkDir(path))
     }
 }

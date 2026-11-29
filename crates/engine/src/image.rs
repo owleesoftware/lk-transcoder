@@ -13,7 +13,7 @@ use crate::settings::JobLimits;
 use crate::size::fit;
 use crate::tools::{Tools, last_line, run};
 
-const UNREADABLE: &str = "Not an image the app can read";
+const UNREADABLE: &str = "not an image the app can read";
 /// `uhdrload` reads a JPEG with an Ultra HDR gain map: it is a JPEG.
 const ACCEPTED: [&str; 5] = ["jpegload", "uhdrload", "pngload", "webpload", "tiffload"];
 /// The first quality tried, and the floor of the search.
@@ -113,7 +113,7 @@ pub async fn read_facts(
         || (loader == "heifload" && field("heif-compression").await?.as_deref() == Some("av1"));
     if !accepted {
         return Err(JobError::Unsupported(format!(
-            "Not a JPEG, PNG, WebP, TIFF or AVIF image ({})",
+            "not a JPEG, PNG, WebP, TIFF or AVIF image ({})",
             loader.chars().take(64).collect::<String>()
         )));
     }
@@ -187,7 +187,7 @@ pub async fn make_image(
         let _ = std::fs::remove_file(&linked);
         if std::fs::hard_link(source, &linked).is_err() {
             std::fs::copy(source, &linked)
-                .map_err(|e| JobError::Encoder(format!("Cannot copy the original: {e}")))?;
+                .map_err(|e| JobError::Encoder(format!("cannot copy the original: {e}")))?;
         }
         linked
     } else {
@@ -200,7 +200,7 @@ pub async fn make_image(
     let pixels = u64::from(facts.width) * u64::from(facts.height);
     if limits.max_pixels.is_some_and(|most| pixels > most) {
         return Err(JobError::Unsupported(format!(
-            "The picture is too large ({} by {})",
+            "the picture is too large ({} by {})",
             facts.width, facts.height
         )));
     }
@@ -227,7 +227,7 @@ pub async fn make_image(
     let max = settings.max_bytes;
     let keep = || {
         std::fs::rename(&next, &out)
-            .map_err(|e| JobError::Encoder(format!("Cannot keep the result: {e}")))
+            .map_err(|e| JobError::Encoder(format!("cannot keep the result: {e}")))
     };
 
     if encoder.encode(TOP_QUALITY, stored(sides)).await? <= max {
@@ -252,7 +252,7 @@ pub async fn make_image(
             loop {
                 if sides == (1, 1) {
                     return Err(JobError::Encoder(format!(
-                        "Cannot fit {max} bytes, even at 1 pixel a side"
+                        "cannot fit {max} bytes, even at 1 pixel a side"
                     )));
                 }
                 let factor = ((max as f64 / size as f64).sqrt() * 0.95).clamp(0.5, 0.95);
@@ -272,18 +272,18 @@ pub async fn make_image(
         .await
         .map_err(|e| match e {
             JobError::Unsupported(detail) => {
-                JobError::Encoder(format!("Cannot read the result: {detail}"))
+                JobError::Encoder(format!("cannot read the result: {detail}"))
             }
             other => other,
         })?;
     let size = std::fs::metadata(&out)
-        .map_err(|e| JobError::Encoder(format!("Cannot read the result: {e}")))?
+        .map_err(|e| JobError::Encoder(format!("cannot read the result: {e}")))?
         .len();
     let (width, height) = made.displayed();
     // It should never happen; checked, it is a promise of the code.
     if !within((width, height), size, settings, source_sides) {
         return Err(JobError::Encoder(
-            "The result is outside its limits".to_owned(),
+            "the result is outside its limits".to_owned(),
         ));
     }
     progress(1.0);

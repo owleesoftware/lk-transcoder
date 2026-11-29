@@ -82,11 +82,11 @@ pub struct Ran {
 }
 
 /// What a tool that ran past its limit ends with.
-pub(crate) const TOO_LONG: &str = "The tool took too long";
+pub(crate) const TOO_LONG: &str = "the tool took too long";
 
 /// Runs a program to its end with stdin closed. When cancel fires the child is killed
 /// and the answer is Err(JobError::Cancelled); when it runs longer than `limit`
-/// it is killed too, and the answer is `Encoder("The tool took too long")`.
+/// it is killed too, and the answer is `Encoder("the tool took too long")`.
 /// Without a `limit` it may run as long as it runs. On Windows the child gets
 /// no console window.
 pub async fn run(
@@ -104,7 +104,7 @@ pub async fn run(
 /// skipped. The error output is kept as `run` keeps it. `line` answers
 /// whether the line showed the work moving: when none does for `quiet`
 /// (from the start, or since the last), the child is killed and the answer
-/// is `Encoder("The tool stopped answering")`. Without a `quiet`, the lines
+/// is `Encoder("the tool stopped answering")`. Without a `quiet`, the lines
 /// are handed on and nothing is watched.
 pub async fn run_lines(
     program: &Path,
@@ -131,7 +131,7 @@ enum Stdout<'a> {
 }
 
 /// What a tool that went quiet for too long ends with.
-const QUIET: &str = "The tool stopped answering";
+const QUIET: &str = "the tool stopped answering";
 
 async fn run_with(
     program: &Path,
@@ -157,7 +157,7 @@ async fn run_with(
     }
     let mut child = command
         .spawn()
-        .map_err(|e| JobError::Encoder(format!("Cannot run {}: {e}", tool_name(program))))?;
+        .map_err(|e| JobError::Encoder(format!("cannot run {}: {e}", tool_name(program))))?;
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
     let moved = Mutex::new(tokio::time::Instant::now());
@@ -187,7 +187,7 @@ async fn run_with(
             tokio::join!(child.wait(), read_stdout, keep(stderr, Keep::End))
         } => {
             let status = status.map_err(|e| {
-                JobError::Encoder(format!("Lost {}: {e}", tool_name(program)))
+                JobError::Encoder(format!("lost {}: {e}", tool_name(program)))
             })?;
             Ok(Ran {
                 ok: status.success(),

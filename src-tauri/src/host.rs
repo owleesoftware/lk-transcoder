@@ -34,8 +34,8 @@ impl SystemHost {
                     match keepawake::Builder::default()
                         .idle(true)
                         .display(false)
-                        .reason("A job is running")
-                        .app_name("Lightkeeper Transcoder")
+                        .reason("a job is running")
+                        .app_name("lightkeeper transcoder")
                         .app_reverse_domain("software.owlee.lightkeeper.transcoder")
                         .create()
                     {
@@ -45,7 +45,7 @@ impl SystemHost {
                         Err(_) if !warned => {
                             warned = true;
                             eprintln!(
-                                "The system does not let the app keep it awake during a job."
+                                "the system does not let the app keep it awake during a job."
                             );
                         }
                         Err(_) => {}
