@@ -1,0 +1,275 @@
+#[path = "support/clips.rs"]
+mod clips;
+
+use std::path::Path;
+
+use clips::Clips;
+use engine::api::{Codec, VideoSettings};
+use engine::error::JobError;
+use engine::video::{VideoFacts, probe, read_probe};
+use tokio_util::sync::CancellationToken;
+
+const UNREADABLE: &str = "Not a video the app can read";
+
+/// What ffprobe answers for a plain clip: H.264 in an MP4 with one AAC stream.
+const PLAIN: &str = r#"{
+    "streams": [
+        {
+            "index": 0,
+            "codec_name": "h264",
+            "profile": "High",
+            "codec_type": "video",
+            "codec_tag_string": "avc1",
+            "width": 640,
+            "height": 360,
+            "pix_fmt": "yuv420p",
+            "color_range": "tv",
+            "color_space": "bt709",
+            "color_transfer": "bt709",
+            "color_primaries": "bt709",
+            "r_frame_rate": "30/1",
+            "duration": "2.000000",
+            "disposition": { "default": 1, "attached_pic": 0, "timed_thumbnails": 0 },
+            "tags": { "language": "und", "handler_name": "VideoHandler" }
+        },
+        {
+            "index": 1,
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "sample_rate": "48000",
+            "channels": 1,
+            "duration": "2.000000",
+            "disposition": { "default": 1, "attached_pic": 0, "timed_thumbnails": 0 }
+        }
+    ],
+    "format": {
+        "filename": "clip.mp4",
+        "nb_streams": 2,
+        "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+        "duration": "2.000000",
+        "probe_score": 100
+    }
+}"#;
+
+fn fixture(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    std::fs::read_to_string(path).expect("the fixture")
+}
+
+/// `PLAIN` with `change` made to its JSON.
+fn plain_with(change: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut value: serde_json::Value = serde_json::from_str(PLAIN).unwrap();
+    change(&mut value);
+    value.to_string()
+}
+
+fn refusal(result: Result<VideoFacts, JobError>) -> String {
+    match result {
+        Err(JobError::Unsupported(detail)) => detail,
+        other => panic!("not a refusal: {other:?}"),
+    }
+}
+
+#[test]
+fn read_probe_table() {
+    assert_eq!(
+        read_probe(PLAIN).unwrap(),
+        VideoFacts {
+            width: 640,
+            height: 360,
+            rotation: 0,
+            codec: Codec::H264,
+            pixel_format: "yuv420p".to_owned(),
+            range: Some("tv".to_owned()),
+            primaries: Some("bt709".to_owned()),
+            transfer: Some("bt709".to_owned()),
+            matrix: Some("bt709".to_owned()),
+            has_audio: true,
+            duration: 2.0,
+        }
+    );
+
+    // A MOV of a phone: HEVC, AAC, two metadata streams, turned a quarter.
+    let phone = read_probe(&fixture("iphone.json")).unwrap();
+    assert_eq!((phone.width, phone.height), (1920, 1080));
+    assert_eq!(phone.rotation, 90);
+    assert_eq!(phone.codec, Codec::Hevc);
+    assert!(phone.has_audio);
+
+    assert_eq!(
+        refusal(read_probe(&fixture("dolby-vision.json"))),
+        "Dolby Vision video"
+    );
+    for text in ["", "not JSON", "[]", "{\"streams\": 3}", "{}"] {
+        assert_eq!(refusal(read_probe(text)), UNREADABLE, "{text:?}");
+    }
+
+    // A cover picture is not a second video.
+    let covered = plain_with(|v| {
+        let cover = serde_json::json!({
+            "index": 2, "codec_name": "mjpeg", "codec_type": "video",
+            "width": 300, "height": 300, "pix_fmt": "yuvj420p",
+            "disposition": { "default": 0, "attached_pic": 1 }
+        });
+        v["streams"].as_array_mut().unwrap().push(cover);
+    });
+    assert_eq!(read_probe(&covered).unwrap().width, 640);
+
+    let second_video = plain_with(|v| {
+        let copy = v["streams"][0].clone();
+        v["streams"].as_array_mut().unwrap().push(copy);
+    });
+    assert_eq!(refusal(read_probe(&second_video)), "2 video streams");
+
+    // An older file holds only the tag `rotate`, turned clockwise.
+    let tagged = plain_with(|v| v["streams"][0]["tags"]["rotate"] = "270".into());
+    assert_eq!(read_probe(&tagged).unwrap().rotation, 270);
+    // A display matrix is turned anticlockwise, and brought to a quarter.
+    for (matrix, rotation) in [
+        (-90.0, 90),
+        (90.0, 270),
+        (180.0, 180),
+        (-180.0, 180),
+        (-91.5, 90),
+    ] {
+        let turned = plain_with(|v| {
+            v["streams"][0]["side_data_list"] = serde_json::json!([
+                { "side_data_type": "Display Matrix", "displaymatrix": "", "rotation": matrix }
+            ]);
+        });
+        assert_eq!(read_probe(&turned).unwrap().rotation, rotation, "{matrix}");
+    }
+
+    // Colour values that are unknown are none.
+    let unknown = plain_with(|v| {
+        v["streams"][0]["color_transfer"] = "unknown".into();
+        v["streams"][0]["color_space"] = serde_json::Value::Null;
+        v["streams"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("color_range");
+    });
+    let facts = read_probe(&unknown).unwrap();
+    assert_eq!(
+        (facts.transfer, facts.matrix, facts.range),
+        (None, None, None)
+    );
+
+    // Numbers out of bounds, or not numbers, are not a video.
+    let broken: [fn(&mut serde_json::Value); 8] = [
+        |v| v["streams"][0]["width"] = 0.into(),
+        |v| v["streams"][0]["height"] = 65536.into(),
+        |v| v["streams"][0]["width"] = "640".into(),
+        |v| v["streams"][0]["width"] = (-640).into(),
+        |v| v["format"]["duration"] = "-1.0".into(),
+        |v| v["format"]["duration"] = "inf".into(),
+        |v| v["format"]["duration"] = "NaN".into(),
+        |v| {
+            v["format"].as_object_mut().unwrap().remove("duration");
+        },
+    ];
+    for change in broken {
+        let text = plain_with(change);
+        assert_eq!(refusal(read_probe(&text)), UNREADABLE, "{text}");
+    }
+
+    // What the file names reaches the detail plain and short.
+    let odd = plain_with(|v| {
+        v["format"]["format_name"] = format!("avi\n<b>{}", "x".repeat(100)).into();
+    });
+    assert_eq!(
+        refusal(read_probe(&odd)),
+        format!("Not an MP4 or MOV file (avib{})", "x".repeat(36))
+    );
+    let codec = plain_with(|v| v["streams"][0]["codec_name"] = "vp9 / C:\\x".into());
+    assert_eq!(refusal(read_probe(&codec)), "Video codec vp9Cx");
+    let pixels = plain_with(|v| v["streams"][0]["pix_fmt"] = "yuv422p".into());
+    assert_eq!(refusal(read_probe(&pixels)), "Pixel format yuv422p");
+    let twelve = plain_with(|v| v["streams"][0]["pix_fmt"] = "yuv420p12le".into());
+    assert_eq!(refusal(read_probe(&twelve)), "12-bit video");
+    let semi = plain_with(|v| v["streams"][0]["pix_fmt"] = "p010le".into());
+    assert_eq!(refusal(read_probe(&semi)), "10-bit video");
+}
+
+#[test]
+fn video_settings_read_the_servers_shape() {
+    let settings: VideoSettings = serde_json::from_value(serde_json::json!({
+        "maxWidth": 1920, "maxHeight": 1080, "codec": "HEVC", "quality": 60
+    }))
+    .unwrap();
+    assert_eq!(
+        settings,
+        VideoSettings {
+            max_width: 1920,
+            max_height: 1080,
+            codec: Codec::Hevc,
+            quality: 60,
+        }
+    );
+    let h264: VideoSettings = serde_json::from_value(serde_json::json!({
+        "maxWidth": 640, "maxHeight": 360, "codec": "H264", "quality": 1
+    }))
+    .unwrap();
+    assert_eq!(h264.codec, Codec::H264);
+    let unknown = serde_json::json!({
+        "maxWidth": 640, "maxHeight": 360, "codec": "AV1", "quality": 1
+    });
+    assert!(serde_json::from_value::<VideoSettings>(unknown).is_err());
+}
+
+async fn probed(file: &Path) -> Result<VideoFacts, JobError> {
+    probe(&clips::tools(), file, &CancellationToken::new()).await
+}
+
+#[tokio::test]
+async fn refusals_name_what_was_found() {
+    let clips = Clips::new();
+    let refused = [
+        (clips.pq(), "HDR video (PQ)"),
+        (clips.hlg(), "HDR video (HLG)"),
+        (clips.ten_bit(), "10-bit video"),
+        (clips.mkv(), "Not an MP4 or MOV file (matroska,webm)"),
+        (clips.opus_audio(), "Audio codec opus"),
+        (clips.two_audio(), "2 audio streams"),
+        (clips.jpeg(), UNREADABLE),
+        (clips.file("empty.mp4", b""), UNREADABLE),
+    ];
+    for (file, detail) in refused {
+        assert_eq!(refusal(probed(&file).await), detail, "{file:?}");
+    }
+
+    let accepted = [
+        (clips.base(), Codec::H264, true, 0, "yuv420p"),
+        (clips.hevc(), Codec::Hevc, true, 0, "yuv420p"),
+        (clips.silent(), Codec::H264, false, 0, "yuv420p"),
+        (clips.full_range(), Codec::H264, false, 0, "yuvj420p"),
+        (clips.rotated(90), Codec::H264, true, 90, "yuv420p"),
+        (clips.with_timecode(), Codec::H264, false, 0, "yuv420p"),
+        (clips.uneven_frames(), Codec::H264, false, 0, "yuv420p"),
+    ];
+    for (file, codec, has_audio, rotation, pixel_format) in accepted {
+        let facts = probed(&file)
+            .await
+            .unwrap_or_else(|e| panic!("{file:?}: {e:?}"));
+        assert_eq!(facts.codec, codec, "{file:?}");
+        assert_eq!(facts.has_audio, has_audio, "{file:?}");
+        assert_eq!(facts.rotation, rotation, "{file:?}");
+        assert_eq!(facts.pixel_format, pixel_format, "{file:?}");
+        assert_eq!((facts.width, facts.height), (640, 360), "{file:?}");
+        assert!(
+            (facts.duration - 2.0).abs() < 0.1,
+            "{file:?}: {}",
+            facts.duration
+        );
+    }
+    let full = probed(&clips.full_range()).await.unwrap();
+    assert_eq!(full.range.as_deref(), Some("pc"));
+    let small = probed(&clips.sized(320, 180)).await.unwrap();
+    assert_eq!((small.width, small.height), (320, 180));
+    for degrees in [180, 270] {
+        let turned = probed(&clips.rotated(degrees)).await.unwrap();
+        assert_eq!(turned.rotation, degrees);
+    }
+}

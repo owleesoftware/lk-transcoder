@@ -1,0 +1,438 @@
+//! Clips for the video tests, made with `ffmpeg` from its own test sources
+//! (`testsrc2` and `sine`) in a temporary directory, 2 seconds of 640 by 360
+//! unless a helper says otherwise. Each is checked with `ffprobe` before it
+//! is handed out, so a clip that is not what its name says fails here and not
+//! in the test. The tools are those of `LK_TRANSCODER_TOOLS` when it is set
+//! (the bundled ones, on Windows), else those on the path.
+//!
+//! The encoders are `libx264`, `libx265`, FFmpeg's own `aac`, `opus` and
+//! `mjpeg`; the filters `testsrc2`, `sine`, `setparams`, `format` and
+//! `concat`; the muxers `mp4`, `mov`, `matroska` and `image2`. Every one is
+//! in the Homebrew build and in the bundled Windows "essentials" build. No
+//! filter or option is given a file's path.
+
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use engine::tools::Tools;
+use serde_json::Value;
+use tempfile::TempDir;
+
+const MISSING: &str = "install FFmpeg built with x264 and x265 on the path: brew install ffmpeg";
+
+/// The creation time `base` writes.
+pub const CREATED: &str = "2024-05-06T07:08:09Z";
+/// The maker `with_timecode` tags.
+pub const MAKE: &str = "Lightkeeper Test Camera";
+
+/// The tools the tests run: `in_dir($LK_TRANSCODER_TOOLS)`, else the path's.
+pub fn tools() -> Tools {
+    Tools::from_env()
+}
+
+/// The two seconds of picture, at 30 frames a second.
+fn picture(size: &str) -> Vec<String> {
+    lavfi(&format!("testsrc2=size={size}:rate=30:duration=2"))
+}
+
+/// Two seconds of a tone.
+fn tone(frequency: u32) -> Vec<String> {
+    lavfi(&format!(
+        "sine=frequency={frequency}:sample_rate=48000:duration=2"
+    ))
+}
+
+fn lavfi(source: &str) -> Vec<String> {
+    ["-f", "lavfi", "-i", source].map(str::to_owned).to_vec()
+}
+
+fn words(list: &[&str]) -> Vec<String> {
+    list.iter().map(|w| (*w).to_owned()).collect()
+}
+
+/// H.264 in 8 bits, fast.
+const X264: [&str; 6] = [
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-pix_fmt",
+    "yuv420p",
+];
+
+/// HEVC, fast and quiet, tagged `hvc1` as Apple's players want it.
+const X265: [&str; 8] = [
+    "-c:v",
+    "libx265",
+    "-preset",
+    "ultrafast",
+    "-x265-params",
+    "log-level=error",
+    "-tag:v",
+    "hvc1",
+];
+
+/// A temporary directory that the clips are made in.
+pub struct Clips {
+    dir: TempDir,
+    next: AtomicU32,
+}
+
+impl Clips {
+    pub fn new() -> Clips {
+        let tools = tools();
+        for tool in [&tools.ffmpeg, &tools.ffprobe] {
+            let found = Command::new(tool)
+                .args(["-v", "error", "-version"])
+                .output()
+                .is_ok_and(|o| o.status.success());
+            assert!(found, "{MISSING}");
+        }
+        let encoders = Command::new(&tools.ffmpeg)
+            .args(["-v", "error", "-encoders"])
+            .output()
+            .expect(MISSING);
+        let encoders = String::from_utf8_lossy(&encoders.stdout);
+        for encoder in [" libx264 ", " libx265 "] {
+            assert!(encoders.contains(encoder), "{MISSING}");
+        }
+        Clips {
+            dir: tempfile::tempdir().expect("a temporary directory"),
+            next: AtomicU32::new(0),
+        }
+    }
+
+    pub fn dir(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn name(&self, ext: &str) -> PathBuf {
+        let n = self.next.fetch_add(1, Ordering::Relaxed);
+        self.dir.path().join(format!("c{n}.{ext}"))
+    }
+
+    /// `ffmpeg` with these inputs and options, writing a new file of `ext`.
+    fn make(&self, ext: &str, args: Vec<String>) -> PathBuf {
+        let out = self.name(ext);
+        ffmpeg(&args, &out);
+        out
+    }
+
+    /// H.264 in `yuv420p` with AAC, created at `CREATED`.
+    pub fn base(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(tone(440));
+        args.extend(words(&X264));
+        args.extend(words(&["-c:a", "aac", "-metadata"]));
+        args.push(format!("creation_time={CREATED}"));
+        let out = self.make("mp4", args);
+        let probed = probe(&out);
+        check(&probed, &out, "video", "codec_name", "h264");
+        check(&probed, &out, "video", "pix_fmt", "yuv420p");
+        check(&probed, &out, "audio", "codec_name", "aac");
+        let created = probed["format"]["tags"]["creation_time"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            created.starts_with("2024-05-06T07:08:09"),
+            "{out:?}: {created}"
+        );
+        out
+    }
+
+    /// HEVC in `yuv420p` with AAC.
+    pub fn hevc(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(tone(440));
+        args.extend(words(&X265));
+        args.extend(words(&["-pix_fmt", "yuv420p", "-c:a", "aac"]));
+        let out = self.make("mp4", args);
+        let probed = probe(&out);
+        check(&probed, &out, "video", "codec_name", "hevc");
+        check(&probed, &out, "video", "pix_fmt", "yuv420p");
+        out
+    }
+
+    /// HEVC in 10 bits, BT.2020, with this transfer; no audio. The tags are
+    /// set on the frames (`setparams`), which x265 writes into the stream.
+    fn hdr(&self, transfer: &str) -> PathBuf {
+        let mut args = picture("640x360");
+        args.push("-vf".to_owned());
+        args.push(format!(
+            "setparams=color_primaries=bt2020:color_trc={transfer}:colorspace=bt2020nc,format=yuv420p10le"
+        ));
+        args.extend(words(&X265));
+        let out = self.make("mp4", args);
+        let probed = probe(&out);
+        check(&probed, &out, "video", "codec_name", "hevc");
+        check(&probed, &out, "video", "pix_fmt", "yuv420p10le");
+        check(&probed, &out, "video", "color_primaries", "bt2020");
+        check(&probed, &out, "video", "color_transfer", transfer);
+        out
+    }
+
+    pub fn pq(&self) -> PathBuf {
+        self.hdr("smpte2084")
+    }
+
+    pub fn hlg(&self) -> PathBuf {
+        self.hdr("arib-std-b67")
+    }
+
+    /// HEVC in 10 bits with no colour tag at all.
+    pub fn ten_bit(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(words(&["-vf", "format=yuv420p10le"]));
+        args.extend(words(&X265));
+        let out = self.make("mp4", args);
+        let probed = probe(&out);
+        check(&probed, &out, "video", "codec_name", "hevc");
+        check(&probed, &out, "video", "pix_fmt", "yuv420p10le");
+        check(&probed, &out, "video", "color_transfer", "");
+        out
+    }
+
+    /// The base's streams in a Matroska file.
+    pub fn mkv(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(tone(440));
+        args.extend(words(&X264));
+        args.extend(words(&["-c:a", "aac"]));
+        let out = self.make("mkv", args);
+        let probed = probe(&out);
+        assert_eq!(probed["format"]["format_name"], "matroska,webm", "{out:?}");
+        check(&probed, &out, "video", "codec_name", "h264");
+        out
+    }
+
+    /// H.264 with Opus audio, in an MP4 (FFmpeg's own Opus encoder).
+    pub fn opus_audio(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(tone(440));
+        args.extend(words(&X264));
+        args.extend(words(&["-c:a", "opus", "-strict", "experimental"]));
+        let out = self.make("mp4", args);
+        check(&probe(&out), &out, "audio", "codec_name", "opus");
+        out
+    }
+
+    /// H.264 with two AAC streams.
+    pub fn two_audio(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(tone(440));
+        args.extend(tone(880));
+        args.extend(words(&["-map", "0", "-map", "1", "-map", "2"]));
+        args.extend(words(&X264));
+        args.extend(words(&["-c:a", "aac"]));
+        let out = self.make("mp4", args);
+        assert_eq!(streams(&probe(&out), "audio").len(), 2, "{out:?}");
+        out
+    }
+
+    /// H.264 and no audio.
+    pub fn silent(&self) -> PathBuf {
+        self.sized(640, 360)
+    }
+
+    /// H.264 of this size, no audio. Each side must be even.
+    pub fn sized(&self, width: u32, height: u32) -> PathBuf {
+        let mut args = picture(&format!("{width}x{height}"));
+        args.extend(words(&X264));
+        let out = self.make("mp4", args);
+        let probed = probe(&out);
+        let video = &streams(&probed, "video")[0];
+        assert_eq!(
+            (video["width"].as_u64(), video["height"].as_u64()),
+            (Some(width.into()), Some(height.into())),
+            "{out:?}"
+        );
+        assert!(streams(&probed, "audio").is_empty(), "{out:?}");
+        out
+    }
+
+    /// The base with a display rotation of `degrees` clockwise, the streams
+    /// copied. ffmpeg's `-display_rotation` is anticlockwise, as ffprobe's
+    /// `rotation` is.
+    pub fn rotated(&self, degrees: u16) -> PathBuf {
+        let base = self.base();
+        let out = self.name("mp4");
+        let anticlockwise = format!("-{degrees}");
+        let args = words(&[
+            "-display_rotation",
+            &anticlockwise,
+            "-i",
+            s(&base),
+            "-c",
+            "copy",
+        ]);
+        ffmpeg(&args, &out);
+        let probed = probe(&out);
+        let rotation = streams(&probed, "video")[0]["side_data_list"]
+            .as_array()
+            .and_then(|list| list.iter().find_map(|d| d["rotation"].as_f64()))
+            .unwrap_or(0.0);
+        assert_eq!(
+            (-rotation).rem_euclid(360.0),
+            f64::from(degrees % 360),
+            "{out:?}"
+        );
+        out
+    }
+
+    /// H.264 whose first second is at 30 frames a second and the next at 15:
+    /// 45 frames, each kept at its own time.
+    pub fn uneven_frames(&self) -> PathBuf {
+        let mut args = lavfi("testsrc2=size=640x360:rate=30:duration=1");
+        args.extend(lavfi("testsrc2=size=640x360:rate=15:duration=1"));
+        args.extend(words(&[
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map",
+            "[v]",
+            "-fps_mode",
+            "passthrough",
+        ]));
+        args.extend(words(&X264));
+        let out = self.make("mp4", args);
+        let counted = run_ffprobe(&[
+            "-v",
+            "error",
+            "-count_packets",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=nb_read_packets",
+            "-of",
+            "csv=p=0",
+            s(&out),
+        ]);
+        assert_eq!(counted.trim(), "45", "{out:?}");
+        out
+    }
+
+    /// A MOV of H.264 with a timecode track and the tag
+    /// `com.apple.quicktime.make`, no audio.
+    pub fn with_timecode(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(words(&X264));
+        args.extend(words(&["-timecode", "01:00:00:00", "-metadata"]));
+        args.push(format!("com.apple.quicktime.make={MAKE}"));
+        args.extend(words(&["-movflags", "use_metadata_tags"]));
+        let out = self.make("mov", args);
+        let probed = probe(&out);
+        assert_eq!(
+            probed["format"]["tags"]["com.apple.quicktime.make"], MAKE,
+            "{out:?}"
+        );
+        let data = streams(&probed, "data");
+        assert!(
+            data.iter().any(|d| d["codec_tag_string"] == "tmcd"),
+            "{out:?}"
+        );
+        out
+    }
+
+    /// H.264 in `yuvj420p`, the full range, no audio.
+    pub fn full_range(&self) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(words(&[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuvj420p",
+            "-color_range",
+            "pc",
+        ]));
+        let out = self.make("mp4", args);
+        let probed = probe(&out);
+        check(&probed, &out, "video", "pix_fmt", "yuvj420p");
+        check(&probed, &out, "video", "color_range", "pc");
+        out
+    }
+
+    /// One frame as a JPEG.
+    pub fn jpeg(&self) -> PathBuf {
+        let mut args = lavfi("testsrc2=size=64x36");
+        args.extend(words(&["-frames:v", "1", "-c:v", "mjpeg", "-f", "image2"]));
+        self.make("jpg", args)
+    }
+
+    /// A file of these bytes under this name.
+    pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.dir.path().join(name);
+        std::fs::write(&path, bytes).expect("written");
+        path
+    }
+}
+
+fn s(path: &Path) -> &str {
+    path.to_str().expect("a temporary path in UTF-8")
+}
+
+/// `ffmpeg` writing `out`, quietly, never asking.
+fn ffmpeg(args: &[String], out: &Path) {
+    let ran = Command::new(tools().ffmpeg)
+        .args(["-nostdin", "-v", "error", "-y"])
+        .args(args)
+        .arg(out)
+        .output()
+        .expect(MISSING);
+    assert!(
+        ran.status.success(),
+        "ffmpeg {args:?}: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+fn run_ffprobe(args: &[&str]) -> String {
+    let ran = Command::new(tools().ffprobe)
+        .args(args)
+        .output()
+        .expect(MISSING);
+    assert!(
+        ran.status.success(),
+        "ffprobe {args:?}: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    String::from_utf8_lossy(&ran.stdout).into_owned()
+}
+
+/// What ffprobe answers of `file`, its streams and its format.
+pub fn probe(file: &Path) -> Value {
+    let text = run_ffprobe(&[
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        s(file),
+    ]);
+    serde_json::from_str(&text).expect("ffprobe's JSON")
+}
+
+/// The streams of this `codec_type`.
+pub fn streams(probed: &Value, kind: &str) -> Vec<Value> {
+    probed["streams"]
+        .as_array()
+        .expect("streams")
+        .iter()
+        .filter(|s| s["codec_type"] == kind)
+        .cloned()
+        .collect()
+}
+
+/// That the only stream of `kind` has `field` at `value`; an empty value is
+/// a field absent or `unknown`.
+fn check(probed: &Value, file: &Path, kind: &str, field: &str, value: &str) {
+    let found = streams(probed, kind);
+    assert_eq!(found.len(), 1, "{file:?}: one {kind} stream");
+    let actual = found[0][field].as_str().unwrap_or("");
+    let actual = if actual == "unknown" { "" } else { actual };
+    assert_eq!(actual, value, "{file:?}: {kind} {field}");
+}

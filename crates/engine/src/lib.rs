@@ -13,6 +13,7 @@ pub mod job;
 pub mod size;
 pub mod tools;
 pub mod upload;
+pub mod video;
 
 /// The version of the app, the package version of this workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
