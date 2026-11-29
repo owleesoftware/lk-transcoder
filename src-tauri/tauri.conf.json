@@ -12,9 +12,13 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Lightkeeper Transcoder",
         "width": 720,
-        "height": 560
+        "height": 560,
+        "minWidth": 480,
+        "minHeight": 400,
+        "resizable": true
       }
     ],
     "security": {

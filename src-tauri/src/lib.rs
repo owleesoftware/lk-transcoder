@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 
 use crate::app::{App, View};
 use crate::host::SystemHost;
-use crate::store::Keyring;
+use crate::store::{CredentialStore, Keyring};
 
 /// The app's context: its configuration and the front end's files. The macro
 /// may be used once in a crate, so the tests take the context from here too.
@@ -95,12 +95,18 @@ fn tools(handle: &AppHandle) -> tauri::Result<Tools> {
 
 /// Starts the app and runs until it quits.
 pub fn run() {
+    run_with(Arc::new(Keyring));
+}
+
+/// The app with the key kept in `store`: the system's in the app, another
+/// in a program that runs the window without touching that one.
+pub fn run_with(store: Arc<dyn CredentialStore>) {
     tauri::Builder::default()
         .manage(Quitting::default())
         .setup(|tauri_app| {
             let handle = tauri_app.handle().clone();
             let app = App::new(
-                Arc::new(Keyring),
+                store,
                 Arc::new(SystemHost::new()),
                 tools(&handle)?,
                 handle.path().app_local_data_dir()?,

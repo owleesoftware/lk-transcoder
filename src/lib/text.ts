@@ -1,0 +1,129 @@
+// Every word and sentence the screens show. A screen names a key here and
+// never writes its own text.
+
+export const text = {
+	connect: {
+		heading: 'Connect this transcoder',
+		label: 'Code',
+		hint: 'Paste the code shown under Queue in Lightkeeper.',
+		button: 'Connect',
+		busy: 'Connecting…'
+	},
+	tabs: { work: 'Work', settings: 'Settings' },
+	work: {
+		connectedTo: (server: string, account: string) => `Connected to ${server} as ${account}`,
+		pause: 'Pause',
+		pauseHint: 'Finishes the job in hand and takes no new one.',
+		nothing: 'Nothing to do. Waiting for work.',
+		progress: (file: string) => `Progress of ${file}`,
+		percent: (n: number) => `${n}%`,
+		recent: 'Last results',
+		done: 'Done',
+		cancelled: 'Cancelled',
+		failed: (sentence: string) => `Failed: ${sentence}`
+	},
+	settings: {
+		cache: 'Downloaded originals',
+		cacheHint: 'Kept for 7 days after their last use.',
+		clear: 'Clear cache',
+		clearing: 'Clearing…',
+		version: (version: string) => `Version ${version}`,
+		licence:
+			'This app is free software under the GNU General Public License, version 3 or later. The licences of the bundled FFmpeg and libvips, and where their source is, are in the licences folder beside the app.',
+		disconnect: 'Disconnect',
+		disconnecting: 'Disconnecting…',
+		disconnectHint: "Forgets this PC's key. To use it again, get a new code under Queue."
+	},
+	close: {
+		heading: 'Quit while a job is running?',
+		body: 'The job in hand stops and is not finished by this PC.',
+		quit: 'Quit',
+		stay: 'Keep working'
+	}
+} as const;
+
+/** What `connect` answers, and the notices of Connect. */
+const connectSentences: Record<string, string> = {
+	empty: 'Paste the code first.',
+	no_token: 'The code is not complete. Copy the whole code and paste it again.',
+	bad_address: "The code does not start with a server's address. Copy the whole code and paste it again.",
+	not_secure: "The server's address in the code must start with https.",
+	invalid_code: 'This code is not valid or has been used. Get a new code under Queue in Lightkeeper.',
+	unreachable: 'The server cannot be reached. Check the connection and try again.',
+	store: "The key cannot be kept in this PC's credential store. Try again.",
+	data_dir:
+		'The app cannot use its data folder. Check that the disk has room and that the folder can be written to.',
+	unauthorized: 'This transcoder is no longer connected. Get a new code under Queue in Lightkeeper.'
+};
+
+/** The words `connect` answers. */
+export const CONNECT_WORDS = [
+	'empty',
+	'no_token',
+	'bad_address',
+	'not_secure',
+	'invalid_code',
+	'unreachable',
+	'store',
+	'data_dir'
+] as const;
+
+export function connectMessage(word: string): string {
+	return connectSentences[word] ?? word;
+}
+
+/** Why a job failed: the app's five reasons, then the server's four. */
+const reasonSentences: Record<string, string> = {
+	unsupported_input: 'This app cannot make a variant of this file.',
+	encoder_error: 'The encoder stopped with an error.',
+	download_failed: 'The original could not be downloaded.',
+	upload_failed: 'The variant could not be uploaded.',
+	no_space: 'There is not enough free space on this PC.',
+	quota_exceeded: "The owner of the directory has no room left at the variant's location.",
+	location_full: "The variant's location is full.",
+	location_disabled: "The variant's location is turned off.",
+	object_too_large: "The variant is larger than its location takes."
+};
+
+export const REASONS = Object.keys(reasonSentences);
+
+/** The sentence of a reason; a reason this version does not know, as it is. */
+export function reasonText(reason: string): string {
+	return reasonSentences[reason] ?? reason;
+}
+
+const stages = { downloading: 'Downloading', encoding: 'Encoding', uploading: 'Uploading' };
+
+export const STAGES = Object.keys(stages) as (keyof typeof stages)[];
+
+export function stageText(stage: string): string {
+	return stages[stage as keyof typeof stages] ?? stage;
+}
+
+const connections: Record<string, string> = {
+	online: 'Online',
+	connecting: 'Connecting…',
+	unreachable: 'The server cannot be reached. Trying again.'
+};
+
+export function connectionText(connection: string): string {
+	return connections[connection] ?? '';
+}
+
+const UNITS = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'];
+
+/** A size in decimal units, with at most one decimal: 1,500,000 is "1.5 MB". */
+export function bytes(n: number): string {
+	let unit = 0;
+	let value = n;
+	while (value >= 1000 && unit < UNITS.length - 1) {
+		value /= 1000;
+		unit += 1;
+	}
+	let rounded = Math.round(value * 10) / 10;
+	if (rounded >= 1000 && unit < UNITS.length - 1) {
+		rounded = Math.round(rounded / 100) / 10;
+		unit += 1;
+	}
+	return `${rounded} ${UNITS[unit]}`;
+}

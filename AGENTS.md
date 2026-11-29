@@ -61,6 +61,22 @@ network.
   dropped on a thread of its own: on Windows the guard belongs to the thread
   that made it.
 
+## The screens
+
+- Connect, Work and Settings (`src/lib/screens/`) only draw the `View` the
+  back end sends and call it through `src/lib/app.svelte.ts`, which takes
+  the back end as an argument so that tests pass a fake.
+  `src/lib/backend.ts` is the only module that imports `@tauri-apps/api`.
+- Every word and sentence is in `src/lib/text.ts`; sizes are in decimal
+  units.
+- The theme is copied from the web client by hand, to keep in step by hand:
+  `src/app.css` is its `src/app.css` (comments about the web client's own
+  files taken out), and `Button`, `Field`, `Notice` and `Toggle` in
+  `src/lib/components/` are its components with their icons left out
+  (`Toggle` also takes `describedby`). `static/grain.png` is this repo's own.
+  The typefaces are the same `@fontsource-variable` packages, bundled, so no
+  request leaves the app for a font.
+
 ## End-to-end test
 
 `scripts/e2e.sh` runs the engine against the real server: it starts

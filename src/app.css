@@ -1,0 +1,219 @@
+@import 'tailwindcss';
+/* The typefaces, served from this site: no request leaves for a font. */
+@import '@fontsource-variable/nunito/wght.css';
+@import '@fontsource-variable/nunito/wght-italic.css';
+@import '@fontsource-variable/playfair-display/wght.css';
+@import '@fontsource-variable/playfair-display/wght-italic.css';
+@import '@fontsource-variable/lexend/wght.css';
+
+/*
+ * Type: Nunito for everything that is read or pressed, headings included, in
+ * whatever weight the place asks for (200 to 1000). Playfair Display is the
+ * display face, kept for the rare line that matters most (400 to 900); no
+ * heading takes it unless a screen asks. Lexend is for the name in the logo
+ * and nothing else.
+ */
+@theme {
+	--font-sans: 'Nunito Variable', ui-sans-serif, system-ui, sans-serif;
+	--font-display: 'Playfair Display Variable', ui-serif, Georgia, serif;
+	--font-logo: 'Lexend Variable', ui-sans-serif, system-ui, sans-serif;
+}
+
+/*
+ * The only colours the screens use; nothing else names a colour. Each token
+ * holds its light value and its dark value, `light-dark(light, dark)`, and
+ * the browser picks by the colour scheme of the element.
+ *
+ * The ground: `page` behind everything, `surface` for cards and fields,
+ * `field` for what is typed into, `line`, `ink` and `muted`. Then seven roles, each in three parts: the fill
+ * (`main`), a tint to sit behind a message (`main-soft`) and a text colour
+ * that reads on the tint, on a card and on the page (`main-ink`). `main`
+ * is the green of the product; `accent` is the yellow, used sparingly
+ * beside it; the status roles are bright so they cannot be missed. Text on any fill is `on-fill`. `focus` is the ring around
+ * whatever has the keyboard.
+ *
+ * `inline` writes the value into each utility in place of a variable on the
+ * root. A variable would be settled once, at the root, and an element with
+ * a theme of its own would inherit the root's colours.
+ */
+@theme inline {
+	--color-*: initial;
+	--color-page: light-dark(#eeeeee, #0c0c0c);
+	--color-surface: light-dark(#f6f6f6, #161616);
+	--color-surface-lit: light-dark(#f8f8f8, #1c1c1c);
+	--color-surface-dim: light-dark(#e8e8e8, #0f0f0f);
+	--color-field: light-dark(#ffffff, #242424);
+	--color-field-ink: light-dark(#000000, #ffffff);
+	/*
+	 * An example in an empty field. Kept well under text on purpose, so it
+	 * never reads as something typed: 3:1 on the field, not the 4.5:1 of text.
+	 * Nothing may depend on it; a field says what it is for by its label.
+	 */
+	--color-placeholder: light-dark(#949494, #6e6e6e);
+	--color-line: light-dark(#cccccc, #363636);
+	--color-ink: light-dark(#141414, #f5f5f5);
+	--color-muted: light-dark(#606060, #b2b2b2);
+	--color-on-fill: light-dark(#111111, #111111);
+	--color-focus: light-dark(#141414, #ffffff);
+	--color-on-photo: light-dark(#ffffff, #ffffff);
+	--color-scrim: light-dark(#000000, #000000);
+	--color-teal: light-dark(#72a98f, #72a98f);
+	--color-glaucous: light-dark(#7d8cc4, #7d8cc4);
+	--color-indigo: light-dark(#392f5a, #392f5a);
+	--color-coral: light-dark(#ff6663, #ff6663);
+	--color-sun-hot: light-dark(#fff2a8, #fff2a8);
+	--color-sun-glow: light-dark(#ffb300, #ffb300);
+	--color-sun-warm: light-dark(#ff7a00, #ff7a00);
+	--color-main: light-dark(#00ff80, #00ff80);
+	--color-main-soft: light-dark(#b8ffd9, #063d24);
+	--color-main-ink: light-dark(#006b3a, #00ff80);
+	--color-accent: light-dark(#ffe500, #ffe500);
+	--color-accent-soft: light-dark(#fff6ad, #3d370c);
+	--color-accent-ink: light-dark(#6e5f00, #ffe500);
+	--color-positive: light-dark(#0fdc4f, #0fdc4f);
+	--color-positive-soft: light-dark(#bff5cf, #0a3d1c);
+	--color-positive-ink: light-dark(#056b2a, #2fe86a);
+	--color-notification: light-dark(#0fb0ff, #0fb0ff);
+	--color-notification-soft: light-dark(#c4e9ff, #07304a);
+	--color-notification-ink: light-dark(#045f8f, #3dbbff);
+	--color-neutral: light-dark(#c6c6c6, #8c8c8c);
+	--color-neutral-soft: light-dark(#e0e0e0, #282828);
+	--color-neutral-ink: light-dark(#4a4a4a, #d1d1d1);
+	--color-warning: light-dark(#ff8000, #ff8000);
+	--color-warning-soft: light-dark(#ffdcb8, #40220a);
+	--color-warning-ink: light-dark(#8f4000, #ff9126);
+	--color-error: light-dark(#ff2b4f, #ff2b4f);
+	--color-error-soft: light-dark(#ffccd5, #45101e);
+	--color-error-ink: light-dark(#b80028, #ff6682);
+}
+
+/*
+ * Grain: a fine noise behind a colour, so a pastel reads as a material and
+ * not as a flat fill. It goes on the same element as the background colour
+ * and is blended into it; the colour itself stays the token's.
+ */
+@utility grain {
+	background-image: url('/grain.png');
+	background-size: 160px 160px;
+}
+
+/*
+ * Dots: a fine grid of dots on the ground, for a screen where one platform
+ * floats on it. It goes on the same element as the ground's colour.
+ */
+@utility dots {
+	@apply bg-radial from-line/55 from-[0.75px] to-line/0 to-[1.25px];
+	background-size: 24px 24px;
+}
+
+/*
+ * A field: something typed into or chosen from. A soft block with room in
+ * it and no hairline; the edge appears, three pixels and solid, when the
+ * field has the keyboard or has something to say, with a wide, soft glow of the
+ * same colour around it. The class goes on the input itself, or on a box that
+ * holds an icon and the input.
+ */
+@utility field {
+	@apply block w-full rounded-2xl border-[3px] border-transparent bg-field px-4 py-3.5 text-base text-field-ink transition-[border-color,box-shadow] duration-150 outline-none placeholder:text-placeholder;
+
+	&:hover {
+		@apply border-line;
+	}
+	&:focus-within {
+		@apply border-focus shadow-[0_0_40px_2px] shadow-focus/3;
+	}
+	&[data-status='positive'] {
+		@apply border-positive shadow-[0_0_40px_2px] shadow-positive/6;
+	}
+	&[data-status='warning'] {
+		@apply border-warning shadow-[0_0_40px_2px] shadow-warning/6;
+	}
+	&[aria-invalid='true'],
+	&:has([aria-invalid='true']),
+	&[data-status='error'] {
+		@apply border-error shadow-[0_0_40px_2px] shadow-error/6;
+	}
+	/* A list to choose from opens when pressed. */
+	&:is(select) {
+		@apply cursor-pointer;
+	}
+	&:disabled,
+	&:has(:disabled) {
+		@apply cursor-not-allowed opacity-60;
+	}
+}
+
+/*
+ * A choice: a checkbox or a radio button, drawn here so it looks the same
+ * in every browser. Chosen, it fills with the main colour.
+ */
+@utility choice {
+	@apply inline-block size-5 shrink-0 cursor-pointer appearance-none border-2 border-muted bg-field align-middle transition-[border-color,background-color,box-shadow] duration-150 outline-none;
+	border-radius: 0.4rem;
+
+	&[type='radio'] {
+		border-radius: 9999px;
+	}
+	&:hover {
+		@apply border-ink;
+	}
+	&:focus-visible {
+		@apply border-focus shadow-[0_0_24px_2px] shadow-focus/4;
+	}
+	&:checked {
+		@apply border-main bg-main;
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23111111' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
+		background-position: center;
+		background-repeat: no-repeat;
+	}
+	&[type='radio']:checked {
+		background-image: radial-gradient(circle, #111111 0 32%, transparent 36%);
+	}
+	&:checked:focus-visible {
+		@apply border-focus;
+	}
+	&:disabled {
+		@apply cursor-not-allowed opacity-50;
+	}
+	/* Its words set it too, so they take the hand as well. */
+	label:has(&:not(:disabled)) {
+		@apply cursor-pointer;
+	}
+}
+
+/*
+ * A screen that is one platform in the middle of the window is
+ * drawn for a window of 1440 by 900. In a shorter or narrower one it keeps
+ * its proportions instead of running off the bottom: every size on the page
+ * is measured in rem, so making the rem smaller with the window makes the
+ * whole picture smaller, down to 13 sixteenths. 1em here is the size the
+ * reader's browser is set to, so a larger setting still gives larger text.
+ *
+ * Narrower than that the two halves are stacked, about 800 tall as drawn,
+ * and give way to a shorter window the same way. A phone is left alone:
+ * there the page scrolls as any page does, and the text stays its size.
+ */
+@media (min-width: 40rem) {
+	html:has([data-platform]) {
+		font-size: clamp(0.8125em, 2dvh, 1em);
+	}
+}
+@media (min-width: 64rem) {
+	html:has([data-platform]) {
+		font-size: clamp(0.8125em, min(1.7778dvh, 1.1111vw), 1em);
+	}
+}
+
+/*
+ * The theme follows the system unless `data-theme` says otherwise, on <html>
+ * or on any element that must show one theme whatever the choice.
+ */
+:root {
+	color-scheme: light dark;
+}
+[data-theme='light'] {
+	color-scheme: light;
+}
+[data-theme='dark'] {
+	color-scheme: dark;
+}
