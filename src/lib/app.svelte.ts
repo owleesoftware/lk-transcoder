@@ -35,6 +35,10 @@ export interface Status {
 	/** Newest first. */
 	recent: Finished[];
 	cacheBytes: number;
+	/** The GPU encoder found at start (`NVENC`, `QSV`, `AMF`), or `null`. */
+	gpu: string | null;
+	/** The switch "Always encode in software". */
+	forceSoftware: boolean;
 }
 
 export interface View {
@@ -55,6 +59,8 @@ export interface Backend {
 	/** `null` once connected, else the word that says why not. */
 	connect(code: string): Promise<string | null>;
 	setPaused(paused: boolean): Promise<void>;
+	/** Whether the switch was saved. */
+	setForceSoftware(on: boolean): Promise<boolean>;
 	clearCache(): Promise<number>;
 	disconnect(): Promise<void>;
 	quit(): Promise<void>;
@@ -82,6 +88,10 @@ export class AppState {
 	closeAsked = $state(false);
 	clearing = $state(false);
 	disconnecting = $state(false);
+	/** The last change of the software switch could not be saved. */
+	forceSoftwareFailed = $state(false);
+	/** The state the switch was set to, shown until the view says it. */
+	#forceSoftware = $state<boolean | null>(null);
 
 	#backend: Backend;
 	#heard = false;
@@ -125,6 +135,7 @@ export class AppState {
 			this.code = '';
 			this.connectError = null;
 		}
+		if (view.status?.forceSoftware === this.#forceSoftware) this.#forceSoftware = null;
 		this.view = view;
 	}
 
@@ -149,6 +160,16 @@ export class AppState {
 	get notice(): string {
 		const word = this.view?.screen === 'connect' ? this.view.notice : null;
 		return word ? connectMessage(word) : '';
+	}
+
+	/** What the software switch shows. */
+	get forceSoftware(): boolean {
+		return this.#forceSoftware ?? this.status?.forceSoftware ?? false;
+	}
+
+	/** The sentence under the software switch. */
+	get forceSoftwareMessage(): string {
+		return this.forceSoftwareFailed ? text.settings.softwareFailed : '';
 	}
 
 	/** The sentence under the update's button. */
@@ -183,6 +204,19 @@ export class AppState {
 
 	setPaused(paused: boolean) {
 		void this.#backend.setPaused(paused);
+	}
+
+	/** Saves the switch; one that is not saved goes back, and says so. */
+	async setForceSoftware(on: boolean) {
+		this.#forceSoftware = on;
+		this.forceSoftwareFailed = false;
+		const saved = await this.#backend.setForceSoftware(on);
+		if (!saved) {
+			this.#forceSoftware = null;
+			this.forceSoftwareFailed = true;
+		} else if (this.status?.forceSoftware === on) {
+			this.#forceSoftware = null;
+		}
 	}
 
 	async clearCache() {

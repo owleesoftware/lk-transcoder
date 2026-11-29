@@ -2,8 +2,8 @@
 //! it, report.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -17,6 +17,7 @@ use crate::host::Host;
 use crate::image::make_image;
 use crate::tools::Tools;
 use crate::upload::send_result_with;
+use crate::video::Encoder;
 
 const VIDEO: &str = "This version of the app makes no videos";
 const OTHER_KIND: &str = "This version of the app cannot do this kind of job";
@@ -210,6 +211,42 @@ pub struct JobContext {
     pub tools: Tools,
     pub host: Arc<dyn Host>,
     pub work_dir: PathBuf,
+    pub encoders: Encoders,
+}
+
+/// What may encode a video: the GPU encoder the engine found at its start,
+/// and the switch "Always encode in software". A job reads them once, as it
+/// starts, so a change of the switch applies from the next job.
+#[derive(Debug, Default)]
+pub struct Encoders {
+    gpu: OnceLock<Encoder>,
+    force_software: AtomicBool,
+}
+
+impl Encoders {
+    /// Sets the GPU encoder found; only the first one set counts.
+    pub fn found(&self, gpu: Encoder) {
+        let _ = self.gpu.set(gpu);
+    }
+
+    /// The GPU encoder found, whatever the switch says.
+    pub fn gpu(&self) -> Option<Encoder> {
+        self.gpu.get().copied()
+    }
+
+    pub fn set_force_software(&self, on: bool) {
+        self.force_software.store(on, Ordering::SeqCst);
+    }
+
+    pub fn force_software(&self) -> bool {
+        self.force_software.load(Ordering::SeqCst)
+    }
+
+    /// The GPU encoder a job starting now may use (`make_video`'s `gpu`): none
+    /// when none was found or the switch is on.
+    pub fn for_a_job(&self) -> Option<Encoder> {
+        self.gpu().filter(|_| !self.force_software())
+    }
 }
 
 /// `run_job_with` with the waits of the app.

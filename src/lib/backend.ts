@@ -20,6 +20,14 @@ export const backend: Backend = {
 		}
 	},
 	setPaused: (paused) => invoke('set_paused', { paused }),
+	setForceSoftware: async (on) => {
+		try {
+			await invoke('set_force_software', { on });
+			return true;
+		} catch {
+			return false;
+		}
+	},
 	clearCache: () => invoke<number>('clear_cache'),
 	disconnect: () => invoke('disconnect'),
 	quit: () => invoke('quit'),

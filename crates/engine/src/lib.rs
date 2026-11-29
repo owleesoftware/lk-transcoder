@@ -10,6 +10,7 @@ pub mod error;
 pub mod host;
 pub mod image;
 pub mod job;
+pub mod settings;
 pub mod size;
 pub mod tools;
 pub mod upload;

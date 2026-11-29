@@ -32,6 +32,11 @@ export const text = {
 		failed: (sentence: string) => `Failed: ${sentence}`
 	},
 	settings: {
+		encoder: 'Video encoder',
+		gpuFound: (name: string) => `${name} found on this PC`,
+		noGpu: 'No GPU encoder found. Videos are encoded in software.',
+		forceSoftware: 'Always encode in software',
+		softwareFailed: 'The setting could not be saved. Try again.',
 		cache: 'Downloaded originals',
 		cacheHint: 'Kept for 7 days after their last use.',
 		clear: 'Clear cache',

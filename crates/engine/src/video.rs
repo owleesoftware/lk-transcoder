@@ -367,15 +367,119 @@ pub async fn probe(
 /// How long one encode may take: a long film on a slow PC must still finish.
 pub const ENCODE_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
 
-/// What encodes a video. Only `Software` is used yet: the GPU encoders are
-/// given arguments of their own with the trial that finds them, and until
-/// then `encode_args` gives each of them the software arguments.
+/// What encodes a video: x264 or x265 on the processor, or the encoder of a
+/// GPU (NVIDIA's NVENC, Intel's Quick Sync, AMD's AMF).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoder {
     Software,
     Nvenc,
     Qsv,
     Amf,
+}
+
+impl Encoder {
+    /// The GPU encoder's name as the check-in and the screen say it; none for
+    /// software.
+    pub fn name(&self) -> Option<&'static str> {
+        match self {
+            Encoder::Software => None,
+            Encoder::Nvenc => Some("NVENC"),
+            Encoder::Qsv => Some("QSV"),
+            Encoder::Amf => Some("AMF"),
+        }
+    }
+}
+
+/// The GPU encoders, in the order they are tried.
+const GPU_ENCODERS: [Encoder; 3] = [Encoder::Nvenc, Encoder::Qsv, Encoder::Amf];
+
+/// How long one trial of a GPU encoder may take.
+pub const TRIAL_LIMIT: Duration = Duration::from_secs(20);
+
+/// The rate factor of a trial.
+const TRIAL_FACTOR: u8 = 30;
+
+/// The arguments that pick the encoder and its quality, and the pixel format
+/// it is given: `factor` is the constant rate factor in software, the
+/// constant quality value on a GPU (held between 1 and 51 there). HEVC is
+/// tagged `hvc1`, as Apple's players want it. `pixel_format` is the
+/// source's, which the software encode keeps; each GPU encoder is given its
+/// own 4:2:0 format.
+fn video_args(encoder: Encoder, codec: Codec, factor: u8, pixel_format: &str) -> Vec<String> {
+    let hevc = codec == Codec::Hevc;
+    let family = if hevc { "hevc" } else { "h264" };
+    let crf = factor.to_string();
+    let n = factor.clamp(1, 51).to_string();
+    let name = |gpu: &str| format!("{family}_{gpu}");
+    let software = if hevc { "libx265" } else { "libx264" };
+    let (nvenc, qsv, amf) = (name("nvenc"), name("qsv"), name("amf"));
+    let (words, pixels): (Vec<&str>, &str) = match encoder {
+        Encoder::Software => (
+            vec!["-c:v", software, "-preset", "medium", "-crf", &crf],
+            pixel_format,
+        ),
+        Encoder::Nvenc => (
+            vec![
+                "-c:v", &nvenc, "-preset", "p5", "-rc", "vbr", "-cq", &n, "-b:v", "0",
+            ],
+            "yuv420p",
+        ),
+        Encoder::Qsv => (
+            vec!["-c:v", &qsv, "-preset", "medium", "-global_quality", &n],
+            "nv12",
+        ),
+        Encoder::Amf => (
+            vec![
+                "-c:v", &amf, "-quality", "quality", "-rc", "cqp", "-qp_i", &n, "-qp_p", &n,
+            ],
+            "nv12",
+        ),
+    };
+    let mut args: Vec<String> = words.into_iter().map(str::to_owned).collect();
+    if hevc {
+        args.extend(["-tag:v".to_owned(), "hvc1".to_owned()]);
+    }
+    args.extend(["-pix_fmt".to_owned(), pixels.to_owned()]);
+    args
+}
+
+/// The arguments of a trial: ten frames of FFmpeg's own test picture
+/// encoded in H.264 by `encoder` and thrown away.
+fn trial_args(encoder: Encoder) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "-hide_banner",
+        "-nostdin",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=256x256:rate=30",
+        "-frames:v",
+        "10",
+    ]
+    .map(OsString::from)
+    .to_vec();
+    args.extend(
+        video_args(encoder, Codec::H264, TRIAL_FACTOR, "yuv420p")
+            .into_iter()
+            .map(OsString::from),
+    );
+    push(&mut args, &["-f", "null", "-"]);
+    args
+}
+
+/// Tries a ten-frame encode with each GPU encoder in order and answers the first that works.
+/// A trial works when the tool ends with 0 within `TRIAL_LIMIT`; nothing of
+/// its output is kept. A cancel ends the search at once, with none.
+pub async fn find_gpu(tools: &Tools, cancel: &CancellationToken) -> Option<Encoder> {
+    for encoder in GPU_ENCODERS {
+        match run(&tools.ffmpeg, &trial_args(encoder), cancel, TRIAL_LIMIT).await {
+            Ok(ran) if ran.ok => return Some(encoder),
+            Err(JobError::Cancelled) => return None,
+            // Missing, without its hardware or its driver, or too slow.
+            _ => {}
+        }
+    }
+    None
 }
 
 /// round(51 − 0.4 × quality), plus 4 for HEVC, held between 0 and 51.
@@ -410,9 +514,9 @@ fn push(args: &mut Vec<OsString>, words: &[&str]) {
     args.extend(words.iter().map(OsString::from));
 }
 
-/// Every argument of one encode, the program's name left out. `0:V:0` is the
-/// first video stream that is not a cover picture, as the probe reads it
-/// (`0:v:0` would take a cover listed first). The pixels are
+/// Every argument of one encode by `encoder`, the program's name left out.
+/// `0:V:0` is the first video stream that is not a cover picture, as the
+/// probe reads it (`0:v:0` would take a cover listed first). The pixels are
 /// left as stored (`-noautorotate`) and the source's display matrix goes with
 /// the stream; every frame keeps its time; the audio is copied; the
 /// container's tags are kept; data streams, subtitles and chapters are
@@ -426,8 +530,6 @@ pub fn encode_args(
     source: &Path,
     out: &Path,
 ) -> Vec<OsString> {
-    // Each GPU encoder is given its own arguments with the trial that finds it.
-    let _ = encoder;
     let mut args = Vec::new();
     push(
         &mut args,
@@ -453,20 +555,12 @@ pub fn encode_args(
         let scale = format!("scale={}:{}:flags=lanczos", target.0, target.1);
         push(&mut args, &["-vf", &scale]);
     }
-    let crf = rate_factor(settings.codec, settings.quality).to_string();
-    match settings.codec {
-        Codec::H264 => push(
-            &mut args,
-            &["-c:v", "libx264", "-preset", "medium", "-crf", &crf],
-        ),
-        Codec::Hevc => push(
-            &mut args,
-            &[
-                "-c:v", "libx265", "-preset", "medium", "-crf", &crf, "-tag:v", "hvc1",
-            ],
-        ),
-    }
-    push(&mut args, &["-pix_fmt", &facts.pixel_format]);
+    let factor = rate_factor(settings.codec, settings.quality);
+    args.extend(
+        video_args(encoder, settings.codec, factor, &facts.pixel_format)
+            .into_iter()
+            .map(OsString::from),
+    );
     let colours = [
         ("-color_range", &facts.range),
         ("-color_primaries", &facts.primaries),
@@ -653,29 +747,35 @@ fn progress_of(line: &str, total: f64) -> Option<f32> {
     share.is_finite().then(|| share.clamp(0.0, 1.0) as f32)
 }
 
-/// One video job: the probe, the target, one software encode to
-/// `work/out.mp4`, and `check_result`. Only `out.mp4` is ever written, and
-/// it is left only on success. `gpu` is not used yet. progress is called
-/// with 0.0 to 1.0.
-pub async fn make_video(
+/// The encoder of a video: the GPU's when one was found and the source is
+/// `yuv420p`. A full-range source (`yuvj420p`) is always encoded in
+/// software, which keeps its range.
+fn encoder_for(facts: &VideoFacts, gpu: Option<Encoder>) -> Encoder {
+    match gpu {
+        Some(gpu) if facts.pixel_format == "yuv420p" => gpu,
+        _ => Encoder::Software,
+    }
+}
+
+/// One encode by `encoder` to `out`, then `check_result`. It reports 0 as
+/// it starts, then the tool's progress above 0.
+#[allow(clippy::too_many_arguments)]
+async fn encode(
     tools: &Tools,
-    source: &Path,
+    facts: &VideoFacts,
     settings: &VideoSettings,
-    gpu: Option<Encoder>,
-    work: &Path,
+    target: (u32, u32),
+    encoder: Encoder,
+    source: &Path,
+    out: &Path,
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
-) -> Result<Made, JobError> {
-    let _ = gpu;
-    let facts = probe(tools, source, cancel).await?;
-    let target = video_target(&facts, settings);
-    let out = work.join("out.mp4");
-    let mut leftovers = Leftovers(vec![out.clone()]);
-
-    let args = encode_args(&facts, settings, target, Encoder::Software, source, &out);
-    let total = source_duration(&facts);
+) -> Result<(), JobError> {
+    progress(0.0);
+    let args = encode_args(facts, settings, target, encoder, source, out);
+    let total = source_duration(facts);
     let on_line = |line: &str| {
-        if let Some(share) = progress_of(line, total) {
+        if let Some(share) = progress_of(line, total).filter(|share| *share > 0.0) {
             progress(share);
         }
     };
@@ -688,7 +788,43 @@ pub async fn make_video(
             line
         }));
     }
-    check_result(tools, &out, &facts, settings, target, cancel).await?;
+    check_result(tools, out, facts, settings, target, cancel).await
+}
+
+/// One video job: the probe, the target, the encode to `work/out.mp4`, and
+/// `check_result`. The encode is on `gpu` when the source allows it (see
+/// `encoder_for`); a GPU encode whose tool fails, or whose result fails the
+/// check, has its file removed and is made once more in software, its
+/// progress from 0 again. A cancel is never tried again, and a second
+/// failure is the software run's. Only `out.mp4` is ever written, and it is
+/// left only on success. progress is called with 0.0 to 1.0.
+pub async fn make_video(
+    tools: &Tools,
+    source: &Path,
+    settings: &VideoSettings,
+    gpu: Option<Encoder>,
+    work: &Path,
+    progress: &(dyn Fn(f32) + Sync),
+    cancel: &CancellationToken,
+) -> Result<Made, JobError> {
+    let facts = probe(tools, source, cancel).await?;
+    let target = video_target(&facts, settings);
+    let out = work.join("out.mp4");
+    let mut leftovers = Leftovers(vec![out.clone()]);
+
+    let encoder = encoder_for(&facts, gpu);
+    let run = |encoder| {
+        encode(
+            tools, &facts, settings, target, encoder, source, &out, progress, cancel,
+        )
+    };
+    let mut made = run(encoder).await;
+    if encoder != Encoder::Software && matches!(made, Err(JobError::Encoder(_))) {
+        // Half a file is never kept, nor sent.
+        let _ = std::fs::remove_file(&out);
+        made = run(Encoder::Software).await;
+    }
+    made?;
     let size = std::fs::metadata(&out)
         .map_err(|e| JobError::Encoder(format!("Cannot read the result: {e}")))?
         .len();
@@ -739,6 +875,58 @@ mod tests {
         assert_eq!(progress_of("out_time_us=N/A", 2.0), None);
         assert_eq!(progress_of("out_time_ms=500000", 2.0), None);
         assert_eq!(progress_of("progress=end", 2.0), None);
+    }
+
+    #[test]
+    fn the_trial_is_ten_frames_of_h264() {
+        let words = |encoder| {
+            trial_args(encoder)
+                .iter()
+                .map(|a| a.to_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let start = "-hide_banner -nostdin -f lavfi -i testsrc2=size=256x256:rate=30 -frames:v 10";
+        assert_eq!(
+            words(Encoder::Nvenc),
+            format!(
+                "{start} -c:v h264_nvenc -preset p5 -rc vbr -cq 30 -b:v 0 -pix_fmt yuv420p -f null -"
+            )
+        );
+        assert_eq!(
+            words(Encoder::Qsv),
+            format!(
+                "{start} -c:v h264_qsv -preset medium -global_quality 30 -pix_fmt nv12 -f null -"
+            )
+        );
+        assert_eq!(
+            words(Encoder::Amf),
+            format!(
+                "{start} -c:v h264_amf -quality quality -rc cqp -qp_i 30 -qp_p 30 -pix_fmt nv12 -f null -"
+            )
+        );
+    }
+
+    #[test]
+    fn a_full_range_source_is_encoded_in_software() {
+        let mut facts = VideoFacts {
+            width: 640,
+            height: 360,
+            rotation: 0,
+            codec: Codec::H264,
+            pixel_format: "yuv420p".to_owned(),
+            range: None,
+            primaries: None,
+            transfer: None,
+            matrix: None,
+            has_audio: false,
+            duration: 2.0,
+            video_duration: None,
+        };
+        assert_eq!(encoder_for(&facts, Some(Encoder::Qsv)), Encoder::Qsv);
+        assert_eq!(encoder_for(&facts, None), Encoder::Software);
+        facts.pixel_format = "yuvj420p".to_owned();
+        assert_eq!(encoder_for(&facts, Some(Encoder::Qsv)), Encoder::Software);
     }
 
     #[test]

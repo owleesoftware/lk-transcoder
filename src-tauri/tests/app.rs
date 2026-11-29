@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine::api::Credentials;
+use engine::engine::GpuSearch;
 use engine::host::Host;
 use lk_transcoder_lib::app::{App, Screen, View};
 use lk_transcoder_lib::store::{CredentialStore, Keyring, Memory, StoreError};
@@ -134,12 +135,13 @@ impl World {
     }
 
     fn app_on(&self, store: Arc<dyn CredentialStore>) -> App {
-        App::new(
+        App::new_with(
             store,
             Arc::new(PlentyOfSpace),
             support::tools(),
             self.dir.path().to_owned(),
             "0.1.0".into(),
+            GpuSearch::Found(None),
         )
     }
 
@@ -356,12 +358,13 @@ async fn connect_says_when_the_key_or_the_folder_fails() {
     // A data directory that is a file: the key stays kept for the next launch.
     let file = w.dir.path().join("in-the-way");
     std::fs::write(&file, b"").unwrap();
-    let app = App::new(
+    let app = App::new_with(
         w.store.clone(),
         Arc::new(PlentyOfSpace),
         support::tools(),
         file,
         "0.1.0".into(),
+        GpuSearch::Found(None),
     );
     app.start().await;
     assert_eq!(app.connect(&w.code()).await, Err("data_dir".to_owned()));
@@ -627,4 +630,43 @@ async fn keyring_through_the_app() {
     .await;
     again.disconnect().await;
     assert!(entry().load().unwrap().is_none(), "the entry is gone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_software_switch_is_kept() {
+    let w = world().await;
+    w.pairs().await;
+    w.check_ins(|_| answer(None)).await;
+    let app = w.app();
+    app.start().await;
+    assert_eq!(app.connect(&w.code()).await, Ok(()));
+    let forced = |v: &View| v.status.as_ref().map(|s| s.force_software);
+    let view = until(&app, "the name", |v| {
+        v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
+    })
+    .await;
+    assert_eq!(forced(&view), Some(false));
+    let shown: Value = serde_json::from_str(&json(&view)).unwrap();
+    assert_eq!(shown["status"]["forceSoftware"], false);
+    assert_eq!(shown["status"]["gpu"], Value::Null);
+
+    assert_eq!(app.set_force_software(true), Ok(()));
+    until(&app, "the switch on", |v| forced(v) == Some(true)).await;
+    let file = w.dir.path().join("settings.json");
+    let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(kept, json!({ "forceSoftware": true }));
+    app.quit().await;
+
+    // The next start reads it.
+    let again = w.app();
+    again.start().await;
+    assert_eq!(forced(&again.view().borrow()), Some(true));
+
+    // A save that fails says so and changes nothing: the switch goes back.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(again.set_force_software(false), Err("settings".to_owned()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(forced(&again.view().borrow()), Some(true));
+    again.quit().await;
 }

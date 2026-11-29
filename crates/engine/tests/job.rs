@@ -9,7 +9,7 @@ use engine::api::{Asset, Client, Credentials, Job, Kind};
 use engine::cache::Cache;
 use engine::download::Pacing;
 use engine::host::Host;
-use engine::job::{JobContext, Outcome, Progress, Waits, run_job_with};
+use engine::job::{Encoders, JobContext, Outcome, Progress, Waits, run_job_with};
 use serde_json::{Value, json};
 use support::Pictures;
 use tokio_util::sync::CancellationToken;
@@ -99,6 +99,7 @@ async fn world_with(free: u64, limit: Duration) -> World {
         tools: support::tools(),
         host: Arc::new(FakeHost(free)),
         work_dir: dir.path().join("work"),
+        encoders: Encoders::default(),
     };
     World {
         server,

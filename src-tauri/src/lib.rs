@@ -1,7 +1,7 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: seven commands, the two of the update check (`update`),
+//! between the two: eight commands, the two of the update check (`update`),
 //! the events, and the window's close.
 
 pub mod app;
@@ -73,6 +73,13 @@ async fn connect(app: State<'_, App>, code: String) -> Result<(), String> {
 #[tauri::command]
 fn set_paused(app: State<'_, App>, paused: bool) {
     app.set_paused(paused);
+}
+
+/// Keeps the switch "Always encode in software"; the error is the word `settings`.
+/// Async, so that the file is written off the window's thread.
+#[tauri::command]
+async fn set_force_software(app: State<'_, App>, on: bool) -> Result<(), String> {
+    app.set_force_software(on)
 }
 
 #[tauri::command]
@@ -230,6 +237,7 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             view,
             connect,
             set_paused,
+            set_force_software,
             clear_cache,
             disconnect,
             quit,
