@@ -4,3 +4,13 @@
 node_modules/
 .env
 .env.*
+
+# Rust
+target/
+
+# Front end
+build/
+.svelte-kit/
+
+# Tauri
+src-tauri/gen/

@@ -1,0 +1,10 @@
+[package]
+name = "lk-transcoder-engine"
+description = "The transcoding engine of Lightkeeper Transcoder: no window, no Windows-only code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "engine"
