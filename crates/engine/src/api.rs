@@ -96,6 +96,24 @@ pub struct ImageSettings {
     pub format: ImageFormat,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Codec {
+    #[serde(rename = "H264")]
+    H264,
+    #[serde(rename = "HEVC")]
+    Hevc,
+}
+
+/// A video recipe's settings, as the server keeps them: `quality` is 1 to 100.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoSettings {
+    pub max_width: u32,
+    pub max_height: u32,
+    pub codec: Codec,
+    pub quality: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Asset {

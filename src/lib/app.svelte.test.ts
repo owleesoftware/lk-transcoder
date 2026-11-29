@@ -9,7 +9,12 @@ const status: Status = {
 	paused: false,
 	job: null,
 	recent: [],
-	cacheBytes: 0
+	cacheBytes: 0,
+	gpu: null,
+	lookingForGpu: false,
+	gpuGivenUp: false,
+	forceSoftware: false,
+	limits: {}
 };
 
 const connectView: View = { screen: 'connect', status: null, version: '0.1.0', notice: null };
@@ -42,6 +47,14 @@ function fake(
 		},
 		setPaused: async (paused) => {
 			calls.push(`setPaused ${paused}`);
+		},
+		setForceSoftware: async (on) => {
+			calls.push(`setForceSoftware ${on}`);
+			return true;
+		},
+		setLimits: async () => {
+			calls.push('setLimits');
+			return true;
 		},
 		clearCache: async () => {
 			calls.push('clearCache');

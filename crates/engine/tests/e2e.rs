@@ -2,6 +2,8 @@
 //! runs this test, which is ignored so that `cargo test` alone never needs it.
 //! It prints progress words only: the log, the keys and the tokens stay out.
 
+#[path = "support/clips.rs"]
+mod clips;
 #[path = "support/server.rs"]
 mod server;
 mod support;
@@ -54,8 +56,9 @@ async fn made_of(server: &Server, asset: &str) -> Vec<serde_json::Value> {
 
 #[tokio::test]
 #[ignore = "needs the real server: run scripts/e2e.sh"]
-async fn pairs_and_makes_an_image_variant() {
+async fn pairs_and_makes_an_image_and_a_video_variant() {
     let pictures = support::Pictures::new();
+    let clips = clips::Clips::new();
     let tools = Tools::from_env();
     let server = Server::sign_in(Setup::from_env(), EMAIL).await;
     println!("signed in");
@@ -158,6 +161,72 @@ async fn pairs_and_makes_an_image_variant() {
         }
         other => panic!("pairing again: {other:?}"),
     }
+
+    // A video recipe on the same root: a clip is made at its size, an HDR
+    // clip is refused with what was found, and the refusal is counted.
+    let clip = server
+        .upload(&root, "clip.mp4", "video/mp4", &clips.base())
+        .await;
+    let hdr = server
+        .upload(&root, "hdr.mp4", "video/mp4", &clips.pq())
+        .await;
+    let hd = server
+        .recipe(json!({
+            "name": "hd", "kind": "VIDEO", "private": false,
+            "locationId": location, "suffix": "-hd",
+            "settings": { "maxWidth": 320, "maxHeight": 320, "codec": "H264", "quality": 60 },
+        }))
+        .await;
+    server.attach(&root, &hd).await;
+    assert_eq!(server.press(&root, &transcoder).await, 2);
+    println!("pressed for the videos");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let (video, refused) = loop {
+        let made = server
+            .variants(&clip)
+            .await
+            .into_iter()
+            .find(|v| v["name"] == "clip-hd.mp4");
+        let refused = server
+            .jobs(&transcoder, "FAILED")
+            .await
+            .into_iter()
+            .find(|j| j["asset"]["id"] == hdr.as_str());
+        if let (Some(made), Some(refused)) = (made, refused) {
+            break (made, refused);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no video variant and refusal within 120 seconds"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    println!("video variant made");
+    assert_eq!(video["kind"], "VIDEO");
+    assert_eq!(video["recipeId"], hd.as_str());
+    assert_eq!(
+        (video["width"].as_u64(), video["height"].as_u64()),
+        (Some(320), Some(180))
+    );
+    let bytes = server.download(video["id"].as_str().expect("an id")).await;
+    let file = data.path().join("downloaded.mp4");
+    std::fs::write(&file, &bytes).expect("written");
+    let probed = clips::probe(&file);
+    let streams = clips::streams(&probed, "video");
+    assert_eq!(streams.len(), 1, "one video stream");
+    assert_eq!(streams[0]["codec_name"], "h264");
+    assert_eq!(
+        (streams[0]["width"].as_u64(), streams[0]["height"].as_u64()),
+        (Some(320), Some(180))
+    );
+    let failed = server.jobs(&transcoder, "FAILED").await;
+    assert_eq!(failed.len(), 1, "one failed job: {failed:?}");
+    assert_eq!(refused["reason"], "unsupported_input");
+    assert_eq!(refused["detail"], "HDR video (PQ)");
+    assert!(made_of(&server, &hdr).await.is_empty());
+    assert_eq!(server.press(&root, &transcoder).await, 0);
+    let counted = server.missing(&root).await;
+    assert_eq!(counted["unsupported"], 1, "{counted}");
 
     // A text file named `.jpg`: the job is failed with `fail`, on the real
     // wire, and the server keeps it FAILED with the app's reason.

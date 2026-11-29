@@ -71,6 +71,7 @@ impl World {
             content_type: "image/webp",
             width: 800,
             height: 600,
+            encoder: None,
         }
     }
 
@@ -252,7 +253,9 @@ async fn upload_in_parts() {
 }
 
 #[tokio::test]
-async fn parts_are_asked_a_hundred_at_most() {
+async fn parts_are_asked_ten_at_a_time() {
+    // An address is signed for an hour: each is asked only shortly before
+    // its part is sent.
     let w = world().await;
     w.parts_plan(4, 250).await;
     w.answer("done", 200, json!({ "variant": {} })).await;
@@ -271,10 +274,11 @@ async fn parts_are_asked_a_hundred_at_most() {
                 .collect()
         })
         .collect();
-    assert_eq!(numbers.len(), 3);
-    assert_eq!(numbers[0], (1..=100).collect::<Vec<_>>());
-    assert_eq!(numbers[1], (101..=200).collect::<Vec<_>>());
-    assert_eq!(numbers[2], (201..=250).collect::<Vec<_>>());
+    assert_eq!(numbers.len(), 25);
+    for (i, batch) in numbers.iter().enumerate() {
+        let first = 10 * i as u64 + 1;
+        assert_eq!(batch, &(first..first + 10).collect::<Vec<_>>());
+    }
     let puts = w.requests("PUT", "/bucket/part/").await;
     assert_eq!(puts.len(), 250);
     assert_eq!(puts[249].body.len(), 2, "the last part is what is left");
@@ -282,6 +286,130 @@ async fn parts_are_asked_a_hundred_at_most() {
     let sent = done["parts"].as_array().unwrap();
     assert_eq!(sent.len(), 250);
     assert_eq!(sent[249], json!({ "number": 250, "etag": "\"etag-250\"" }));
+}
+
+/// `parts` answers each number with an address of its own generation: the
+/// first time a number is asked `sig=FIRST`, every later time `sig=AGAIN`.
+struct Generations {
+    bucket: String,
+    asked: std::sync::Mutex<std::collections::HashMap<u64, u32>>,
+}
+
+impl Respond for Generations {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let mut asked = self.asked.lock().unwrap();
+        let parts: Vec<Value> = body["numbers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| {
+                let n = n.as_u64().unwrap();
+                let times = asked.entry(n).or_insert(0);
+                *times += 1;
+                let sig = if *times == 1 { "FIRST" } else { "AGAIN" };
+                json!({ "number": n, "url": format!("{}/bucket/part/{n}?sig={sig}", self.bucket) })
+            })
+            .collect();
+        ResponseTemplate::new(200).set_body_json(json!({ "parts": parts }))
+    }
+}
+
+/// The bucket refuses part 2 with a 403 on the addresses `refused` names (an
+/// address that expired), and takes every other part.
+struct Expired {
+    refused: &'static [&'static str],
+}
+
+impl Respond for Expired {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let query = request.url.query().unwrap_or("");
+        let expired = self.refused.iter().any(|sig| query == format!("sig={sig}"));
+        if request.url.path() == "/bucket/part/2" && expired {
+            ResponseTemplate::new(403)
+        } else {
+            Tagged.respond(request)
+        }
+    }
+}
+
+impl World {
+    async fn generations_plan(&self, refused: &'static [&'static str]) {
+        self.answer(
+            "output",
+            200,
+            json!({ "upload": {
+                "url": null, "headers": null, "partBytes": 1000, "parts": 3,
+            }}),
+        )
+        .await;
+        Mock::given(method("POST"))
+            .and(path(route("parts")))
+            .respond_with(Generations {
+                bucket: self.server.uri(),
+                asked: Default::default(),
+            })
+            .mount(&self.server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path_regex("^/bucket/part/[0-9]+$"))
+            .respond_with(Expired { refused })
+            .mount(&self.server)
+            .await;
+    }
+
+    /// The numbers each `parts` call asked for, in order.
+    async fn asked_numbers(&self) -> Vec<Value> {
+        self.requests("POST", &route("parts"))
+            .await
+            .iter()
+            .map(|r| body_of(r)["numbers"].clone())
+            .collect()
+    }
+
+    /// The `sig` of each `PUT` of part 2, in order.
+    async fn part_two_puts(&self) -> Vec<String> {
+        self.requests("PUT", "/bucket/part/2")
+            .await
+            .iter()
+            .map(|r| r.url.query().unwrap_or("").to_owned())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn an_expired_part_address_is_asked_again() {
+    // Part 2's first address is refused with a 403, as an address past its
+    // hour is: it is asked again, once, and the part sent to the new one.
+    let w = world().await;
+    w.generations_plan(&["FIRST"]).await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    w.send(&w.made(2500)).await.unwrap();
+    assert_eq!(w.asked_numbers().await, [json!([1, 2, 3]), json!([2])]);
+    assert_eq!(w.part_two_puts().await, ["sig=FIRST", "sig=AGAIN"]);
+    let done = body_of(&w.requests("POST", &route("done")).await[0]);
+    assert_eq!(
+        done["parts"][1],
+        json!({ "number": 2, "etag": "\"etag-2\"" })
+    );
+
+    // The new address refused too: no third address; its three tries fail
+    // as any other, and the detail names no address.
+    let w = world().await;
+    w.generations_plan(&["FIRST", "AGAIN"]).await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    let err = w.send(&w.made(2500)).await.unwrap_err();
+    let JobError::Upload(detail) = err else {
+        panic!("expected Upload, got {err:?}")
+    };
+    assert_eq!(detail, "The storage answered 403");
+    assert_eq!(w.asked_numbers().await, [json!([1, 2, 3]), json!([2])]);
+    assert_eq!(
+        w.part_two_puts().await,
+        ["sig=FIRST", "sig=AGAIN", "sig=AGAIN", "sig=AGAIN"]
+    );
+    assert!(w.requests("PUT", "/bucket/part/3").await.is_empty());
+    assert!(w.requests("POST", &route("done")).await.is_empty());
 }
 
 #[tokio::test]

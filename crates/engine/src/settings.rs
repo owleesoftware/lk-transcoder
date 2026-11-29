@@ -1,0 +1,165 @@
+//! The app's own settings, kept in `<data_dir>/settings.json` as
+//! `{"forceSoftware": bool}` and the limits of this device beside it
+//! (`maxMegapixels`, `imageMinutes`, `videoHours`, `quietMinutes`,
+//! `gpuFailures`: each a whole number, or absent for no limit). Nothing
+//! secret is ever kept there: the key is in the system's credential store.
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+const FILE: &str = "settings.json";
+/// Written whole first, then renamed over `FILE`.
+const NEW_FILE: &str = "settings.json.new";
+
+/// The largest value of a limit; the smallest is 1.
+pub const MAX_LIMIT: u32 = 1_000_000;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    /// Always encode a video in software, even with a GPU encoder found.
+    pub force_software: bool,
+    #[serde(flatten)]
+    pub limits: Limits,
+}
+
+/// The limits of this device, as the person set them: each a whole number
+/// from 1 to `MAX_LIMIT`, or `None` for no limit, which is what a fresh
+/// install has. No limit is built into the app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limits {
+    /// A picture of more megapixels (width times height, as stored, over a
+    /// million) is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_megapixels: Option<u32>,
+    /// The longest one run of an image tool may take, a header read included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_minutes: Option<u32>,
+    /// The longest one video encode may take (the GPU's run and the
+    /// software's each), and each probe of a video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_hours: Option<u32>,
+    /// An encode whose progress has not moved for this long is ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_minutes: Option<u32>,
+    /// After this many GPU encodes in a row that had to be made again in
+    /// software, the GPU is left alone until the app starts again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_failures: Option<u32>,
+}
+
+impl Limits {
+    /// Whether each value set is a whole number from 1 to `MAX_LIMIT`.
+    pub fn valid(&self) -> bool {
+        [
+            self.max_megapixels,
+            self.image_minutes,
+            self.video_hours,
+            self.quiet_minutes,
+            self.gpu_failures,
+        ]
+        .into_iter()
+        .flatten()
+        .all(|n| (1..=MAX_LIMIT).contains(&n))
+    }
+}
+
+/// What one job works to, read once as it starts; `None` adds no bound at
+/// all. The app makes it from the `Limits` of the device; tests set
+/// fractions of a second.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct JobLimits {
+    /// The most pixels of a picture, as stored.
+    pub max_pixels: Option<u64>,
+    /// One run of an image tool: each header read and each encode.
+    pub image_tool: Option<Duration>,
+    /// One run of ffprobe: the probe of the original and the check of the result.
+    pub video_probe: Option<Duration>,
+    /// One encode of a video, on the GPU or in software.
+    pub video_encode: Option<Duration>,
+    /// How long an encode may go without its progress moving.
+    pub quiet: Option<Duration>,
+}
+
+impl JobLimits {
+    /// No limit at all.
+    pub const NONE: JobLimits = JobLimits {
+        max_pixels: None,
+        image_tool: None,
+        video_probe: None,
+        video_encode: None,
+        quiet: None,
+    };
+}
+
+impl From<&Limits> for JobLimits {
+    fn from(limits: &Limits) -> JobLimits {
+        let minutes = |n: u32| Duration::from_secs(u64::from(n) * 60);
+        let hours = limits.video_hours.map(|n| minutes(n) * 60);
+        JobLimits {
+            max_pixels: limits.max_megapixels.map(|n| u64::from(n) * 1_000_000),
+            image_tool: limits.image_minutes.map(minutes),
+            video_probe: hours,
+            video_encode: hours,
+            quiet: limits.quiet_minutes.map(minutes),
+        }
+    }
+}
+
+/// The settings kept in `data_dir`. A missing file, one that cannot be read
+/// or one that is not a JSON object is the default. Each key is read on its
+/// own: a missing key, or one whose value is not what it should be, is the
+/// default for that key alone (for a limit, a value that is not a whole
+/// number from 1 to `MAX_LIMIT` is no limit). The file is left as it is.
+pub fn load(data_dir: &Path) -> Settings {
+    let Some(Value::Object(kept)) = std::fs::read(data_dir.join(FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    else {
+        return Settings::default();
+    };
+    Settings {
+        force_software: kept
+            .get("forceSoftware")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        limits: Limits {
+            max_megapixels: limit(&kept, "maxMegapixels"),
+            image_minutes: limit(&kept, "imageMinutes"),
+            video_hours: limit(&kept, "videoHours"),
+            quiet_minutes: limit(&kept, "quietMinutes"),
+            gpu_failures: limit(&kept, "gpuFailures"),
+        },
+    }
+}
+
+/// The limit kept under `key`: a whole number from 1 to `MAX_LIMIT`, else none.
+fn limit(kept: &Map<String, Value>, key: &str) -> Option<u32> {
+    kept.get(key)
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| (1..=MAX_LIMIT).contains(n))
+}
+
+/// Keeps `settings` in `data_dir`, made if missing: written to a file of its
+/// own and renamed over the kept one, so a crash never leaves half a file.
+pub fn save(data_dir: &Path, settings: &Settings) -> std::io::Result<()> {
+    std::fs::create_dir_all(data_dir)?;
+    let json = serde_json::to_vec(settings).map_err(std::io::Error::other)?;
+    let new = data_dir.join(NEW_FILE);
+    let written = (|| {
+        let mut file = std::fs::File::create(&new)?;
+        std::io::Write::write_all(&mut file, &json)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&new, data_dir.join(FILE))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    written
+}

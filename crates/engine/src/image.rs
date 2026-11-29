@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::{ImageFormat, ImageSettings};
 use crate::error::JobError;
+use crate::settings::JobLimits;
 use crate::size::fit;
 use crate::tools::{Tools, last_line, run};
 
@@ -18,13 +19,6 @@ const ACCEPTED: [&str; 5] = ["jpegload", "uhdrload", "pngload", "webpload", "tif
 /// The first quality tried, and the floor of the search.
 const TOP_QUALITY: u8 = 90;
 const FLOOR_QUALITY: u8 = 60;
-/// How long one run of an image tool may take.
-pub const IMAGE_TOOL_LIMIT: Duration = Duration::from_secs(10 * 60);
-/// The most pixels (width times height) of a source the app decodes: a small
-/// file may claim 65535 by 65535, and every encode decodes it again.
-const MAX_PIXELS: u64 = 300_000_000;
-/// The most smaller tries of the shrink.
-const MAX_SHRINKS: u32 = 12;
 
 /// What `vipsheader` says of a file, as stored: orientation 1 when there is no tag.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +52,8 @@ pub struct Made {
     pub content_type: &'static str,
     pub width: u32,
     pub height: u32,
+    /// What encoded a video; none for an image.
+    pub encoder: Option<crate::video::Encoder>,
 }
 
 /// libvips reads options from square brackets at the end of a file name, so a
@@ -94,10 +90,12 @@ fn in_vips_format(file: &Path) -> bool {
 /// The facts come from `vipsheader -f <field>`, one field a run: a value is one
 /// line, so no metadata of the file (which may hold newlines) can pass for a
 /// field, as it could in the listing of `vipsheader -a`.
+/// Each run may take `limit`, or as long as it takes without one.
 pub async fn read_facts(
     tools: &Tools,
     file: &Path,
     cancel: &CancellationToken,
+    limit: Option<Duration>,
 ) -> Result<ImageFacts, JobError> {
     let unreadable = || JobError::Unsupported(UNREADABLE.to_owned());
     if in_vips_format(file) {
@@ -109,24 +107,19 @@ pub async fn read_facts(
             .transpose()
     };
 
-    let loader = field(tools, file, "vips-loader", cancel)
-        .await?
-        .ok_or_else(unreadable)?;
+    let field = |name| field(tools, file, name, cancel, limit);
+    let loader = field("vips-loader").await?.ok_or_else(unreadable)?;
     let accepted = ACCEPTED.contains(&loader.as_str())
-        || (loader == "heifload"
-            && field(tools, file, "heif-compression", cancel)
-                .await?
-                .as_deref()
-                == Some("av1"));
+        || (loader == "heifload" && field("heif-compression").await?.as_deref() == Some("av1"));
     if !accepted {
         return Err(JobError::Unsupported(format!(
             "Not a JPEG, PNG, WebP, TIFF or AVIF image ({})",
             loader.chars().take(64).collect::<String>()
         )));
     }
-    let width = number(field(tools, file, "width", cancel).await?)?.ok_or_else(unreadable)?;
-    let height = number(field(tools, file, "height", cancel).await?)?.ok_or_else(unreadable)?;
-    let orientation = number(field(tools, file, "orientation", cancel).await?)?
+    let width = number(field("width").await?)?.ok_or_else(unreadable)?;
+    let height = number(field("height").await?)?.ok_or_else(unreadable)?;
+    let orientation = number(field("orientation").await?)?
         .and_then(|o| u8::try_from(o).ok())
         .filter(|o| (1..=8).contains(o))
         .unwrap_or(1);
@@ -147,10 +140,11 @@ async fn field(
     file: &Path,
     name: &str,
     cancel: &CancellationToken,
+    limit: Option<Duration>,
 ) -> Result<Option<String>, JobError> {
     let unreadable = || JobError::Unsupported(UNREADABLE.to_owned());
     let args = [OsString::from("-f"), OsString::from(name), vips_arg(file)];
-    let ran = run(&tools.vipsheader, &args, cancel, IMAGE_TOOL_LIMIT).await?;
+    let ran = run(&tools.vipsheader, &args, cancel, limit).await?;
     if !ran.ok {
         let absent = format!("vips_image_get: field \"{name}\" not found");
         return if last_line(&ran.stderr) == absent {
@@ -167,7 +161,8 @@ async fn field(
     Ok(Some(value.to_owned()))
 }
 
-/// progress is called with 0.0 to 1.0.
+/// progress is called with 0.0 to 1.0. `limits` bounds the picture's pixels
+/// and each run of a tool; what is `None` is not bounded.
 pub async fn make_image(
     tools: &Tools,
     source: &Path,
@@ -175,6 +170,7 @@ pub async fn make_image(
     work: &Path,
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
+    limits: &JobLimits,
 ) -> Result<Made, JobError> {
     let (ext, content_type) = match settings.format {
         ImageFormat::Jpeg => ("jpg", "image/jpeg"),
@@ -198,8 +194,11 @@ pub async fn make_image(
         source.to_owned()
     };
 
-    let facts = read_facts(tools, &input, cancel).await?;
-    if u64::from(facts.width) * u64::from(facts.height) > MAX_PIXELS {
+    let facts = read_facts(tools, &input, cancel, limits.image_tool).await?;
+    // A small file may claim 65535 by 65535, and every encode decodes it
+    // again: the device's limit, when one is set, refuses it here.
+    let pixels = u64::from(facts.width) * u64::from(facts.height);
+    if limits.max_pixels.is_some_and(|most| pixels > most) {
         return Err(JobError::Unsupported(format!(
             "The picture is too large ({} by {})",
             facts.width, facts.height
@@ -222,6 +221,7 @@ pub async fn make_image(
         format: settings.format,
         progress,
         cancel,
+        limit: limits.image_tool,
         count: 0,
     };
     let max = settings.max_bytes;
@@ -247,13 +247,9 @@ pub async fn make_image(
                 }
             }
         } else {
-            let mut shrinks = 0;
+            // Until it fits, or is 1 by 1: each try is at most 0.95 of the
+            // last on each side, so the search ends.
             loop {
-                if shrinks == MAX_SHRINKS {
-                    return Err(JobError::Encoder(format!(
-                        "Cannot fit {max} bytes after {MAX_SHRINKS} smaller tries"
-                    )));
-                }
                 if sides == (1, 1) {
                     return Err(JobError::Encoder(format!(
                         "Cannot fit {max} bytes, even at 1 pixel a side"
@@ -261,7 +257,6 @@ pub async fn make_image(
                 }
                 let factor = ((max as f64 / size as f64).sqrt() * 0.95).clamp(0.5, 0.95);
                 sides = smaller(source_sides, sides, factor);
-                shrinks += 1;
                 size = encoder.encode(FLOOR_QUALITY, stored(sides)).await?;
                 if size <= max {
                     keep()?;
@@ -273,12 +268,14 @@ pub async fn make_image(
     let _ = std::fs::remove_file(&next);
 
     // The source was read; a result that cannot be is the encoder's fault.
-    let made = read_facts(tools, &out, cancel).await.map_err(|e| match e {
-        JobError::Unsupported(detail) => {
-            JobError::Encoder(format!("Cannot read the result: {detail}"))
-        }
-        other => other,
-    })?;
+    let made = read_facts(tools, &out, cancel, limits.image_tool)
+        .await
+        .map_err(|e| match e {
+            JobError::Unsupported(detail) => {
+                JobError::Encoder(format!("Cannot read the result: {detail}"))
+            }
+            other => other,
+        })?;
     let size = std::fs::metadata(&out)
         .map_err(|e| JobError::Encoder(format!("Cannot read the result: {e}")))?
         .len();
@@ -297,12 +294,13 @@ pub async fn make_image(
         content_type,
         width,
         height,
+        encoder: None,
     })
 }
 
 /// The work files of one `make_image`, removed when it ends however it ends:
 /// with an error, or dropped when its job is cancelled.
-struct Leftovers(Vec<PathBuf>);
+pub(crate) struct Leftovers(pub(crate) Vec<PathBuf>);
 
 impl Drop for Leftovers {
     fn drop(&mut self) {
@@ -320,6 +318,8 @@ struct Encoder<'a> {
     format: ImageFormat,
     progress: &'a (dyn Fn(f32) + Sync),
     cancel: &'a CancellationToken,
+    /// Of each run.
+    limit: Option<Duration>,
     count: i32,
 }
 
@@ -346,7 +346,7 @@ impl Encoder<'_> {
             OsString::from("force"),
             OsString::from("--no-rotate"),
         ];
-        let ran = run(&self.tools.vips, &args, self.cancel, IMAGE_TOOL_LIMIT).await?;
+        let ran = run(&self.tools.vips, &args, self.cancel, self.limit).await?;
         if !ran.ok {
             let line = last_line(&ran.stderr);
             return Err(JobError::Encoder(if line.is_empty() {

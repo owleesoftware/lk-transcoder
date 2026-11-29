@@ -1,24 +1,25 @@
-//! One job from its start to its end: fetch the original, make the image, send
-//! it, report.
+//! One job from its start to its end: fetch the original, make the image or
+//! the video, send it, report.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-use crate::api::{ApiError, Client, ImageSettings, Job, Kind, Reason};
+use crate::api::{ApiError, Client, ImageSettings, Job, Kind, Reason, VideoSettings};
 use crate::cache::Cache;
 use crate::download::{Pacing, fetch_original_patiently};
 use crate::error::JobError;
 use crate::host::Host;
-use crate::image::make_image;
+use crate::image::{Made, make_image};
+use crate::settings::JobLimits;
 use crate::tools::Tools;
 use crate::upload::send_result_with;
+use crate::video::{Encoder, make_video};
 
-const VIDEO: &str = "This version of the app makes no videos";
 const OTHER_KIND: &str = "This version of the app cannot do this kind of job";
 const UNREADABLE_SETTINGS: &str = "Settings the app cannot read";
 /// The first wait for a server that does not answer.
@@ -171,7 +172,10 @@ impl Progress {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    Done,
+    /// `encoder`: what made a video; none for an image.
+    Done {
+        encoder: Option<Encoder>,
+    },
     /// `reason` is a `Reason`'s wire name, or the server's own code.
     /// `reported`: the server took the `fail`, or failed the job itself; not
     /// when it refused the `fail` or answered it in a way that cannot be read.
@@ -210,6 +214,84 @@ pub struct JobContext {
     pub tools: Tools,
     pub host: Arc<dyn Host>,
     pub work_dir: PathBuf,
+    pub encoders: Encoders,
+    /// The limits a job starting now works to, read once as it starts: a
+    /// change applies from the next job.
+    pub limits: Mutex<JobLimits>,
+}
+
+/// What may encode a video: the GPU encoder the engine found at its start,
+/// the switch "Always encode in software", how many GPU encodes in a row
+/// failed, and how many may (the device's `gpuFailures`; none: any number).
+/// A job reads them once, as it starts, so a change of the switch or of the
+/// count applies from the next job.
+#[derive(Debug, Default)]
+pub struct Encoders {
+    gpu: OnceLock<Encoder>,
+    force_software: AtomicBool,
+    gpu_failures: AtomicU32,
+    gpu_failure_limit: Mutex<Option<u32>>,
+}
+
+impl Encoders {
+    /// Sets the GPU encoder found; only the first one set counts.
+    pub fn found(&self, gpu: Encoder) {
+        let _ = self.gpu.set(gpu);
+    }
+
+    /// The GPU encoder found, whatever the switch says.
+    pub fn gpu(&self) -> Option<Encoder> {
+        self.gpu.get().copied()
+    }
+
+    pub fn set_force_software(&self, on: bool) {
+        self.force_software.store(on, Ordering::SeqCst);
+    }
+
+    pub fn force_software(&self) -> bool {
+        self.force_software.load(Ordering::SeqCst)
+    }
+
+    /// A GPU encode ended: `made_it`, or it failed and the video was made
+    /// again in software. A success starts the count again.
+    pub fn gpu_ended(&self, made_it: bool) {
+        if made_it {
+            self.gpu_failures.store(0, Ordering::SeqCst);
+        } else {
+            self.gpu_failures.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// How many GPU encodes in a row failed.
+    pub fn gpu_failures(&self) -> u32 {
+        self.gpu_failures.load(Ordering::SeqCst)
+    }
+
+    /// Sets how many GPU encodes in a row may fail before the GPU is given
+    /// up; `None`: it never is.
+    pub fn set_gpu_failures(&self, limit: Option<u32>) {
+        *self
+            .gpu_failure_limit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = limit;
+    }
+
+    /// The GPU failed as many times in a row as the device allows: no job
+    /// uses it again until the app is started again (or the count is raised).
+    pub fn gpu_given_up(&self) -> bool {
+        let limit = *self
+            .gpu_failure_limit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        limit.is_some_and(|most| self.gpu_failures() >= most)
+    }
+
+    /// The GPU encoder a job starting now may use (`make_video`'s `gpu`): none
+    /// when none was found, the switch is on, or the GPU was given up.
+    pub fn for_a_job(&self) -> Option<Encoder> {
+        self.gpu()
+            .filter(|_| !self.force_software() && !self.gpu_given_up())
+    }
 }
 
 /// `run_job_with` with the waits of the app.
@@ -252,13 +334,16 @@ async fn produce(
     progress: &Progress,
     cancel: &CancellationToken,
     waits: &Waits,
-) -> Result<(), JobError> {
-    let settings: ImageSettings = match job.kind {
-        Kind::Image => serde_json::from_value(job.settings.clone())
-            .map_err(|_| JobError::Encoder(UNREADABLE_SETTINGS.into()))?,
-        Kind::Video => return Err(JobError::Unsupported(VIDEO.into())),
+) -> Result<Option<Encoder>, JobError> {
+    let recipe = match job.kind {
+        Kind::Image => Recipe::Image(settings_of(job)?),
+        Kind::Video => Recipe::Video(settings_of(job)?),
         Kind::Other => return Err(JobError::Unsupported(OTHER_KIND.into())),
     };
+    // Read once, as the job starts: a change of the switch or of a limit
+    // applies from the next job.
+    let gpu = ctx.encoders.for_a_job();
+    let limits = *ctx.limits.lock().unwrap_or_else(|e| e.into_inner());
     let source = fetch_original_patiently(
         &ctx.client,
         &ctx.cache,
@@ -270,15 +355,30 @@ async fn produce(
         waits.server_unit,
     )
     .await?;
-    let made = make_image(
-        &ctx.tools,
-        &source,
-        &settings,
-        work,
-        &|f| progress.report(Stage::Encoding, f),
-        cancel,
-    )
-    .await?;
+    let encoding = |f| progress.report(Stage::Encoding, f);
+    let made: Made = match &recipe {
+        Recipe::Image(settings) => {
+            make_image(
+                &ctx.tools, &source, settings, work, &encoding, cancel, &limits,
+            )
+            .await?
+        }
+        Recipe::Video(settings) => {
+            room_to_encode(ctx.host.as_ref(), work, job.asset.size)?;
+            make_video(
+                &ctx.tools,
+                &source,
+                settings,
+                gpu,
+                work,
+                &encoding,
+                cancel,
+                &limits,
+                &|made_it| ctx.encoders.gpu_ended(made_it),
+            )
+            .await?
+        }
+    };
     send_result_with(
         &ctx.client,
         job.id,
@@ -287,19 +387,47 @@ async fn produce(
         cancel,
         waits,
     )
-    .await
+    .await?;
+    Ok(made.encoder)
+}
+
+/// A video's encode needs at least its original's size free on the volume of
+/// the work directory. The download's check leaves that much only when it
+/// ran: an original found in the cache skips it.
+fn room_to_encode(host: &dyn Host, work: &Path, needed: u64) -> Result<(), JobError> {
+    let free = host
+        .free_space(work)
+        .map_err(|_| JobError::NoSpace("The free space cannot be read".into()))?;
+    if free < needed {
+        return Err(JobError::NoSpace(format!(
+            "Needs {needed} bytes free, has {free}"
+        )));
+    }
+    Ok(())
+}
+
+/// What a job makes, with the recipe's settings.
+enum Recipe {
+    Image(ImageSettings),
+    Video(VideoSettings),
+}
+
+/// The job's settings as `T`; settings that do not decode are an `Encoder` error.
+fn settings_of<T: serde::de::DeserializeOwned>(job: &Job) -> Result<T, JobError> {
+    serde_json::from_value(job.settings.clone())
+        .map_err(|_| JobError::Encoder(UNREADABLE_SETTINGS.into()))
 }
 
 /// The outcome of a job, with its failure reported when it is the app's to report.
 async fn finish(
     ctx: &JobContext,
     job: &Job,
-    made: Result<(), JobError>,
+    made: Result<Option<Encoder>, JobError>,
     cancel: &CancellationToken,
     waits: &Waits,
 ) -> Outcome {
     let (reason, detail) = match made {
-        Ok(()) => return Outcome::Done,
+        Ok(encoder) => return Outcome::Done { encoder },
         Err(error) => match error {
             JobError::Unsupported(detail) => (Reason::UnsupportedInput, detail),
             JobError::Encoder(detail) => (Reason::EncoderError, detail),

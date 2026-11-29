@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine::api::Credentials;
+use engine::engine::GpuSearch;
 use engine::host::Host;
+use engine::settings::Limits;
 use lk_transcoder_lib::app::{App, Screen, View};
 use lk_transcoder_lib::store::{CredentialStore, Keyring, Memory, StoreError};
 use serde_json::{Value, json};
@@ -134,12 +136,13 @@ impl World {
     }
 
     fn app_on(&self, store: Arc<dyn CredentialStore>) -> App {
-        App::new(
+        App::new_with(
             store,
             Arc::new(PlentyOfSpace),
             support::tools(),
             self.dir.path().to_owned(),
             "0.1.0".into(),
+            GpuSearch::Found(None),
         )
     }
 
@@ -356,12 +359,13 @@ async fn connect_says_when_the_key_or_the_folder_fails() {
     // A data directory that is a file: the key stays kept for the next launch.
     let file = w.dir.path().join("in-the-way");
     std::fs::write(&file, b"").unwrap();
-    let app = App::new(
+    let app = App::new_with(
         w.store.clone(),
         Arc::new(PlentyOfSpace),
         support::tools(),
         file,
         "0.1.0".into(),
+        GpuSearch::Found(None),
     );
     app.start().await;
     assert_eq!(app.connect(&w.code()).await, Err("data_dir".to_owned()));
@@ -627,4 +631,176 @@ async fn keyring_through_the_app() {
     .await;
     again.disconnect().await;
     assert!(entry().load().unwrap().is_none(), "the entry is gone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_software_switch_is_kept() {
+    let w = world().await;
+    w.pairs().await;
+    w.check_ins(|_| answer(None)).await;
+    let app = w.app();
+    app.start().await;
+    assert_eq!(app.connect(&w.code()).await, Ok(()));
+    let forced = |v: &View| v.status.as_ref().map(|s| s.force_software);
+    let view = until(&app, "the name", |v| {
+        v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
+    })
+    .await;
+    assert_eq!(forced(&view), Some(false));
+    let shown: Value = serde_json::from_str(&json(&view)).unwrap();
+    assert_eq!(shown["status"]["forceSoftware"], false);
+    assert_eq!(shown["status"]["gpu"], Value::Null);
+
+    assert_eq!(app.set_force_software(true), Ok(()));
+    until(&app, "the switch on", |v| forced(v) == Some(true)).await;
+    let file = w.dir.path().join("settings.json");
+    let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(kept, json!({ "forceSoftware": true }));
+    app.quit().await;
+
+    // The next start reads it.
+    let again = w.app();
+    again.start().await;
+    assert_eq!(forced(&again.view().borrow()), Some(true));
+
+    // A save that fails says so and changes nothing: the switch goes back.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(again.set_force_software(false), Err("settings".to_owned()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(forced(&again.view().borrow()), Some(true));
+    again.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_limits_are_kept_and_apply_from_the_next_job() {
+    let w = world().await;
+    let pics = Pictures::new();
+    // Two megapixels, taken slowly, so that job 1 is still downloading when
+    // the limit is set.
+    let bytes = std::fs::read(pics.photo(2000, 1000)).unwrap();
+    let size = bytes.len() as u64;
+    let uri = w.server.uri();
+    w.job_route(
+        "source",
+        ResponseTemplate::new(200).set_body_json(json!({
+            "url": format!("{uri}/bucket/original?sig={SIGNATURE}"),
+            "objectId": Uuid::from_u128(1), "size": size,
+        })),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/bucket/original"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(bytes)
+                .set_delay(Duration::from_secs(2)),
+        )
+        .mount(&w.server)
+        .await;
+    w.job_route(
+        "output",
+        ResponseTemplate::new(200).set_body_json(json!({ "upload": {
+            "url": format!("{uri}/bucket/result?sig={SIGNATURE}"),
+            "headers": {}, "partBytes": 0, "parts": 0,
+        }})),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/bucket/result"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&w.server)
+        .await;
+    w.job_route(
+        "done",
+        ResponseTemplate::new(200).set_body_json(json!({ "variant": {} })),
+    )
+    .await;
+    w.job_route("fail", ResponseTemplate::new(204)).await;
+    w.pairs().await;
+    let recipe =
+        json!({ "maxWidth": 800, "maxHeight": 800, "maxBytes": 1_000_000, "format": "WEBP" });
+    // Job 2 is of the same original as job 1.
+    let mut second = job_json(2, size, recipe.clone());
+    second["asset"]["objectId"] = json!(Uuid::from_u128(1));
+    w.check_ins(move |n| match n {
+        0 => answer(Some(job_json(1, size, recipe.clone()))),
+        _ => answer(Some(second.clone())),
+    })
+    .await;
+
+    let app = w.app();
+    app.start().await;
+    app.connect(&w.code()).await.unwrap();
+    let limits_of = |v: &View| v.status.as_ref().map(|s| s.limits);
+    let view = until(&app, "job 1", |v| {
+        v.status.as_ref().is_some_and(|s| s.job.is_some())
+    })
+    .await;
+    // Empty at first.
+    assert_eq!(limits_of(&view), Some(Limits::default()));
+    let shown: Value = serde_json::from_str(&json(&view)).unwrap();
+    assert_eq!(shown["status"]["limits"], json!({}));
+
+    // Set while job 1 is downloading: job 1 keeps what it started with.
+    let one = Limits {
+        max_megapixels: Some(1),
+        ..Limits::default()
+    };
+    assert_eq!(app.set_limits(one), Ok(()));
+    let view = until(&app, "the limit shown", |v| limits_of(v) == Some(one)).await;
+    let shown: Value = serde_json::from_str(&json(&view)).unwrap();
+    assert_eq!(shown["status"]["limits"], json!({ "maxMegapixels": 1 }));
+    let file = w.dir.path().join("settings.json");
+    let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(kept, json!({ "forceSoftware": false, "maxMegapixels": 1 }));
+
+    // Job 1 is done; job 2, started after the change, is refused.
+    let view = until(&app, "job 2 ended", |v| {
+        v.status.as_ref().is_some_and(|s| s.recent.len() >= 2)
+    })
+    .await;
+    let recent = &view.status.as_ref().unwrap().recent;
+    let first = recent.last().unwrap();
+    assert_eq!(first.result, "done", "{recent:?}");
+    let second = &recent[recent.len() - 2];
+    assert_eq!(second.result, "failed");
+    assert_eq!(second.reason.as_deref(), Some("unsupported_input"));
+    assert_eq!(
+        second.detail.as_deref(),
+        Some("The picture is too large (2000 by 1000)")
+    );
+
+    // The switch keeps the limits beside it.
+    assert_eq!(app.set_force_software(true), Ok(()));
+    let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(kept, json!({ "forceSoftware": true, "maxMegapixels": 1 }));
+
+    // Only whole numbers from 1 to 1,000,000: anything else changes nothing.
+    for wrong in [Some(0), Some(1_000_001)] {
+        let bad = Limits {
+            gpu_failures: wrong,
+            ..one
+        };
+        assert_eq!(app.set_limits(bad), Err("limits".to_owned()));
+    }
+    let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(kept, json!({ "forceSoftware": true, "maxMegapixels": 1 }));
+    app.quit().await;
+
+    // The next start reads them.
+    let again = w.app();
+    again.start().await;
+    assert_eq!(limits_of(&again.view().borrow()), Some(one));
+
+    // A save that fails says so and changes nothing.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(
+        again.set_limits(Limits::default()),
+        Err("settings".to_owned())
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(limits_of(&again.view().borrow()), Some(one));
+    again.quit().await;
 }

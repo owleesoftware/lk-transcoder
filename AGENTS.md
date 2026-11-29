@@ -48,6 +48,34 @@ children of the test process come from `ps` on Unix and from
 `crates/engine/tests/support/mod.rs`), and the test of a tool's large output
 writes it with `/bin/sh` or PowerShell.
 
+The video tests need `ffmpeg` and `ffprobe` built with x264 and x265, from
+`$LK_TRANSCODER_TOOLS` (`ffmpeg/` under it) when it is set, else from the
+path (`brew install ffmpeg`), and fail with that sentence without them. They
+make their own clips, two seconds of `testsrc2` and a tone, 640 by 360 unless
+a test says otherwise (`crates/engine/tests/support/clips.rs`); no video file
+is kept, only the small probe answers under `crates/engine/tests/fixtures/`.
+
+The tests of one binary run at once, and on a Windows runner (four cores)
+one test's encodes ate another's time bound. So a test that encodes holds
+a lock of the binary for its whole length (`support::heavy` and
+`support::alone`, an async `RwLock`), in five test files: every test of
+`tests/engine.rs` that encodes takes it `alone`, so those run one at a time,
+and so does each test whose assertion is a time bound of two seconds or
+less on a child process (`cancel_kills_the_tool` in `tests/image.rs`,
+`cancel_kills_the_encode` in `tests/video_encode.rs`,
+`find_gpu_on_a_machine_without_one` and `a_tool_that_goes_quiet_is_ended`
+in `tests/video_gpu.rs`, `a_done_whose_answer_was_lost_is_not_reported` in
+`tests/job.rs`, under a client limit of 300 milliseconds); the other tests
+that encode in `tests/image.rs`, `tests/job.rs`, `tests/video_encode.rs`
+and `tests/video_gpu.rs` take it `heavy`, beside one another but never
+beside those. The other files rely on being alone in their binary: each
+test file is a binary of its own, and `cargo test` runs one binary after
+another, so no lock is needed across them. `tests/video_probe.rs` makes
+clips in one test (`refusals_name_what_was_found`), which asserts no time;
+`tests/e2e.rs` is one ignored test that `scripts/e2e.sh` runs by itself;
+`tests/api.rs`, `cache.rs`, `download.rs` and `upload.rs` encode nothing.
+Tests that run no encode take nothing.
+
 ## The key and the app layer
 
 - The API key is kept only in the system's credential store (the Credential
@@ -58,8 +86,9 @@ writes it with `/bin/sh` or PowerShell.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: seven commands (`view`, `connect`, `set_paused`,
-  `clear_cache`, `disconnect`, `quit`, `keep_working`), the update's two
+  the thin layer: nine commands (`view`, `connect`, `set_paused`,
+  `set_force_software`, `set_limits`, `clear_cache`, `disconnect`, `quit`,
+  `keep_working`), the update's two
   (`update_check`, `update_install`, from `src-tauri/src/update.rs`), the
   events `view` and `close-asked`, and the window's close. Each command has
   its own permission (`src-tauri/build.rs`); `capabilities/default.json`
@@ -102,6 +131,11 @@ writes it with `/bin/sh` or PowerShell.
   `src/lib/backend.ts` is the only module that imports `@tauri-apps/api`.
 - Every word and sentence is in `src/lib/text.ts`; sizes are in decimal
   units.
+- Vitest runs two projects (`vite.config.ts`): `node`, where the screens are
+  rendered to text with `svelte/server`, and `dom`, the `*.dom.test.ts`
+  files, where a screen is mounted in `jsdom` with Svelte's browser build
+  and typed into a character at a time (`Settings.dom.test.ts`, the fields
+  of Limits).
 - The theme is copied from the web client by hand, to keep in step by hand:
   `src/app.css` is its `src/app.css` (comments about the web client's own
   files taken out, and its `choice` utility, unused here, whose `data:` image
@@ -111,6 +145,214 @@ writes it with `/bin/sh` or PowerShell.
   (`Toggle` also takes `describedby`). `static/grain.png` is this repo's own.
   The typefaces are the same `@fontsource-variable` packages, bundled, so no
   request leaves the app for a font.
+
+## Video jobs
+
+A `VIDEO` job goes through the queue as an image does (`run_job` in
+`crates/engine/src/job.rs`): the original fetched (0 to 10 percent),
+`make_video` (10 to 90), the result sent (90 to 100, in parts when the
+server plans parts: the server signs each part's address for an hour, so
+`upload.rs` asks them ten at a time, as they are needed, and a part whose
+`PUT` is answered 403 has its address asked again once, one more `parts`
+call for that number, the try made again on the new one before its three
+tries count); settings that do not read as `VideoSettings` are
+`encoder_error` "Settings the app cannot read", a refusal is
+`unsupported_input` with its sentence as the detail, and the work directory
+goes however the job ends. A job of a kind the app does not know is still
+`unsupported_input`.
+
+- **What is taken.** `probe` (`crates/engine/src/video.rs`) runs
+  `ffprobe -v error -print_format json -show_entries <ENTRIES>`, asking only
+  for the fields it reads (`format=format_name,duration`, the streams'
+  `codec_type,codec_name,width,height,pix_fmt,sample_aspect_ratio,field_order,duration`
+  and their four colour fields, `stream_disposition=attached_pic`,
+  `stream_tags=rotate`, `stream_side_data=side_data_type,rotation`), so that
+  no tag of the file, which may be megabytes, makes the answer longer than
+  `run` keeps. A cover picture (`attached_pic`) is never the video. Taken:
+  an MP4 or MOV with one video stream in H.264 or HEVC, turned by a quarter,
+  not Dolby Vision, neither PQ nor HLG, 8 bits in `yuv420p` or `yuvj420p`
+  with square pixels, progressive (a `field_order` of `progressive`,
+  `unknown` or none), and no audio or one AAC stream. The detail names the
+  first rule broken, in this order:
+  1. no answer, no format or no video stream: "Not a video the app can read";
+  2. the container, named first: "Not an MP4 or MOV file (matroska,webm)"
+     (after it, a side outside 2 to 65535, no duration, a rotation that is
+     not a number, a video stream without a codec name or a pixel format,
+     and an audio stream without a codec name are "Not a video the app can
+     read" too, each where its rule is read);
+  3. "2 video streams";
+  4. "Video codec vp9";
+  5. a turn that is not a quarter: "Rotation 45 degrees";
+  6. "Dolby Vision video";
+  7. "HDR video (PQ)", "HDR video (HLG)";
+  8. "10-bit video";
+  9. "Pixel format yuv422p";
+  10. pixels that are not square: "Pixels that are not square (4:3)";
+  11. a `field_order` of `tt`, `bb`, `tb` or `bt`: "Interlaced video";
+  12. "2 audio streams";
+  13. "Audio codec opus".
+
+  The file's own text in a detail keeps only `[A-Za-z0-9_,.-]`, at most 40
+  characters. Rows 2, 5, 10 and 11 came after the plan. The tests' interlaced
+  clip is x264 with `-vf setfield=tff -flags +ilme+ildct`, which FFmpeg 9.1
+  probes as `field_order` `tt`; 9.1 takes no `-top` as an output option
+  ("Codec AVOption top ... is not a encoding option").
+- **The size.** The recipe's limits apply to the picture as displayed, after
+  its rotation; each side is rounded down to an even number, at least 2
+  (`video_target`). The constant rate factor is `round(51 − 0.4 × quality)`,
+  plus 4 for HEVC, held between 0 and 51; a GPU takes the same number as its
+  constant quality, held between 1 and 51.
+- **The arguments** (`encode_args`), each for a reason: `-noautorotate`
+  leaves the pixels as stored and copies the source's display matrix to the
+  result by itself, a mirrored one too, through a `scale` filter as well
+  (without it the pixels are turned and the matrix is gone); `-map 0:V:0`
+  takes the first video that is not a cover (`0:v:0`, as the plan wrote it,
+  counts a cover, and a cover listed first, its `udta` box ahead of the
+  tracks, is then mapped and the encode fails); `-map 0:a:0?` the audio when
+  there is some, copied (`-c:a copy`); `-dn -sn -map_chapters -1` drop data
+  streams, subtitles and chapters, and `-write_tmcd 0` writes no timecode;
+  `-vf scale=W:H:flags=lanczos` only when the size changes; software is
+  `-c:v libx264` or `libx265 -preset medium -crf <n>` with the source's pixel
+  format; the colour tags the source has (`-color_range`,
+  `-color_primaries`, `-color_trc`, `-colorspace`); `-fps_mode passthrough
+  -enc_time_base demux` keep every frame and its time; `-movflags
+  +faststart+use_metadata_tags` put the index first, so the variant plays
+  before it has fully arrived, and keep the container's tags;
+  `-map_metadata 0` copies them; `-progress pipe:1 -nostats` give the
+  percent; `-v error` leaves only errors on the error output (FFmpeg 9.1
+  still writes `-progress` to its pipe at `-v error`, tried). HEVC is tagged `hvc1`, as Apple's players want it. Only numbers
+  and fixed words of the recipe are used, never its text.
+- **What a variant keeps.** The phone's own tags, as the original has them
+  (`com.apple.quicktime.make`, and the place of filming,
+  `com.apple.quicktime.location.ISO6709`, among them: a plain MP4 drops
+  them), the streams' language, handler name and creation time. FFmpeg
+  writes the creation time twice, in the movie header and as a key of its
+  own, and ffprobe reads it back from a variant as `<time>;<time>`; no muxer
+  option writes one without the other, and clearing the key loses the time
+  altogether. A stream copy without `-map_metadata 0` drops the creation
+  time (the test clip `rotated` has none). Each displayed frame keeps its
+  time relative to the first frame, and the step between the video and the
+  audio stays; the muxer moves the start to zero, so the absolute start time
+  is not kept, and packets an edit list hides are not encoded (the tests
+  compare displayed frames, never packets). The four colour options are
+  the tags the probe read. When the stream's own colour tags disagree with
+  the container's (its `colr` box), the options make FFmpeg convert the
+  pixels, not only tag them. Such files are rare; this is recorded as
+  known, not fixed.
+- **The check of the result** (`check_result`), before anything is sent:
+  an MP4 (not a MOV, told by its brand) with one video stream in the codec
+  asked for, of the target size and the source's rotation, inside the
+  recipe's limits and no larger than the source, lasting the source's video
+  stream's own duration (else the container's) within one second, or a
+  tenth of it when that is less, never under a tenth of a second, and with
+  audio when the source had it (checked in that order). The plan said one second; it is tighter
+  because an encrypted MP4 probes as plain H.264 and encodes to half its
+  length, which on a 2-second clip is within a second. An MP4 cut off after
+  its index encodes with exit 0 to a shorter result too (ffprobe still
+  reads the whole duration from the index): only the check catches either.
+  Otherwise `encoder_error`, naming the first thing that differs.
+- **The GPU.** At its start the engine tries, in order, NVENC, Quick Sync and
+  AMF, each with ten frames of FFmpeg's `testsrc2` at 256 by 256 in H.264
+  thrown away (`find_gpu`), and takes the first whose run ends with 0 within
+  20 seconds (`TRIAL_LIMIT`); a stop ends the search at once. The one found
+  is shown in Settings and said in each check-in. The switch "Always encode
+  in software" (`settings.json` in the data directory) is the app's, never
+  the recipe's, and a job reads it once, as it starts. The trial's 20
+  seconds are the only built-in limit on a run of a tool: the trial runs
+  once and holds no job (see "Limits" below). Its arguments: NVENC
+  `-preset p5 -rc vbr -cq <n> -b:v 0` with `yuv420p`, Quick Sync `-preset
+  medium -global_quality <n>` with `nv12`, AMF `-quality quality -rc cqp
+  -qp_i <n> -qp_p <n>`, plus `-qp_b <n>` for H.264 only (FFmpeg 9.1's
+  `hevc_amf` has no `qp_b`), with `nv12`. A full-range source (`yuvj420p`)
+  is always encoded in software, which keeps its range.
+- **A failed encode.** FFmpeg 9.1's last line of a failed encode is always
+  "Conversion failed!", so the detail is the tool's first error line (cut to
+  200 characters), at `-v error` the cause: x265 refusing a 2 by 2 HEVC
+  target prints first `[libx265 @ 0x...] Image size is too small (2x2).`; a
+  full disk, `[vost#0:0/libx264 @ 0x...] Error submitting a packet to the
+  muxer: No space left on device`. A line that says "No space left on
+  device" (or "Error number -28 occurred", FFmpeg's fallback for `ENOSPC`)
+  makes the failure `no_space` with that line, never tried again in
+  software. The sentence is the same on Windows: FFmpeg's `av_strerror`
+  (`libavutil/error.c`) has its own table, `ENOSPC` "No space left on
+  device" among it, for a build without `strerror_r`, as the MinGW-built
+  Windows packages are; on a Mac it comes from the C library's `strerror`.
+  Before a video's encode the volume of the work directory must have the
+  original's size free, else `no_space` "Needs <n> bytes free, has <m>"
+  and no tool runs (`room_to_encode` in `job.rs`: the download's check
+  leaves that much only when it ran, and a cached original skips it).
+- **The retry.** A GPU encode whose tool fails, whose result fails the check,
+  that runs past the device's `videoHours`, or whose progress does not move
+  for its `quietMinutes` (a driver that hangs), when those are set, has its
+  file removed and is made once more in software, under the same limits;
+  its progress starts from 0 again (the job's percent, which only rises, holds until the
+  second run passes it). A second failure is the software run's: the tool's
+  first error line, or what the check found. A cancel is never tried again,
+  nor a full disk. Only `work/out.mp4` is written, and left only on success.
+- **The watchdog.** An encode, on the GPU or in software, whose `-progress`
+  shows no `out_time_us` past the last one for the device's `quietMinutes`,
+  when it is set, is ended as
+  `encoder_error` "The tool stopped answering" (`run_lines` in `tools.rs`,
+  given what counts as a moving line). FFmpeg 9.1 writes a block of
+  progress every half second even while it is stuck (`out_time_us=N/A`, or
+  the same time again; tried by feeding it frames through a pipe and then
+  none), so a line alone is not progress.
+- **Which encoder made it, and a GPU that keeps failing.** A video's `Made`
+  names its encoder, and a job done says it (`Outcome::Done { encoder }`):
+  the status's `recent` entry carries `encoder` ("NVENC", "QSV", "AMF" or
+  "software"; absent for an image), and Work's "Last results" shows "Done
+  (NVENC)" or "Done (software)". Each GPU run is counted
+  (`Encoders::gpu_ended`): when the device's `gpuFailures` is set, after
+  that many GPU encodes in a row that each had to be made again in software,
+  no job uses the GPU until the app is started again (or the count is
+  raised); a GPU encode that succeeds starts the count again. Without it the
+  GPU is never given up. The status says so (`gpuGivenUp`, beside `gpu`),
+  and Settings' encoder line becomes "<name> found on this PC, but it failed
+  <n> times in a row. Videos are encoded in software until the app is
+  started again." (only with the count there to say; without it the line
+  stays "<name> found on this PC"); `gpuEncoder` in the check-in still
+  names what was found.
+- **Limits.** No picture is refused for its size and no run of a tool is
+  ended for its time by anything built into the app, but the GPU trial's 20
+  seconds. The network's limits are built in and are not settings: 15
+  seconds for an answer of the server (`REQUEST_LIMIT` in `api.rs`), 60
+  seconds without a byte for a download (`Pacing::idle_limit` in
+  `download.rs`) and the same for an upload that stalls (`upload.rs`), and
+  10 seconds for the update check (`CHECK_LIMIT` in `src-tauri/src/update.rs`).
+  Five limits are settings of the device, in `settings.json` beside
+  `forceSoftware`, each a whole number from 1 to 1,000,000 or absent for no
+  limit, which is what a fresh install has: `maxMegapixels` (a picture of
+  more megapixels, as stored, is refused before it is decoded, "The picture
+  is too large (<width> by <height>)", `unsupported_input`: a 69-byte PNG can
+  claim 65535 by 65535), `imageMinutes` (each run of an image tool, the
+  header reads too: "The tool took too long", `encoder_error`),
+  `videoHours` (each video encode, the GPU's and the software's, and each
+  probe), `quietMinutes` (the watchdog) and `gpuFailures` (above). Reading
+  the file takes each key on its own: 0, a negative number, a fraction,
+  more than 1,000,000 or anything that is not a number is no limit, and the
+  file is left as it is; saving writes the whole file to
+  `settings.json.new` and renames it over. A save writes the file anew from
+  what the app understood, so a value outside 1 to 1,000,000, or a key the
+  app does not know, written there by hand, is gone after the next save of
+  either setting. Settings shows them under
+  "Limits" (one command, `set_limits`, takes all five; a value is saved when
+  its field loses focus or on Enter). Each field is `type="text"` with
+  `inputmode="numeric"` and `autocomplete="off"`, so what was typed is what
+  is read: a number input empties itself on a minus sign, a point or an
+  exponent typed part-way, and the digits after it would be saved. Spaces
+  around a whole number are trimmed; anything else that is not a whole
+  number from 1 to 1,000,000 puts the field back, saves nothing and says
+  "Enter a whole number, or leave it empty." The status carries them
+  (`limits`, a key absent for no limit). A job reads them once, as it
+  starts (`JobContext::limits`, a `JobLimits` of `Option<Duration>`s and
+  the pixel count, beside `Encoders::for_a_job()`), so a change applies
+  from the next job; a limit that is unset adds no timer at all.
+  `make_image` and `make_video` take a `JobLimits`, so tests set fractions
+  of a second; `JobLimits::NONE` is no limit.
+- The GPU arguments were checked against FFmpeg's source and as lists in the
+  tests; no machine of the tests has such a GPU (the Mac's FFmpeg has none
+  of the three encoders, the Windows runner's has them and no hardware), so
+  only a PC with such a GPU proves them.
 
 ## The bundled tools
 
@@ -163,7 +405,7 @@ writes it with `/bin/sh` or PowerShell.
   the paths inside the archive, listed with `unzip -l`), update
   `THIRD-PARTY.md`, run `node scripts/fetch-tools.mjs`, and open a pull
   request: the `check` workflow runs `check-tools.mjs` and the tests against
-  the bundled libvips on Windows.
+  the bundled libvips and FFmpeg on Windows.
 - The tools are run with no console window on Windows
   (`CREATE_NO_WINDOW` in `crates/engine/src/tools.rs`).
 
@@ -204,7 +446,8 @@ writes it with `/bin/sh` or PowerShell.
   `cargo test --workspace` with `--locked` and `LK_TRANSCODER_TOOLS` set to
   the bundled tools, the image tests once more with that path prefixed with
   `\\?\` (the form Tauri's resource directory takes on Windows, which the
-  app simplifies with `dunce`), `bun run check`, `bun run test`.
+  app simplifies with `dunce`), `bun run check`, `bun run test` (these
+  three run even when a step before them failed, so one run shows both).
   `installer`: the NSIS installer built as the release builds it, but with
   `bundle.createUpdaterArtifacts` set to false on the command line (no
   signing key, so the placeholder key does not matter), uploaded as the
@@ -219,7 +462,8 @@ writes it with `/bin/sh` or PowerShell.
   `windows-latest`: it checks that the tag is `v` and the version, that the
   three places of the version agree, that the tag's commit is on `main` and
   that the key is not the placeholder (`scripts/check-release.mjs`), fetches
-  and checks the tools, runs the engine's tests with the bundled libvips
+  and checks the tools, runs the engine's tests (every file under
+  `crates/engine/tests`) with the bundled libvips and FFmpeg
   (`LK_TRANSCODER_TOOLS`), then `tauri-apps/tauri-action` builds the
   installer, signs the update and uploads the installer, its signature and
   `latest.json` to a draft release. The last step makes the draft public
@@ -245,7 +489,12 @@ for `/readyz`, runs the ignored test `crates/engine/tests/e2e.rs`
 stops the server with one `SIGTERM`. It needs `../lk-services` checked out
 beside this repository (its seed `scripts/e2e-seeds/transcoder.sql` and
 `transcoder.env` hold what the server's database and stand-in bucket need),
-Go, the `lk-postgres` container and `vips` on the path. The server makes a
+Go, the `lk-postgres` container, and `vips` and `ffmpeg` (with x264 and
+x265) on the path. It proves, on the real wire: pairing, an image variant, a
+video variant (a 2-second clip made 320 by 180 in H.264, probed after its
+download), an HDR clip refused as "HDR video (PQ)" and counted as not
+supported, a file failed with `fail`, and a job cancelled by a person. It
+takes about 25 seconds once the server is built. The server makes a
 database of its own and drops it, so the local `lk` database is never touched.
 The server's log, which holds sign-in keys, is `target/e2e/api.log`: never
 print it. Plain `cargo test` skips the test.
@@ -277,18 +526,18 @@ root: this repository is public and its build must never read a workspace's
   keeps to `work/out.<ext>`, so the quality search keeps its best file while it
   tries others; only `out.<ext>` is left.
 - A failure's detail is sent to the server and shown in the app with the
-  data directory's path replaced by `<data folder>`: a tool's last line
+  data directory's path replaced by `<data folder>`: a tool's line
   often quotes a file, and the path holds the name of the system's account.
 - A signed address of the storage must be `https`; plain `http` to
   `localhost` or `127.0.0.1` is taken only when the paired server's own
   address is one of those two (`signed_address_allowed` in
   `crates/engine/src/code.rs`).
-- `make_image` is bounded: a source of more than 300,000,000 pixels is
-  refused before it is decoded (a 69-byte PNG can claim 65535 by 65535),
-  each run of an image tool is killed after 10 minutes (`IMAGE_TOOL_LIMIT`,
-  a parameter of `tools::run`), the shrink makes at most 12 smaller tries,
-  each with the source's proportions (`fit`), and a result outside the
-  recipe's limits or larger than its source is an error, never sent.
+- `make_image` is bounded by the device's limits only (see "Limits"
+  under Video jobs). The shrink has no cap of its own: each try is at most
+  0.95 of the last on each side, with the source's proportions (`fit`),
+  until the picture fits or is 1 by 1 ("Cannot fit <n> bytes, even at 1
+  pixel a side"). A result outside the recipe's limits or larger than its
+  source is an error, never sent.
 - libvips 8.18.7 reads a JPEG with an Ultra HDR gain map (as recent phones
   write) with `uhdrload`, ahead of `jpegload`. The app takes it as a JPEG.
   `keep=all` keeps the gain map, scaled, in a JPEG result, which `vipsheader`

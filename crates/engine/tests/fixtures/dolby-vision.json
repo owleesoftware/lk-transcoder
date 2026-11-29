@@ -1,0 +1,36 @@
+{
+    "streams": [
+        {
+            "codec_name": "hevc",
+            "codec_type": "video",
+            "width": 1920,
+            "height": 1080,
+            "pix_fmt": "yuv420p10le",
+            "color_range": "tv",
+            "color_space": "bt2020nc",
+            "color_transfer": "arib-std-b67",
+            "color_primaries": "bt2020",
+            "disposition": {
+                "attached_pic": 0
+            },
+            "tags": {},
+            "side_data_list": [
+                {
+                    "side_data_type": "DOVI configuration record"
+                }
+            ]
+        },
+        {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "disposition": {
+                "attached_pic": 0
+            },
+            "tags": {}
+        }
+    ],
+    "format": {
+        "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+        "duration": "2.000000"
+    }
+}

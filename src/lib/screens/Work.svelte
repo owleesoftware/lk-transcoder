@@ -6,7 +6,12 @@
 	let { app, status }: { app: AppState; status: Status } = $props();
 
 	function result(finished: Finished): string {
-		if (finished.result === 'done') return text.work.done;
+		if (finished.result === 'done') {
+			if (!finished.encoder) return text.work.done;
+			return text.work.doneBy(
+				finished.encoder === 'software' ? text.work.software : finished.encoder
+			);
+		}
 		if (finished.result === 'cancelled') return text.work.cancelled;
 		return text.work.failed(reasonText(finished.reason ?? ''));
 	}

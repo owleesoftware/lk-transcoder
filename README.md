@@ -1,8 +1,7 @@
 # Lightkeeper Transcoder
 
 Lightkeeper Transcoder is a Windows app that makes the smaller copies of a
-Lightkeeper library's pictures (and, later, videos) that the library shows and
-shares. It takes work from the Lightkeeper server, does it on this PC, and
+Lightkeeper library's pictures and videos that the library shows and shares. It takes work from the Lightkeeper server, does it on this PC, and
 sends the result back.
 
 The app is licensed GPL-3.0-or-later; the text is in `LICENSE`. It bundles

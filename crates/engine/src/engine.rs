@@ -23,10 +23,12 @@ use crate::api::{ApiError, CheckIn, CheckInAnswer, Client, Credentials, Job, Job
 use crate::cache::Cache;
 use crate::host::Host;
 use crate::job::{
-    JobContext, LOST_JOB, Outcome, Progress, SERVER_WAIT_CAP, Stage, Waits, report_lost,
+    Encoders, JobContext, LOST_JOB, Outcome, Progress, SERVER_WAIT_CAP, Stage, Waits, report_lost,
     run_job_with,
 };
+use crate::settings::{self, JobLimits, Limits};
 use crate::tools::Tools;
+use crate::video::{Encoder, find_gpu};
 
 /// How often the cache is swept after the sweep at start.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -77,6 +79,21 @@ pub struct Status {
     /// Newest first, at most 20.
     pub recent: Vec<Finished>,
     pub cache_bytes: u64,
+    /// The GPU encoder found at start (`NVENC`, `QSV`, `AMF`), whatever the
+    /// switch says; none while it is looked for, or when none works.
+    pub gpu: Option<String>,
+    /// The GPU is still looked for (before the first check-in): `gpu` says
+    /// nothing yet.
+    pub looking_for_gpu: bool,
+    /// The GPU failed as many encodes in a row as `limits.gpu_failures`
+    /// allows, each made again in software: videos are encoded in software
+    /// until the app is started again. `gpu` still names what was found.
+    pub gpu_given_up: bool,
+    /// The switch "Always encode in software", as kept in `settings.json`.
+    pub force_software: bool,
+    /// The limits of this device, as kept in `settings.json`; a value that
+    /// is absent is no limit.
+    pub limits: Limits,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -98,6 +115,10 @@ pub struct Finished {
     pub result: String,
     pub reason: Option<String>,
     pub detail: Option<String>,
+    /// What made a video that is done: `NVENC`, `QSV`, `AMF` or `software`;
+    /// absent for an image, and for a job that did not end done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoder: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
 }
@@ -153,8 +174,8 @@ impl JobCall for RunJob {
     }
 }
 
-/// What tests change: the waits of the job and of the loop, the check-in and
-/// the run of a job.
+/// What tests change: the waits of the job and of the loop, the check-in,
+/// the run of a job and the search for a GPU.
 #[doc(hidden)]
 #[derive(Default)]
 pub struct Tuning {
@@ -165,6 +186,32 @@ pub struct Tuning {
     pub check_in: Option<Arc<dyn CheckInCall>>,
     /// `None`: `run_job_with`.
     pub job: Option<Arc<dyn JobCall>>,
+    pub gpu: GpuSearch,
+}
+
+/// How the engine looks for a GPU encoder at its start. Tests that are not
+/// about the GPU skip the trials, which take seconds where the encoders are
+/// compiled in.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GpuSearch {
+    /// The trials of `find_gpu`: the app's.
+    #[default]
+    Trials,
+    /// No trial: this is what is found.
+    Found(Option<Encoder>),
+    /// A search that never ends, for the tests of a stop during it.
+    Never,
+}
+
+impl GpuSearch {
+    async fn run(self, tools: Tools, cancel: CancellationToken) -> Option<Encoder> {
+        match self {
+            GpuSearch::Trials => find_gpu(&tools, &cancel).await,
+            GpuSearch::Found(found) => found,
+            GpuSearch::Never => std::future::pending().await,
+        }
+    }
 }
 
 /// Why the engine cannot start. It carries the system's reason, never a path.
@@ -237,6 +284,7 @@ impl Engine {
         let cache = Cache::open(&config.data_dir).map_err(StartError::Unusable)?;
         let work_dir = config.data_dir.join("work");
         empty_dir(&work_dir).map_err(StartError::Unusable)?;
+        let kept = settings::load(&config.data_dir);
         let status = Status {
             name: None,
             server: config
@@ -251,6 +299,11 @@ impl Engine {
             job: None,
             recent: Vec::new(),
             cache_bytes: cache.bytes(),
+            gpu: None,
+            looking_for_gpu: true,
+            gpu_given_up: false,
+            force_software: kept.force_software,
+            limits: kept.limits,
         };
         let (status_tx, status_rx) = watch::channel(status);
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
@@ -258,12 +311,17 @@ impl Engine {
         let check_in = tuning
             .check_in
             .unwrap_or_else(|| Arc::new(Client::new(config.credentials.clone())));
+        let encoders = Encoders::default();
+        encoders.set_force_software(kept.force_software);
+        encoders.set_gpu_failures(kept.limits.gpu_failures);
         let ctx = Arc::new(JobContext {
             client: Client::new(config.credentials),
             cache,
             tools: config.tools,
             host,
             work_dir,
+            encoders,
+            limits: std::sync::Mutex::new(JobLimits::from(&kept.limits)),
         });
         let run = tuning.job.unwrap_or_else(|| Arc::new(RunJob));
         let state = Loop {
@@ -271,6 +329,7 @@ impl Engine {
             check_in,
             run,
             waits: tuning.waits,
+            gpu_search: tuning.gpu,
             every: config.check_in_every,
             app_version: config.app_version,
             status: status_tx,
@@ -289,6 +348,8 @@ impl Engine {
 
 enum Command {
     Paused(bool),
+    ForceSoftware(bool),
+    Limits(Limits),
     ClearCache(oneshot::Sender<u64>),
 }
 
@@ -309,6 +370,20 @@ impl Handle {
     /// Changes what the next check-in says and nothing else: a job in hand carries on.
     pub fn set_paused(&self, paused: bool) {
         let _ = self.commands.send(Command::Paused(paused));
+    }
+
+    /// Sets the switch "Always encode in software" for the jobs that start
+    /// from now on; the job in hand carries on as it began. It is not saved:
+    /// `settings::save` keeps it for the next start.
+    pub fn set_force_software(&self, on: bool) {
+        let _ = self.commands.send(Command::ForceSoftware(on));
+    }
+
+    /// Sets the limits of this device for the jobs that start from now on;
+    /// the job in hand carries on with those it began with. They are not
+    /// saved: `settings::save` keeps them for the next start.
+    pub fn set_limits(&self, limits: Limits) {
+        let _ = self.commands.send(Command::Limits(limits));
     }
 
     /// Removes the originals in the cache but the job in hand's; answers the bytes freed.
@@ -426,6 +501,7 @@ struct Loop {
     check_in: Arc<dyn CheckInCall>,
     run: Arc<dyn JobCall>,
     waits: Waits,
+    gpu_search: GpuSearch,
     every: Duration,
     app_version: String,
     status: watch::Sender<Status>,
@@ -442,6 +518,28 @@ impl Loop {
         shutdown: CancellationToken,
     ) {
         self.sweep(None);
+        // The GPU is looked for once, before the first check-in, which then
+        // names it. The screens' commands are served meanwhile, and a stop
+        // (or a dropped handle) ends the trial that runs at once.
+        let search = self
+            .gpu_search
+            .run(self.ctx.tools.clone(), shutdown.clone());
+        tokio::pin!(search);
+        let found = loop {
+            tokio::select! {
+                biased;
+                () = shutdown.cancelled() => return,
+                Some(command) = commands.recv() => self.command(command, None),
+                found = &mut search => break found,
+            }
+        };
+        if let Some(gpu) = found {
+            self.ctx.encoders.found(gpu);
+        }
+        self.publish(|s| {
+            s.gpu = found.and_then(|e| e.name()).map(str::to_owned);
+            s.looking_for_gpu = false;
+        });
         let mut in_hand: Option<InHand> = None;
         let mut in_flight: Option<InFlight> = None;
         let mut next_at = Instant::now();
@@ -570,7 +668,12 @@ impl Loop {
     fn send_check_in(&self, in_hand: Option<&InHand>) -> InFlight {
         let body = CheckIn {
             app_version: self.app_version.clone(),
-            gpu_encoder: None,
+            gpu_encoder: self
+                .ctx
+                .encoders
+                .gpu()
+                .and_then(|e| e.name())
+                .map(str::to_owned),
             paused: self.paused,
             job: in_hand.map(|h| JobInHand {
                 id: h.job.id,
@@ -676,14 +779,17 @@ impl Loop {
     /// Records a job that ended, however it ended.
     fn finished(&self, ended: &InHand, outcome: Outcome) {
         self.ctx.host.keep_awake(false);
-        let (result, reason, detail) = match outcome {
-            Outcome::Done => ("done", None, None),
+        let (result, reason, detail, encoder) = match outcome {
+            Outcome::Done { encoder } => ("done", None, None, encoder),
             Outcome::Failed { reason, detail, .. } => (
                 "failed",
                 Some(reason),
                 (!detail.is_empty()).then_some(detail),
+                None,
             ),
-            Outcome::Cancelled | Outcome::Gone | Outcome::Unauthorized => ("cancelled", None, None),
+            Outcome::Cancelled | Outcome::Gone | Outcome::Unauthorized => {
+                ("cancelled", None, None, None)
+            }
         };
         let finished = Finished {
             file: ended.job.asset.name.clone(),
@@ -691,11 +797,14 @@ impl Loop {
             result: result.into(),
             reason,
             detail,
+            encoder: encoder.map(|e| e.label().to_owned()),
             at: OffsetDateTime::from(now()),
         };
         let bytes = self.ctx.cache.bytes();
+        let given_up = self.ctx.encoders.gpu_given_up();
         self.publish(|s| {
             s.job = None;
+            s.gpu_given_up = given_up;
             s.recent.insert(0, finished);
             s.recent.truncate(RECENT);
             s.cache_bytes = bytes;
@@ -719,6 +828,20 @@ impl Loop {
             Command::Paused(paused) => {
                 self.paused = paused;
                 self.publish(|s| s.paused = paused);
+            }
+            Command::ForceSoftware(on) => {
+                self.ctx.encoders.set_force_software(on);
+                self.publish(|s| s.force_software = on);
+            }
+            Command::Limits(limits) => {
+                *self.ctx.limits.lock().unwrap_or_else(|e| e.into_inner()) =
+                    JobLimits::from(&limits);
+                self.ctx.encoders.set_gpu_failures(limits.gpu_failures);
+                let given_up = self.ctx.encoders.gpu_given_up();
+                self.publish(|s| {
+                    s.limits = limits;
+                    s.gpu_given_up = given_up;
+                });
             }
             Command::ClearCache(reply) => {
                 // The original of the job in hand stays, and its download's part

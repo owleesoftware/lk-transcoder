@@ -1,15 +1,19 @@
+#[path = "support/clips.rs"]
+mod clips;
 mod support;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use engine::api::{Asset, Client, Credentials, Job, Kind};
 use engine::cache::Cache;
 use engine::download::Pacing;
 use engine::host::Host;
-use engine::job::{JobContext, Outcome, Progress, Waits, run_job_with};
+use engine::job::{Encoders, JobContext, Outcome, Progress, Waits, run_job_with};
+use engine::settings::JobLimits;
+use engine::video::Encoder;
 use serde_json::{Value, json};
 use support::Pictures;
 use tokio_util::sync::CancellationToken;
@@ -20,7 +24,6 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const KEY: &str = "lk_secret_key_value";
 const JOB: u128 = 100;
-const VIDEO_DETAIL: &str = "This version of the app makes no videos";
 
 struct FakeHost(u64);
 
@@ -75,6 +78,18 @@ fn webp(max_bytes: u64) -> Value {
     json!({ "maxWidth": 800, "maxHeight": 800, "maxBytes": max_bytes, "format": "WEBP" })
 }
 
+fn h264(max_side: u32, quality: u8) -> Value {
+    json!({ "maxWidth": max_side, "maxHeight": max_side, "codec": "H264", "quality": quality })
+}
+
+/// `job` as a video of `clip.mp4`.
+fn as_video(mut job: Job) -> Job {
+    job.kind = Kind::Video;
+    job.asset.name = "clip.mp4".into();
+    job.asset.content_type = "video/mp4".into();
+    job
+}
+
 struct World {
     server: MockServer,
     ctx: JobContext,
@@ -99,6 +114,8 @@ async fn world_with(free: u64, limit: Duration) -> World {
         tools: support::tools(),
         host: Arc::new(FakeHost(free)),
         work_dir: dir.path().join("work"),
+        encoders: Encoders::default(),
+        limits: Mutex::new(JobLimits::NONE),
     };
     World {
         server,
@@ -194,6 +211,7 @@ fn body_of(request: &Request) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn image_job_from_source_to_done() {
+    let _encodes = support::heavy().await;
     let w = world().await;
     let photo = w.pics.photo(1600, 1200);
     let the_job = w.original(&photo, webp(1_000_000)).await;
@@ -222,7 +240,7 @@ async fn image_job_from_source_to_done() {
     .await;
     stop.store(true, Ordering::SeqCst);
     sampler.await.unwrap();
-    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(outcome, Outcome::Done { encoder: None });
 
     assert_eq!(w.requests("POST", &route("source")).await.len(), 1);
     assert_eq!(w.requests("GET", "/bucket/original").await.len(), 1);
@@ -253,7 +271,231 @@ async fn image_job_from_source_to_done() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_job_works_to_the_limits_of_its_context() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    *w.ctx.limits.lock().unwrap() = JobLimits {
+        max_pixels: Some(1_000_000),
+        ..JobLimits::NONE
+    };
+    let the_job = w.original(&w.pics.photo(2000, 1500), webp(1_000_000)).await;
+    w.answer("fail", 204, json!({})).await;
+    assert_eq!(
+        w.run(&the_job).await,
+        Outcome::Failed {
+            reason: "unsupported_input".into(),
+            detail: "The picture is too large (2000 by 1500)".into(),
+            reported: true,
+        }
+    );
+    assert!(w.requests("POST", &route("output")).await.is_empty());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn video_job_from_source_to_done() {
+    let _encodes = support::heavy().await;
+    let clips = clips::Clips::new();
+
+    // H.264 inside 320 by 320 at quality 60: the 640 by 360 clip becomes 320 by 180.
+    let w = world().await;
+    let the_job = as_video(w.original(&clips.base(), h264(320, 60)).await);
+    w.single_plan().await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    let progress = Progress::default();
+    let outcome = run_job_with(
+        &w.ctx,
+        &the_job,
+        &progress,
+        &CancellationToken::new(),
+        &waits(),
+    )
+    .await;
+    assert_eq!(
+        outcome,
+        Outcome::Done {
+            encoder: Some(Encoder::Software)
+        }
+    );
+    assert_eq!(progress.percent(), 100);
+    let output = w.requests("POST", &route("output")).await;
+    assert_eq!(output.len(), 1);
+    let output = body_of(&output[0]);
+    assert_eq!(output["contentType"], "video/mp4");
+    assert_eq!(output["width"], 320);
+    assert_eq!(output["height"], 180);
+    let puts = w.requests("PUT", "/bucket/result").await;
+    assert_eq!(puts.len(), 1);
+    let sent = &puts[0].body;
+    // An MP4 begins with its `ftyp` box.
+    assert_eq!(&sent[4..8], b"ftyp");
+    assert_eq!(output["size"], sent.len());
+    assert_eq!(w.requests("POST", &route("done")).await.len(), 1);
+    assert!(w.requests("POST", &route("fail")).await.is_empty());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+
+    // An HDR clip: refused with what was found, nothing sent to the bucket.
+    let w = world().await;
+    let the_job = as_video(w.original(&clips.pq(), h264(320, 60)).await);
+    w.single_plan().await;
+    w.answer("fail", 204, json!({})).await;
+    assert_eq!(
+        w.run(&the_job).await,
+        Outcome::Failed {
+            reason: "unsupported_input".into(),
+            detail: "HDR video (PQ)".into(),
+            reported: true,
+        }
+    );
+    let fails = w.requests("POST", &route("fail")).await;
+    assert_eq!(fails.len(), 1);
+    assert_eq!(
+        body_of(&fails[0]),
+        json!({ "reason": "unsupported_input", "detail": "HDR video (PQ)" })
+    );
+    assert!(w.requests("POST", &route("output")).await.is_empty());
+    assert!(w.requests("PUT", "/bucket/result").await.is_empty());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_with_a_gpu_the_machine_lacks_is_made_in_software() {
+    let _encodes = support::heavy().await;
+    // NVENC is what the engine found, but this machine cannot run it (the
+    // Mac's FFmpeg has no NVENC, the Windows runner no NVIDIA card): the GPU
+    // run fails, the video is made again in software, and the job says so.
+    let clips = clips::Clips::new();
+    let w = world().await;
+    w.ctx.encoders.found(Encoder::Nvenc);
+    let the_job = as_video(w.original(&clips.base(), h264(320, 60)).await);
+    w.single_plan().await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    let progress = Arc::new(Progress::default());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let sampler = {
+        let (progress, seen, stop) = (progress.clone(), seen.clone(), stop.clone());
+        tokio::spawn(async move {
+            while !stop.load(Ordering::SeqCst) {
+                seen.lock().unwrap().push(progress.percent());
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+    };
+    let outcome = run_job_with(
+        &w.ctx,
+        &the_job,
+        &progress,
+        &CancellationToken::new(),
+        &waits(),
+    )
+    .await;
+    stop.store(true, Ordering::SeqCst);
+    sampler.await.unwrap();
+    assert_eq!(
+        outcome,
+        Outcome::Done {
+            encoder: Some(Encoder::Software)
+        }
+    );
+    // Two runs: the GPU's, which failed and is counted, then the software's.
+    assert_eq!(w.ctx.encoders.gpu_failures(), 1);
+    assert_eq!(w.ctx.encoders.for_a_job(), Some(Encoder::Nvenc));
+    let seen = seen.lock().unwrap().clone();
+    assert!(
+        seen.windows(2).all(|p| p[0] <= p[1]),
+        "progress fell: {seen:?}"
+    );
+    assert_eq!(progress.percent(), 100);
+    assert_eq!(w.requests("POST", &route("done")).await.len(), 1);
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[test]
+fn a_gpu_that_fails_its_count_in_a_row_is_given_up() {
+    let encoders = Encoders::default();
+    encoders.found(Encoder::Qsv);
+    encoders.set_gpu_failures(Some(3));
+    assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
+    assert!(!encoders.gpu_given_up());
+    // Two failures, then a success: the count starts again.
+    encoders.gpu_ended(false);
+    encoders.gpu_ended(false);
+    assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
+    encoders.gpu_ended(true);
+    assert_eq!(encoders.gpu_failures(), 0);
+    encoders.gpu_ended(false);
+    encoders.gpu_ended(false);
+    assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
+    assert!(!encoders.gpu_given_up());
+    // The third in a row: no job uses the GPU again in this run of the app,
+    // whatever the switch says, and what was found is still named.
+    encoders.gpu_ended(false);
+    assert!(encoders.gpu_given_up());
+    assert_eq!(encoders.for_a_job(), None);
+    encoders.set_force_software(true);
+    encoders.set_force_software(false);
+    assert_eq!(encoders.for_a_job(), None);
+    assert_eq!(encoders.gpu(), Some(Encoder::Qsv));
+    // A higher count set later applies from the next job.
+    encoders.set_gpu_failures(Some(4));
+    assert!(!encoders.gpu_given_up());
+    assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
+}
+
+#[test]
+fn with_no_count_set_the_gpu_is_never_given_up() {
+    let encoders = Encoders::default();
+    encoders.found(Encoder::Nvenc);
+    // More failures in a row than the three the app once had built in.
+    for _ in 0..10 {
+        encoders.gpu_ended(false);
+    }
+    assert_eq!(encoders.gpu_failures(), 10);
+    assert!(!encoders.gpu_given_up());
+    assert_eq!(encoders.for_a_job(), Some(Encoder::Nvenc));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_without_room_for_its_encode_is_no_space() {
+    let _encodes = support::heavy().await;
+    // The original is in the cache, so the download's check of the space
+    // never ran: the encode's own check finds less free than the original's
+    // size, and no tool runs.
+    let clips = clips::Clips::new();
+    let w = world_with(0, Duration::from_secs(2)).await;
+    let clip = clips.base();
+    let size = std::fs::metadata(&clip).unwrap().len();
+    let mut the_job = as_video(job(Kind::Video, size, h264(320, 60)));
+    the_job.asset.object_id = Uuid::from_u128(300);
+    std::fs::copy(&clip, w.ctx.cache.part_path(the_job.asset.object_id)).unwrap();
+    w.ctx
+        .cache
+        .keep(the_job.asset.object_id, size, std::time::SystemTime::now())
+        .unwrap();
+    w.answer("fail", 204, json!({})).await;
+    let detail = format!("Needs {size} bytes free, has 0");
+    assert_eq!(
+        w.run(&the_job).await,
+        Outcome::Failed {
+            reason: "no_space".into(),
+            detail: detail.clone(),
+            reported: true,
+        }
+    );
+    let fails = w.requests("POST", &route("fail")).await;
+    assert_eq!(
+        body_of(&fails[0]),
+        json!({ "reason": "no_space", "detail": detail })
+    );
+    assert!(w.requests("POST", &route("source")).await.is_empty());
+    assert!(w.requests("POST", &route("output")).await.is_empty());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn job_failures_are_reported() {
+    let _encodes = support::heavy().await;
     let failed = |reason: &str, detail: &str| Outcome::Failed {
         reason: reason.into(),
         detail: detail.into(),
@@ -291,18 +533,18 @@ async fn job_failures_are_reported() {
     assert_eq!(body_of(&fails[0])["reason"], "no_space");
     assert!(w.requests("GET", "/bucket/original").await.is_empty());
 
-    // A video: failed at once, nothing fetched.
+    // A video whose settings the app cannot read: `encoder_error`, nothing fetched.
     let w = world().await;
     w.answer("fail", 204, json!({})).await;
-    let video = job(Kind::Video, 10, json!({}));
+    let video = job(Kind::Video, 10, json!({ "maxWidth": 320, "codec": "VP9" }));
     assert_eq!(
         w.run(&video).await,
-        failed("unsupported_input", VIDEO_DETAIL)
+        failed("encoder_error", "Settings the app cannot read")
     );
     let fails = w.requests("POST", &route("fail")).await;
     assert_eq!(
         body_of(&fails[0]),
-        fail_body("unsupported_input", VIDEO_DETAIL)
+        fail_body("encoder_error", "Settings the app cannot read")
     );
     assert!(w.requests("POST", &route("source")).await.is_empty());
 
@@ -349,7 +591,7 @@ async fn job_failures_are_reported() {
     // `fail` itself answering 404.
     let w = world().await;
     w.answer("fail", 404, json!({ "error": "not_found" })).await;
-    assert_eq!(w.run(&job(Kind::Video, 10, json!({}))).await, Outcome::Gone);
+    assert_eq!(w.run(&job(Kind::Other, 10, json!({}))).await, Outcome::Gone);
 
     // `fail` refused: the job ends failed, and the server does not know it.
     for (status, body) in [
@@ -358,12 +600,12 @@ async fn job_failures_are_reported() {
     ] {
         let w = world().await;
         w.answer("fail", status, body).await;
-        let outcome = w.run(&job(Kind::Video, 10, json!({}))).await;
+        let outcome = w.run(&job(Kind::Other, 10, json!({}))).await;
         assert_eq!(
             outcome,
             Outcome::Failed {
                 reason: "unsupported_input".into(),
-                detail: VIDEO_DETAIL.into(),
+                detail: other.into(),
                 reported: false,
             },
             "{status}"
@@ -397,6 +639,7 @@ async fn away(w: &World, action: &str, statuses: &[u16]) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_server_away_then_back_ends_in_done() {
+    let _encodes = support::heavy().await;
     let w = world().await;
     away(&w, "source", &[503, 503, 429]).await;
     away(&w, "output", &[502, 408]).await;
@@ -413,7 +656,7 @@ async fn the_server_away_then_back_ends_in_done() {
         &waits(),
     )
     .await;
-    assert_eq!(outcome, Outcome::Done);
+    assert_eq!(outcome, Outcome::Done { encoder: None });
     assert_eq!(progress.percent(), 100);
     assert_eq!(w.requests("POST", &route("source")).await.len(), 4);
     assert_eq!(w.requests("POST", &route("output")).await.len(), 3);
@@ -425,6 +668,8 @@ async fn the_server_away_then_back_ends_in_done() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_done_whose_answer_was_lost_is_not_reported() {
+    // Its bound is the client's 300 milliseconds: no encode runs beside it.
+    let _encodes = support::alone().await;
     // The first `done` is answered after the client's limit; the second finds the job DONE.
     let w = world_with(1 << 40, Duration::from_millis(300)).await;
     Mock::given(method("POST"))
@@ -585,6 +830,7 @@ async fn a_refused_source_is_reported() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_that_cannot_be_read_fails_the_job() {
+    let _encodes = support::heavy().await;
     let unreadable = "The server's answer cannot be read";
     // `output`: asked once (each call would reserve an object), then reported.
     let w = world().await;

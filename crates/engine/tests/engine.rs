@@ -10,11 +10,13 @@ use engine::api::{ApiError, CheckIn, CheckInAnswer, Credentials};
 use engine::api::{Asset, Job, Kind};
 use engine::download::Pacing;
 use engine::engine::{
-    CheckInCall, CheckInFuture, Config, Connection, Engine, Handle, JobCall, JobFuture, Status,
-    Tuning,
+    CheckInCall, CheckInFuture, Config, Connection, Engine, GpuSearch, Handle, JobCall, JobFuture,
+    Status, Tuning,
 };
 use engine::host::Host;
 use engine::job::{JobContext, Progress, Stage, Waits};
+use engine::settings::{Limits, Settings};
+use engine::video::Encoder;
 use serde_json::{Value, json};
 use support::Pictures;
 use tokio_util::sync::CancellationToken;
@@ -213,6 +215,7 @@ impl World {
                 waits: waits(),
                 check_in,
                 job: None,
+                gpu: GpuSearch::Found(None),
             },
         )
         .expect("the engine starts")
@@ -732,6 +735,7 @@ async fn server_away_waits_double_to_a_minute() {
             waits: Waits::default(),
             check_in: Some(fake),
             job: None,
+            gpu: GpuSearch::Found(None),
         },
     )
     .expect("the engine starts");
@@ -881,6 +885,14 @@ async fn stop_reports_nothing() {
     h.stop().await;
 }
 
+/// The app's waits, and no search for a GPU: none is found.
+fn no_gpu() -> Tuning {
+    Tuning {
+        gpu: GpuSearch::Found(None),
+        ..Tuning::default()
+    }
+}
+
 /// A config whose server is `server` and whose data directory is `data_dir`.
 fn config_at(server: &str, data_dir: &Path) -> Config {
     Config {
@@ -932,13 +944,14 @@ async fn a_data_directory_that_cannot_be_used_is_an_error() {
 async fn one_engine_at_a_time_on_a_data_directory() {
     let dir = tempfile::tempdir().unwrap();
     let config = || config_at("http://127.0.0.1:9/", dir.path());
-    let first = Engine::start(config(), Arc::new(FakeHost::default())).expect("the first starts");
+    let first = Engine::start_with(config(), Arc::new(FakeHost::default()), no_gpu())
+        .expect("the first starts");
 
     // What the first engine's job has in `work/`, which a second must not touch.
     let held = dir.path().join("work").join("in-hand");
     std::fs::create_dir_all(&held).unwrap();
     std::fs::write(held.join("out.webp"), b"half").unwrap();
-    let Err(error) = Engine::start(config(), Arc::new(FakeHost::default())) else {
+    let Err(error) = Engine::start_with(config(), Arc::new(FakeHost::default()), no_gpu()) else {
         panic!("a second engine started on the same data directory");
     };
     assert_eq!(
@@ -948,13 +961,13 @@ async fn one_engine_at_a_time_on_a_data_directory() {
     assert_eq!(std::fs::read(held.join("out.webp")).unwrap(), b"half");
 
     first.stop().await;
-    let again = Engine::start(config(), Arc::new(FakeHost::default()))
+    let again = Engine::start_with(config(), Arc::new(FakeHost::default()), no_gpu())
         .expect("an engine starts once the first has stopped");
     assert!(!held.exists(), "a new engine empties `work/`");
     // Dropped, the handle frees the directory too, once its loop has ended.
     drop(again);
     tokio::task::yield_now().await;
-    Engine::start(config(), Arc::new(FakeHost::default()))
+    Engine::start_with(config(), Arc::new(FakeHost::default()), no_gpu())
         .expect("an engine starts once a dropped one has ended")
         .stop()
         .await;
@@ -1073,9 +1086,10 @@ async fn the_hourly_sweep_keeps_the_original_in_use() {
     let (old, held) = (Uuid::from_u128(50), Uuid::from_u128(60));
     std::fs::write(originals.join(old.to_string()), vec![0u8; 1000]).unwrap();
     std::fs::write(originals.join(held.to_string()), vec![0u8; 2000]).unwrap();
-    // A video job on `held`: it fails at once, and its `fail` goes to an
-    // address that cannot hold a route, so it fails at once too, with no
-    // socket, and is tried again for as long as the job is in hand.
+    // A video job on `held` whose settings cannot be read: it fails at once,
+    // and its `fail` goes to an address that cannot hold a route, so it fails
+    // at once too, with no socket, and is tried again for as long as the job
+    // is in hand.
     let video = Job {
         id: Uuid::from_u128(1),
         kind: Kind::Video,
@@ -1104,6 +1118,7 @@ async fn the_hourly_sweep_keeps_the_original_in_use() {
             waits: Waits::default(),
             check_in: Some(fake),
             job: None,
+            gpu: GpuSearch::Found(None),
         },
     )
     .expect("the engine starts");
@@ -1212,6 +1227,7 @@ async fn a_job_that_ended_unreported_is_taken_again_more_slowly() {
             waits: Waits::default(),
             check_in: Some(fake),
             job: Some(Arc::new(Ends(Some(engine::job::Outcome::Gone)))),
+            gpu: GpuSearch::Found(None),
         },
     )
     .expect("the engine starts");
@@ -1249,6 +1265,7 @@ async fn a_job_that_ended_unreported_is_taken_again_more_slowly() {
             waits: Waits::default(),
             check_in: Some(fake),
             job: Some(Arc::new(Ends(Some(failed)))),
+            gpu: GpuSearch::Found(None),
         },
     )
     .expect("the engine starts");
@@ -1283,6 +1300,7 @@ async fn a_lost_job_is_reported() {
             waits: waits(),
             check_in: None,
             job: Some(Arc::new(Ends(None))),
+            gpu: GpuSearch::Found(None),
         },
     )
     .expect("the engine starts");
@@ -1311,4 +1329,371 @@ async fn a_lost_job_is_reported() {
     );
     assert!(w.work_files().is_empty(), "{:?}", w.work_files());
     assert_eq!(w.host.awake(), [true, false]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_says_the_gpu() {
+    let w = world().await;
+    w.check_ins(|_, _| answer(None, false)).await;
+    // Saved by an earlier run.
+    engine::settings::save(
+        w.dir.path(),
+        &Settings {
+            force_software: true,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    let h = Engine::start_with(
+        w.config(),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            gpu: GpuSearch::Found(Some(Encoder::Nvenc)),
+            ..Tuning::default()
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "online", |s| {
+        s.connection == Connection::Online
+    })
+    .await;
+    assert_eq!(s.gpu.as_deref(), Some("NVENC"));
+    assert!(!s.looking_for_gpu);
+    assert!(s.force_software);
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["gpu"], "NVENC");
+    assert_eq!(shown["lookingForGpu"], false);
+    assert_eq!(shown["forceSoftware"], true);
+
+    h.set_force_software(false);
+    let s = until(&h, Duration::from_secs(5), "the switch off", |s| {
+        !s.force_software
+    })
+    .await;
+    assert_eq!(s.gpu.as_deref(), Some("NVENC"));
+    // Two more check-ins after the switch, which say the GPU all the same.
+    let after = w.check_in_bodies().await.len();
+    let started = Instant::now();
+    while w.check_in_bodies().await.len() < after + 2 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "check-ins stopped"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    h.stop().await;
+    let bodies = w.check_in_bodies().await;
+    assert!(
+        bodies.iter().all(|b| b["gpuEncoder"] == "NVENC"),
+        "{bodies:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_ends_the_gpu_search() {
+    let w = world().await;
+    w.check_ins(|_, _| answer(None, false)).await;
+    let start = || {
+        Engine::start_with(
+            w.config(),
+            w.host.clone(),
+            Tuning {
+                waits: waits(),
+                gpu: GpuSearch::Never,
+                ..Tuning::default()
+            },
+        )
+        .expect("the engine starts")
+    };
+    let h = start();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // No check-in before the search has ended: the status says so.
+    let s = h.status().borrow().clone();
+    assert_eq!(s.connection, Connection::Connecting);
+    assert_eq!(s.gpu, None);
+    assert!(s.looking_for_gpu);
+    assert!(w.check_in_bodies().await.is_empty());
+    // A command is still served meanwhile.
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), h.clear_cache())
+            .await
+            .expect("served during the search"),
+        0
+    );
+    tokio::time::timeout(Duration::from_secs(1), h.stop())
+        .await
+        .expect("stop ends the search at once");
+    // Dropped, the handle ends it too and frees the data directory.
+    drop(start());
+    let started = Instant::now();
+    loop {
+        match Engine::start_with(w.config(), w.host.clone(), no_gpu()) {
+            Ok(h) => {
+                h.stop().await;
+                break;
+            }
+            Err(_) if started.elapsed() < Duration::from_secs(2) => {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Err(e) => panic!("the dropped engine still holds its directory: {e}"),
+        }
+    }
+    assert!(
+        w.check_in_bodies()
+            .await
+            .iter()
+            .all(|b| b["gpuEncoder"].is_null())
+    );
+}
+
+/// A video job that ends at once, done by `encoder`; with `gpu_failed`, its
+/// GPU run failed first and it was made in software.
+struct Video {
+    encoder: Encoder,
+    gpu_failed: bool,
+}
+
+impl JobCall for Video {
+    fn run<'a>(
+        &'a self,
+        ctx: &'a JobContext,
+        _job: &'a Job,
+        _progress: &'a Progress,
+        _cancel: &'a CancellationToken,
+        _waits: &'a Waits,
+    ) -> JobFuture<'a> {
+        Box::pin(async move {
+            if self.gpu_failed {
+                ctx.encoders.gpu_ended(false);
+            }
+            engine::job::Outcome::Done {
+                encoder: Some(self.encoder),
+            }
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recent_says_which_encoder_made_a_video() {
+    let w = world().await;
+    w.check_ins(|n, _| {
+        if n < 4 {
+            answer(Some(job_json(n as u128 + 1, 10, small_webp())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let start = |job: Arc<dyn JobCall>| {
+        Engine::start_with(
+            w.config(),
+            w.host.clone(),
+            Tuning {
+                waits: waits(),
+                check_in: None,
+                job: Some(job),
+                gpu: GpuSearch::Found(Some(Encoder::Nvenc)),
+            },
+        )
+        .expect("the engine starts")
+    };
+
+    // Made on the GPU: its name.
+    let h = start(Arc::new(Video {
+        encoder: Encoder::Nvenc,
+        gpu_failed: false,
+    }));
+    let s = until(&h, Duration::from_secs(5), "a job done", |s| {
+        !s.recent.is_empty()
+    })
+    .await;
+    assert_eq!(s.recent[0].encoder.as_deref(), Some("NVENC"));
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["recent"][0]["encoder"], "NVENC");
+    assert_eq!(shown["gpuGivenUp"], false);
+    h.stop().await;
+
+    // An image says none: the field is absent.
+    let w2 = world().await;
+    w2.check_ins(|n, _| {
+        if n == 0 {
+            answer(Some(job_json(1, 10, small_webp())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let h = Engine::start_with(
+        w2.config(),
+        w2.host.clone(),
+        Tuning {
+            waits: waits(),
+            check_in: None,
+            job: Some(Arc::new(Ends(Some(engine::job::Outcome::Done {
+                encoder: None,
+            })))),
+            gpu: GpuSearch::Found(None),
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "a job done", |s| {
+        !s.recent.is_empty()
+    })
+    .await;
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["recent"][0]["result"], "done");
+    assert!(shown["recent"][0].get("encoder").is_none(), "{shown}");
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gpu_that_fails_its_count_in_a_row_is_not_used_again() {
+    let w = world().await;
+    // Set on this device: three failures in a row.
+    engine::settings::save(
+        w.dir.path(),
+        &Settings {
+            limits: Limits {
+                gpu_failures: Some(3),
+                ..Limits::default()
+            },
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    w.check_ins(|n, _| {
+        if n < 3 {
+            answer(Some(job_json(n as u128 + 1, 10, small_webp())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let h = Engine::start_with(
+        w.config(),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            check_in: None,
+            job: Some(Arc::new(Video {
+                encoder: Encoder::Software,
+                gpu_failed: true,
+            })),
+            gpu: GpuSearch::Found(Some(Encoder::Nvenc)),
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "three jobs done", |s| {
+        s.recent.len() == 3
+    })
+    .await;
+    assert!(
+        s.recent
+            .iter()
+            .all(|f| f.encoder.as_deref() == Some("software")),
+        "{:?}",
+        s.recent
+    );
+    let s = until(&h, Duration::from_secs(5), "the GPU given up", |s| {
+        s.gpu_given_up
+    })
+    .await;
+    // What was found is still named, on the screen and in each check-in.
+    assert_eq!(s.gpu.as_deref(), Some("NVENC"));
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["gpuGivenUp"], true);
+    let after = w.check_in_bodies().await.len();
+    let started = Instant::now();
+    while w.check_in_bodies().await.len() < after + 1 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "check-ins stopped"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    h.stop().await;
+    let bodies = w.check_in_bodies().await;
+    assert_eq!(bodies.last().unwrap()["gpuEncoder"], "NVENC");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_says_the_limits() {
+    let w = world().await;
+    w.check_ins(|n, _| {
+        if n < 2 {
+            answer(Some(job_json(n as u128 + 1, 10, small_webp())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let h = Engine::start_with(
+        w.config(),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            check_in: None,
+            job: Some(Arc::new(Video {
+                encoder: Encoder::Software,
+                gpu_failed: true,
+            })),
+            gpu: GpuSearch::Found(Some(Encoder::Nvenc)),
+        },
+    )
+    .expect("the engine starts");
+    // None at first: the status has no value, and two failures in a row do
+    // not give the GPU up.
+    let s = until(&h, Duration::from_secs(5), "two jobs done", |s| {
+        s.recent.len() == 2
+    })
+    .await;
+    assert_eq!(s.limits, Limits::default());
+    assert!(!s.gpu_given_up);
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["limits"], json!({}));
+
+    // Set, the status says them, and a count already reached gives the GPU up.
+    let limits = Limits {
+        max_megapixels: Some(40),
+        image_minutes: Some(5),
+        video_hours: Some(6),
+        quiet_minutes: Some(7),
+        gpu_failures: Some(2),
+    };
+    h.set_limits(limits);
+    let s = until(&h, Duration::from_secs(5), "the limits", |s| {
+        s.limits == limits
+    })
+    .await;
+    assert!(s.gpu_given_up);
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(
+        shown["limits"],
+        json!({
+            "maxMegapixels": 40, "imageMinutes": 5, "videoHours": 6,
+            "quietMinutes": 7, "gpuFailures": 2,
+        })
+    );
+    // Emptied again: no limit, and the GPU is used again.
+    h.set_limits(Limits::default());
+    let s = until(&h, Duration::from_secs(5), "no limits", |s| {
+        s.limits == Limits::default()
+    })
+    .await;
+    assert!(!s.gpu_given_up);
+    h.stop().await;
+
+    // A start reads them from the file.
+    engine::settings::save(
+        w.dir.path(),
+        &Settings {
+            limits,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    let h = Engine::start_with(w.config(), w.host.clone(), no_gpu()).expect("the engine starts");
+    assert_eq!(h.status().borrow().limits, limits);
+    h.stop().await;
 }

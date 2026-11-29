@@ -1,5 +1,6 @@
 //! Everything the commands do, with no Tauri type in it: the key in its
-//! store, the engine started and stopped, and the one `View` the screens draw.
+//! store, the engine started and stopped, the app's settings, and the one
+//! `View` the screens draw.
 //!
 //! Starting, connecting, clearing the cache, disconnecting and quitting run
 //! one at a time, so a new engine never starts on the data directory while an
@@ -12,8 +13,9 @@ use std::time::Duration;
 
 use engine::api::{ApiError, Credentials, pair};
 use engine::code::{CodeError, parse_code};
-use engine::engine::{Config, Connection, Engine, Handle, Status};
+use engine::engine::{Config, Connection, Engine, GpuSearch, Handle, Status, Tuning};
 use engine::host::Host;
+use engine::settings::{self, Limits};
 use engine::tools::Tools;
 use serde::Serialize;
 use tokio::sync::watch;
@@ -59,6 +61,8 @@ struct Inner {
     tools: Tools,
     data_dir: PathBuf,
     version: String,
+    /// How each engine started looks for a GPU: the trials, but in tests.
+    gpu_search: GpuSearch,
     view: watch::Sender<View>,
     /// Held by each step that starts, stops or uses the engine.
     lifecycle: tokio::sync::Mutex<()>,
@@ -81,6 +85,20 @@ impl App {
         data_dir: PathBuf,
         version: String,
     ) -> App {
+        App::new_with(store, host, tools, data_dir, version, GpuSearch::Trials)
+    }
+
+    /// `new`, with each engine looking for a GPU as `gpu_search` says: tests
+    /// that are not about the GPU skip its trials.
+    #[doc(hidden)]
+    pub fn new_with(
+        store: Arc<dyn CredentialStore>,
+        host: Arc<dyn Host>,
+        tools: Tools,
+        data_dir: PathBuf,
+        version: String,
+        gpu_search: GpuSearch,
+    ) -> App {
         let (view, _) = watch::channel(View {
             screen: Screen::Connect,
             status: None,
@@ -94,6 +112,7 @@ impl App {
                 tools,
                 data_dir,
                 version,
+                gpu_search,
                 view,
                 lifecycle: tokio::sync::Mutex::new(()),
                 running: Mutex::new(None),
@@ -153,6 +172,39 @@ impl App {
         if let Some(running) = self.inner.running().as_ref() {
             running.handle.set_paused(paused);
         }
+    }
+
+    /// Keeps the switch "Always encode in software" in `settings.json` and
+    /// gives it to the engine, for the jobs that start from now on. The error
+    /// is the word `settings`: it was not saved, and nothing changed.
+    pub fn set_force_software(&self, on: bool) -> Result<(), String> {
+        // Held while saving, so that two quick changes are kept in order.
+        let running = self.inner.running();
+        let mut kept = settings::load(&self.inner.data_dir);
+        kept.force_software = on;
+        settings::save(&self.inner.data_dir, &kept).map_err(|_| "settings".to_owned())?;
+        if let Some(running) = running.as_ref() {
+            running.handle.set_force_software(on);
+        }
+        Ok(())
+    }
+
+    /// Keeps the five limits of this device in `settings.json` and gives them
+    /// to the engine, for the jobs that start from now on. The error is a
+    /// word: `limits` (a value outside 1 to 1,000,000) or `settings` (it was
+    /// not saved); either way nothing changed.
+    pub fn set_limits(&self, limits: Limits) -> Result<(), String> {
+        if !limits.valid() {
+            return Err("limits".to_owned());
+        }
+        let running = self.inner.running();
+        let mut kept = settings::load(&self.inner.data_dir);
+        kept.limits = limits;
+        settings::save(&self.inner.data_dir, &kept).map_err(|_| "settings".to_owned())?;
+        if let Some(running) = running.as_ref() {
+            running.handle.set_limits(limits);
+        }
+        Ok(())
     }
 
     /// Removes the cached originals but the job in hand's; answers the bytes freed.
@@ -250,7 +302,7 @@ impl Inner {
         self: &Arc<Self>,
         credentials: Credentials,
     ) -> Result<(), engine::engine::StartError> {
-        let handle = Engine::start(
+        let handle = Engine::start_with(
             Config {
                 credentials,
                 app_version: self.version.clone(),
@@ -259,6 +311,10 @@ impl Inner {
                 check_in_every: CHECK_IN_EVERY,
             },
             self.host.clone(),
+            Tuning {
+                gpu: self.gpu_search,
+                ..Tuning::default()
+            },
         )?;
         let run = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
         let status = handle.status();

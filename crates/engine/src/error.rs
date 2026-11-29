@@ -1,7 +1,7 @@
 //! How a job ends when it does not end with a variant.
 
 /// Each variant with a `String` holds the detail, which never holds more than a
-/// tool's last line or the server's code.
+/// tool's line or the server's code.
 #[derive(Debug, thiserror::Error)]
 pub enum JobError {
     #[error("unsupported input: {0}")]
