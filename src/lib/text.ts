@@ -20,8 +20,10 @@ export const text = {
 	},
 	tools: {
 		heading: 'Two tools to download',
-		body: (megabytes: number) =>
-			`Lightkeeper Transcoder converts pictures with libvips and videos with FFmpeg. They are free software made by others. This app downloads them from their makers, once: ${megabytes} MB.`,
+		/** With `null` (both are folders of one's own), nothing is said of a download. */
+		body: (megabytes: number | null) =>
+			'Lightkeeper Transcoder converts pictures with libvips and videos with FFmpeg. They are free software made by others.' +
+			(megabytes === null ? '' : ` This app downloads them from their makers, once: ${megabytes} MB.`),
 		/** The name a tool is shown by, for the name of its pin. */
 		names: { ffmpeg: 'FFmpeg', libvips: 'libvips' } as Record<string, string>,
 		pin: (name: string, version: string, licence: string, from: string) =>
@@ -38,6 +40,10 @@ export const text = {
 			busy: 'Another copy of the app is using its data folder.'
 		} as Record<string, string>,
 		noSpace: (megabytes: number) => `Needs ${megabytes} MB free on this disk.`,
+		refused: (name: string) =>
+			`${name} could not be downloaded from its maker's address. Use a copy of your own, or look for a newer version of this app.`,
+		removed: (file: string) =>
+			`${file} was removed after the download, perhaps by an antivirus program. Allow it there, or use a copy of your own.`,
 		haveThem: 'I have them already',
 		ffmpegDir: 'Folder with ffmpeg.exe and ffprobe.exe',
 		vipsDir: 'Folder with vips.exe and vipsheader.exe',

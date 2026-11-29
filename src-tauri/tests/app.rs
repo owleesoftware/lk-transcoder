@@ -839,6 +839,9 @@ enum Ends {
     /// Waits for a cancel.
     Held,
     Fails(FetchError),
+    /// The files are written, then ffprobe is removed (an antivirus program
+    /// takes it), and the fetch answers that it went well.
+    Removed,
 }
 
 struct FakeToolbox {
@@ -987,6 +990,12 @@ impl Toolbox for FakeToolbox {
                     Err(FetchError::Cancelled)
                 }
                 Ends::Fails(error) => Err(error),
+                Ends::Removed => {
+                    let tools = toolbox::locate(data_dir, own);
+                    write_tools(&tools);
+                    std::fs::remove_file(&tools.ffprobe).unwrap();
+                    Ok(())
+                }
             }
         })
     }
@@ -1101,6 +1110,14 @@ async fn a_start_without_the_tools_asks_for_them_and_starts_no_engine() {
 async fn each_failure_of_the_download_has_its_word() {
     for (error, word, needs) in [
         (FetchError::Unreachable("no".into()), "unreachable", None),
+        (
+            FetchError::Refused {
+                name: "libvips".into(),
+                status: 404,
+            },
+            "refused",
+            None,
+        ),
         (FetchError::NotTheFile, "notTheFile", None),
         (
             FetchError::NoSpace {
@@ -1123,6 +1140,11 @@ async fn each_failure_of_the_download_has_its_word() {
         match needs {
             Some(n) => assert_eq!(tools["needs"], n),
             None => assert!(tools.get("needs").is_none(), "{tools}"),
+        }
+        // A refusal names the pin whose address refused.
+        match word {
+            "refused" => assert_eq!(tools["name"], "libvips"),
+            _ => assert!(tools.get("name").is_none(), "{tools}"),
         }
         assert_ne!(app.view().borrow().screen, Screen::Work);
         assert_eq!(w.requests_to(CHECK_IN).await, 0);
@@ -1832,4 +1854,34 @@ async fn the_app_downloads_the_pinned_tools_for_real() {
     tokio::time::timeout(Duration::from_secs(20), app.quit())
         .await
         .expect("quit returns");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_removed_right_after_the_download_is_named() {
+    let w = world().await;
+    w.paired().await;
+    let toolbox = FakeToolbox::new(Ends::Removed);
+    let app = w.gated(toolbox.clone());
+    app.start().await;
+    // Before any download, a file of the app's own that is not there is
+    // simply the download not there.
+    assert_eq!(tools_of(&app.view().borrow())["reason"], Value::Null);
+    app.fetch_tools().await.unwrap();
+    let tools = tools_of(&app.view().borrow());
+    let ffprobe = toolbox::locate(w.dir.path(), &Own::default()).ffprobe;
+    let name = ffprobe.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(
+        tools,
+        json!({
+            "state": "missing", "reason": "removed", "name": name,
+            "bytes": FFMPEG_BYTES + VIPS_BYTES, "downloadFailed": false,
+            "pins": tools["pins"], "ffmpegDir": null, "vipsDir": null,
+        })
+    );
+    assert_ne!(app.view().borrow().screen, Screen::Work);
+    // A start that finds it so later says only that the download is not there.
+    app.quit().await;
+    let again = w.gated(toolbox.clone());
+    again.start().await;
+    assert_eq!(tools_of(&again.view().borrow())["reason"], Value::Null);
 }

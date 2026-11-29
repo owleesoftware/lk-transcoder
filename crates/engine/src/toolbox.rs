@@ -8,9 +8,9 @@
 //! `ffmpeg/ffprobe.exe`, `vips/bin/…` and `licences/…`, with `ready.json`
 //! written last. That folder is made under `<lock id>.part/` beside it and
 //! becomes visible by one rename once every file is in it (a folder of the
-//! same name already there is first moved into the part folder by another).
-//! A tool may instead
-//! be taken from a folder of one's own, which is never downloaded into.
+//! same name already there is first moved aside to `<lock id>.earlier`, and
+//! removed once the new one is in place). A tool may instead be taken from
+//! a folder of one's own, which is never downloaded into.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -283,6 +283,11 @@ pub enum FetchError {
     /// The archive could not be had, three times: why, with no address.
     #[error("the download failed: {0}")]
     Unreachable(String),
+    /// The server of the pin `name` refused the download with `status`, a
+    /// 4xx: the address is gone or not given to this app. A 404 or a 410 is
+    /// asked once; any other refusal three times.
+    #[error("{name} could not be downloaded: its address answered {status}")]
+    Refused { name: String, status: u16 },
     /// What came, three times, was not the pinned archive (another SHA-256 or
     /// another size). It was deleted and never unpacked.
     #[error("the download is not the pinned archive")]
@@ -823,8 +828,8 @@ impl Fetching<'_> {
         (self.progress)(before.max(so_far), all);
     }
 
-    /// Up to three tries of `pin`'s archive into `file`; each failed try
-    /// deletes what it wrote.
+    /// Up to three tries of `pin`'s archive into `file`, but one for a 404 or
+    /// a 410; each failed try deletes what it wrote.
     async fn download(
         &self,
         http: &reqwest::Client,
@@ -847,7 +852,16 @@ impl Fetching<'_> {
             };
             // Deleted before any answer, `NotTheFile` among them.
             let _ = tokio::fs::remove_file(file).await;
-            if error == FetchError::Cancelled {
+            // A cancel, and an address that is not there (404) or gone for
+            // good (410), are not tried again.
+            if matches!(
+                error,
+                FetchError::Cancelled
+                    | FetchError::Refused {
+                        status: 404 | 410,
+                        ..
+                    }
+            ) {
                 return Err(error);
             }
             last = error;
@@ -877,6 +891,12 @@ impl Fetching<'_> {
             return Err(FetchError::Unreachable(
                 "The server sent the download to an address that is not allowed".into(),
             ));
+        }
+        if response.status().is_client_error() {
+            return Err(FetchError::Refused {
+                name: pin.name.to_owned(),
+                status: response.status().as_u16(),
+            });
         }
         if !response.status().is_success() {
             return Err(FetchError::Unreachable(format!(

@@ -162,7 +162,10 @@ pub enum ToolsState {
     Checking,
     /// `reason` is `file`, `tool` or `encoder`, and `name` the file (its
     /// name only), the tool or the encoder; both `None` when the download is
-    /// simply not there. `bytes` is what a download would fetch.
+    /// simply not there. `removed`, with the file's name: a file of the
+    /// download was gone at the look right after a download that went well
+    /// (an antivirus program took it). `bytes` is what a download would
+    /// fetch.
     Missing {
         reason: Option<&'static str>,
         name: Option<String>,
@@ -172,13 +175,16 @@ pub enum ToolsState {
         done: u64,
         total: u64,
     },
-    /// `reason` is `unreachable`, `notTheFile`, `noSpace` (with `needs`,
+    /// `reason` is `unreachable`, `refused` (with `name`, the pin whose
+    /// address the server refused), `notTheFile`, `noSpace` (with `needs`,
     /// the bytes the disk must have free), `unpack`, or `busy` (another copy
     /// of the app holds the data folder's lock).
     Failed {
         reason: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]
         needs: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     Ready,
 }
@@ -218,14 +224,19 @@ enum Failure {
 
 /// The word of a download that failed.
 fn failed(failure: &Failure) -> ToolsState {
-    let (reason, needs) = match failure {
-        Failure::Busy => ("busy", None),
-        Failure::Fetch(FetchError::NoSpace { needs, .. }) => ("noSpace", Some(*needs)),
-        Failure::Fetch(FetchError::Unreachable(_)) => ("unreachable", None),
-        Failure::Fetch(FetchError::NotTheFile) => ("notTheFile", None),
-        Failure::Fetch(FetchError::Unpack(_) | FetchError::Cancelled) => ("unpack", None),
+    let (reason, needs, name) = match failure {
+        Failure::Busy => ("busy", None, None),
+        Failure::Fetch(FetchError::NoSpace { needs, .. }) => ("noSpace", Some(*needs), None),
+        Failure::Fetch(FetchError::Unreachable(_)) => ("unreachable", None, None),
+        Failure::Fetch(FetchError::Refused { name, .. }) => ("refused", None, Some(name.clone())),
+        Failure::Fetch(FetchError::NotTheFile) => ("notTheFile", None, None),
+        Failure::Fetch(FetchError::Unpack(_) | FetchError::Cancelled) => ("unpack", None, None),
     };
-    ToolsState::Failed { reason, needs }
+    ToolsState::Failed {
+        reason,
+        needs,
+        name,
+    }
 }
 
 /// The download under way: its cancel, and its end, which a second call
@@ -290,6 +301,15 @@ fn download_broken(state: &ToolsState, own: &Own) -> bool {
         ("tool", Some(_)) | ("encoder", _) => own.ffmpeg_dir.is_none(),
         _ => false,
     }
+}
+
+/// What came before a look of the gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Looked {
+    /// A download that went well: a file of it missing now was removed.
+    Fetched,
+    /// Anything else: a start, a change of folders, a look again.
+    Again,
 }
 
 /// The engine that runs, with the task that copies its status into the view.
@@ -511,9 +531,12 @@ impl App {
             .fetch(toolbox.as_ref(), &own, fresh, &cancel)
             .await
         {
-            Ok(()) | Err(Failure::Fetch(FetchError::Cancelled)) => {
-                self.inner.look_and_go_on().await
+            Ok(()) => {
+                if let Some(tools) = self.inner.look_after(Looked::Fetched).await {
+                    self.inner.go_on(tools);
+                }
             }
+            Err(Failure::Fetch(FetchError::Cancelled)) => self.inner.look_and_go_on().await,
             Err(failure) => {
                 // The copy in place, which worked, is still there.
                 let kept = if in_place {
@@ -795,17 +818,23 @@ impl Inner {
     }
 
     /// What the gate shows for `missing`. A file of the download that is not
-    /// there has no reason: the download is asked for. A file of a folder of
-    /// one's own is named by its name alone; the folder is shown as given.
-    fn missing(&self, missing: &Missing, own: &Own) -> ToolsState {
+    /// there has no reason: the download is asked for; but right after a
+    /// download that went well it was removed (`removed`, with its name). A
+    /// file of a folder of one's own is named by its name alone; the folder
+    /// is shown as given.
+    fn missing(&self, missing: &Missing, own: &Own, looked: Looked) -> ToolsState {
         let (reason, name) = match missing {
             Missing::File(path) => {
                 let mine = [&own.ffmpeg_dir, &own.vips_dir]
                     .into_iter()
                     .flatten()
                     .any(|dir| path.parent() == Some(dir.as_path()));
-                match path.file_name() {
-                    Some(name) if mine => (Some("file"), Some(name.to_string_lossy().into_owned())),
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned());
+                match (name, mine, looked) {
+                    (Some(name), true, _) => (Some("file"), Some(name)),
+                    (Some(name), false, Looked::Fetched) => (Some("removed"), Some(name)),
                     _ => (None, None),
                 }
             }
@@ -827,7 +856,7 @@ impl Inner {
             _ => Ok(()),
         };
         match found {
-            Err(missing) => self.missing(&missing, &own),
+            Err(missing) => self.missing(&missing, &own, Looked::Again),
             Ok(()) => ToolsState::Missing {
                 reason: None,
                 name: None,
@@ -841,6 +870,11 @@ impl Inner {
     /// pass; the view says what the gate found. A probe cancelled here (by a
     /// change of folders or a quit) answers nothing and changes nothing.
     async fn look(&self) -> Option<Tools> {
+        self.look_after(Looked::Again).await
+    }
+
+    /// `look`, saying what came before it.
+    async fn look_after(&self, looked: Looked) -> Option<Tools> {
         let toolbox = match &self.source {
             ToolSource::Fixed(tools) => {
                 *self.ready() = Some(tools.clone());
@@ -871,7 +905,7 @@ impl Inner {
             }
             Err(missing) => {
                 *self.ready() = None;
-                self.set_state(self.missing(&missing, &own));
+                self.set_state(self.missing(&missing, &own, looked));
                 None
             }
         }

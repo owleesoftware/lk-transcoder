@@ -91,14 +91,30 @@ export type ToolsState =
 	| { state: 'checking' }
 	/**
 	 * `reason`: a file of a folder of one's own is not there (`name` is the
-	 * file's name), a tool did not start (`name` is the tool), or FFmpeg lacks
-	 * an encoder (`name` is the encoder); `null` when the download is simply
-	 * not there. `bytes`: what Download would fetch.
+	 * file's name), a tool did not start (`name` is the tool), FFmpeg lacks
+	 * an encoder (`name` is the encoder), or a file of the download was gone
+	 * right after a download that went well (`removed`, `name` is the file's
+	 * name); `null` when the download is simply not there. `bytes`: what
+	 * Download would fetch.
 	 */
-	| { state: 'missing'; reason: 'file' | 'tool' | 'encoder' | null; name: string | null; bytes: number }
+	| {
+			state: 'missing';
+			reason: 'file' | 'tool' | 'encoder' | 'removed' | null;
+			name: string | null;
+			bytes: number;
+	  }
 	| { state: 'downloading'; done: number; total: number }
-	/** `needs`, with `noSpace`: the bytes the disk must have free; `busy`: another copy of the app holds the data folder. */
-	| { state: 'failed'; reason: 'unreachable' | 'notTheFile' | 'noSpace' | 'unpack' | 'busy'; needs?: number };
+	/**
+	 * `needs`, with `noSpace`: the bytes the disk must have free; `name`, with
+	 * `refused`: the pin whose address the server refused; `busy`: another
+	 * copy of the app holds the data folder.
+	 */
+	| {
+			state: 'failed';
+			reason: 'unreachable' | 'refused' | 'notTheFile' | 'noSpace' | 'unpack' | 'busy';
+			needs?: number;
+			name?: string;
+	  };
 
 export interface Pin {
 	/** `ffmpeg` or `libvips`. */
@@ -337,6 +353,12 @@ export class AppState {
 		return this.toolsHeld ? text.settings.toolsHeld : '';
 	}
 
+	/** Some tool is the app's download: there is something to download. */
+	get toolsToDownload(): boolean {
+		const tools = this.tools;
+		return Boolean(tools?.pins.some((pin) => !tools[dirOf(pin)]));
+	}
+
 	/** What Download fetches, in decimal megabytes; after a failure, what the last download was to fetch. */
 	get toolsMegabytes(): number {
 		const tools = this.tools;
@@ -350,6 +372,9 @@ export class AppState {
 		const tools = this.tools;
 		if (tools?.state === 'failed') {
 			if (tools.reason === 'noSpace') return text.tools.noSpace(megabytes(tools.needs ?? 0));
+			if (tools.reason === 'refused' && tools.name) {
+				return text.tools.refused(text.tools.names[tools.name] ?? tools.name);
+			}
 			return text.tools.failed[tools.reason] ?? text.tools.failed.unreachable;
 		}
 		if (this.#fetchFailed) return text.tools.failed.unreachable;
@@ -357,7 +382,8 @@ export class AppState {
 			const sentences = {
 				file: text.tools.notThere,
 				tool: text.tools.didNotStart,
-				encoder: text.tools.noEncoder
+				encoder: text.tools.noEncoder,
+				removed: text.tools.removed
 			};
 			return sentences[tools.reason](tools.name);
 		}

@@ -10,6 +10,8 @@
 
 	const tools = $derived(app.tools);
 	const downloading = $derived(tools?.state === 'downloading');
+	/** A folder of one's own is set: its fields stay while it is looked at, so that it can be changed. */
+	const ownFolder = $derived(Boolean(tools?.ffmpegDir || tools?.vipsDir));
 </script>
 
 <section class="mx-auto flex w-full max-w-md flex-col gap-6 px-4 py-10" aria-labelledby="tools-heading">
@@ -17,7 +19,7 @@
 		<p class="text-muted" role="status">{text.tools.checking}</p>
 	{:else if tools}
 		<h1 id="tools-heading" class="text-2xl font-extrabold">{text.tools.heading}</h1>
-		<p>{text.tools.body(app.toolsMegabytes)}</p>
+		<p>{text.tools.body(app.toolsToDownload ? app.toolsMegabytes : null)}</p>
 		<ul class="flex flex-col gap-2 text-sm text-muted">
 			{#each tools.pins as pin (pin.name)}
 				<li class="[overflow-wrap:anywhere]">
@@ -32,7 +34,7 @@
 				></progress>
 			</div>
 			<Button variant="secondary" onclick={() => app.cancelFetchTools()}>{text.tools.cancel}</Button>
-		{:else}
+		{:else if app.toolsToDownload}
 			<Button disabled={app.toolsBusy || app.toolsHeld} onclick={() => app.fetchTools()}>
 				{tools.state === 'failed' ? text.tools.tryAgain : text.tools.download}
 			</Button>
@@ -47,7 +49,7 @@
 		<p id="tools-message" role="alert" class="text-sm font-bold text-error-ink not-empty:mt-6">{app.toolsMessage}</p>
 		<p id="tools-held" role="status" class="text-sm text-muted not-empty:mt-6">{app.toolsHeldMessage}</p>
 	</div>
-	{#if tools && tools.state !== 'checking' && !downloading}
+	{#if tools && (tools.state !== 'checking' || ownFolder) && !downloading}
 		<div class="flex flex-col gap-4">
 			<div>
 				<Button

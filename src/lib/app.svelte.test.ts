@@ -299,6 +299,15 @@ describe('tools_state', () => {
 		expect(said({ state: 'failed', reason: 'unreachable' })).toBe(
 			'The download failed. Check the connection and try again.'
 		);
+		expect(said({ state: 'failed', reason: 'refused', name: 'libvips' })).toBe(
+			"libvips could not be downloaded from its maker's address. Use a copy of your own, or look for a newer version of this app."
+		);
+		expect(said({ state: 'failed', reason: 'refused', name: 'ffmpeg' })).toBe(
+			"FFmpeg could not be downloaded from its maker's address. Use a copy of your own, or look for a newer version of this app."
+		);
+		expect(said({ state: 'missing', reason: 'removed', name: 'ffprobe.exe', bytes: 1 })).toBe(
+			'ffprobe.exe was removed after the download, perhaps by an antivirus program. Allow it there, or use a copy of your own.'
+		);
 		expect(said({ state: 'failed', reason: 'notTheFile' })).toBe(
 			'The file was not the one expected. Try again later, or use a copy of your own.'
 		);

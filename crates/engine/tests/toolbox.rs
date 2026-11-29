@@ -1094,3 +1094,86 @@ async fn the_earlier_copy_is_kept_when_a_rename_fails_twice() {
     assert!(!stale.exists());
     assert_eq!(tree(&home), files);
 }
+
+/// What each answer of a pin's address that is not the archive ends in: a
+/// refusal by the server (4xx) names the pin, and a 404 or 410 is not tried
+/// again; a 5xx, a stall (above) and a refused connection are tried three
+/// times and are `Unreachable`.
+#[tokio::test]
+async fn a_refusal_by_the_server_is_told_from_an_unreachable_one() {
+    // Room for the answers' headers on a loaded machine: the counts are the point.
+    let roomy_pacing = Pacing {
+        idle_limit: Duration::from_secs(30),
+        ..pacing()
+    };
+    let archive = ffmpeg_zip();
+    for (status, tries) in [(404u16, 1usize), (410, 1), (403, 3), (503, 3)] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/ffmpeg.zip"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let pins = [pin(
+            "ffmpeg",
+            format!("{}/ffmpeg.zip", server.uri()),
+            &archive,
+            &ffmpeg_files(),
+        )];
+        let data = tempfile::tempdir().unwrap();
+        let fetched = toolbox::fetch_from(
+            &pins,
+            data.path(),
+            &Own::default(),
+            false,
+            &roomy(),
+            VERSION,
+            &|_, _| {},
+            &CancellationToken::new(),
+            &roomy_pacing,
+        )
+        .await;
+        if status < 500 {
+            assert_eq!(
+                fetched,
+                Err(FetchError::Refused {
+                    name: "ffmpeg".into(),
+                    status
+                }),
+                "{status}"
+            );
+        } else {
+            assert!(
+                matches!(fetched, Err(FetchError::Unreachable(_))),
+                "{status}: {fetched:?}"
+            );
+        }
+        let asked = server.received_requests().await.unwrap().len();
+        assert_eq!(asked, tries, "{status}");
+        assert_eq!(tree(data.path()), Vec::<String>::new(), "{status}");
+    }
+
+    // A connection refused: nothing listens there any more.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/ffmpeg.zip", listener.local_addr().unwrap());
+    drop(listener);
+    let pins = [pin("ffmpeg", address, &archive, &ffmpeg_files())];
+    let data = tempfile::tempdir().unwrap();
+    let fetched = toolbox::fetch_from(
+        &pins,
+        data.path(),
+        &Own::default(),
+        false,
+        &roomy(),
+        VERSION,
+        &|_, _| {},
+        &CancellationToken::new(),
+        &roomy_pacing,
+    )
+    .await;
+    assert!(
+        matches!(fetched, Err(FetchError::Unreachable(_))),
+        "{fetched:?}"
+    );
+    assert_eq!(tree(data.path()), Vec::<String>::new());
+}

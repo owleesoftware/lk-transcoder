@@ -119,4 +119,40 @@ describe('tools_screen', () => {
 		expect(body).toContain('Leave empty to use the copies this app downloads.');
 		expect(body).toContain('once: 11 MB.');
 	});
+
+	test('both tools in folders of one\'s own: nothing to download, and no Download', () => {
+		const body = page(
+			{ state: 'missing', reason: 'encoder', name: 'libx265', bytes: 0 },
+			{ ffmpegDir: 'C:\\Tools\\ffmpeg', vipsDir: 'C:\\Tools\\vips' }
+		);
+		expect(body).toContain(
+			'Lightkeeper Transcoder converts pictures with libvips and videos with FFmpeg. They are free software made by others.'
+		);
+		expect(body).not.toContain('once:');
+		expect(body).not.toMatch(/<button[^>]*>\s*(Download|Try again)\s*<\/button>/);
+		expect(alert(body)).toBe('That FFmpeg has no libx265 encoder.');
+		expect(body).toContain('Folder with ffmpeg.exe and ffprobe.exe');
+	});
+
+	test('checking a folder of one\'s own: the fields stay, so that it can be changed', () => {
+		const body = page({ state: 'checking' }, { vipsDir: 'C:\\Tools\\vips' });
+		expect(body).toMatch(/role="status"[^>]*>\s*Checking…/);
+		expect(body).toContain('Folder with vips.exe and vipsheader.exe');
+		expect(body).toContain('value="C:\\Tools\\vips"');
+		expect(body).not.toMatch(/<button[^>]*>\s*Download\s*<\/button>/);
+		// With no folder of one's own, checking shows only that.
+		expect(page({ state: 'checking' })).not.toContain('Folder with');
+	});
+
+	test('a file removed after the download, and an address refused, are named', () => {
+		const removed = page({ state: 'missing', reason: 'removed', name: 'ffprobe.exe', bytes: 119_467_219 });
+		expect(alert(removed)).toBe(
+			'ffprobe.exe was removed after the download, perhaps by an antivirus program. Allow it there, or use a copy of your own.'
+		);
+		expect(removed).toMatch(/<button[^>]*>\s*Download\s*<\/button>/);
+		const refused = page({ state: 'failed', reason: 'refused', name: 'ffmpeg' });
+		expect(alert(refused)).toBe(
+			"FFmpeg could not be downloaded from its maker's address. Use a copy of your own, or look for a newer version of this app."
+		);
+	});
 });
