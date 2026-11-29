@@ -87,7 +87,18 @@
 
 	<section class="flex flex-col gap-2">
 		<p class="font-bold">{text.settings.version(version)}</p>
-		<p class="text-sm text-muted">{text.settings.licence}</p>
+		<p id="licence" class="text-sm text-muted">{text.settings.licence}</p>
+		<div>
+			<Button
+				variant="secondary"
+				size="compact"
+				aria-describedby="licence"
+				onclick={() => app.showLicences()}>{text.settings.showLicences}</Button
+			>
+		</div>
+		<p id="licences-message" class="text-sm font-bold text-error-ink" role="alert">
+			{app.licencesMessage}
+		</p>
 	</section>
 
 	<section class="flex flex-col gap-2">

@@ -1,0 +1,2988 @@
+{
+ "build": {
+  "name": "libvips \"web\" build for 64-bit Windows",
+  "version": "8.18.8",
+  "archive": "https://github.com/libvips/build-win64-mxe/releases/download/v8.18.8/vips-dev-x64-web-8.18.8.zip",
+  "sha256": "f3e9ea8bd1fe89934055263a3956db8092f535e2dedb0c222968b796291dc588"
+ },
+ "libraries": [
+  {
+   "name": "aom",
+   "version": "3.15.3",
+   "licence": "BSD-2-Clause AND BSD-3-Clause AND MIT AND ISC",
+   "source": "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz",
+   "linked": "libaom.dll",
+   "note": "PATENTS is a patent licence, not a copyright licence: it has no SPDX identifier and is reproduced as is.",
+   "texts": [
+    {
+     "file": "aom/LICENSE",
+     "from": "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz#libaom-3.15.3/LICENSE",
+     "sha256": "4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2"
+    },
+    {
+     "file": "aom/PATENTS",
+     "from": "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz#libaom-3.15.3/PATENTS",
+     "sha256": "661fb8e504744e95587b556b94a58343448300606a41bea8c7a9b97125696e61"
+    },
+    {
+     "file": "aom/third_party/fastfeat/LICENSE",
+     "from": "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz#libaom-3.15.3/third_party/fastfeat/LICENSE",
+     "sha256": "499041ddee5227b6f29ca06c17803e5fe24d60f243c69635cd76b7ba08d0ddd5"
+    },
+    {
+     "file": "aom/third_party/libyuv/LICENSE",
+     "from": "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz#libaom-3.15.3/third_party/libyuv/LICENSE",
+     "sha256": "2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f"
+    },
+    {
+     "file": "aom/third_party/vector/LICENSE",
+     "from": "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz#libaom-3.15.3/third_party/vector/LICENSE",
+     "sha256": "ff6c857ce2708e87701323078aef115c1872a1f80a9649f86dc899b48083bc60"
+    },
+    {
+     "file": "aom/third_party/x86inc/LICENSE",
+     "from": "https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz#libaom-3.15.3/third_party/x86inc/LICENSE",
+     "sha256": "719d8fa235f2068e0ae6d6a7dceb0a7720d7840f0f0ebed29957989e6ded3cd8"
+    }
+   ]
+  },
+  {
+   "name": "archive",
+   "version": "3.8.11",
+   "licence": "BSD-2-Clause",
+   "source": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz",
+   "linked": "libarchive-13.dll",
+   "note": "COPYING says a few files carry other permissive terms; those files were not checked one by one, so which they are and their terms are not listed.",
+   "texts": [
+    {
+     "file": "archive/COPYING",
+     "from": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz#libarchive-3.8.11/COPYING",
+     "sha256": "30e556b3959e3985d66efefec5eaac51d4995053caa1d3cffe6eb916f146f229"
+    }
+   ]
+  },
+  {
+   "name": "cairo",
+   "version": "1.18.6",
+   "licence": "LGPL-2.1-only OR MPL-1.1",
+   "source": "https://cairographics.org/releases/cairo-1.18.6.tar.xz",
+   "linked": "libcairo-2.dll",
+   "note": "cairo is offered under the LGPL-2.1 or the MPL-1.1. The build's own table uses it under the MPL-1.1; this installer passes it on under the LGPL-2.1 option. Both texts are included, as COPYING refers to both. The builder applies two patches to it, cairo-1-fixes.patch and cairo-1-nanoserver-compat.patch, in https://github.com/libvips/build-win64-mxe/tree/v8.18.8/build/patches.",
+   "texts": [
+    {
+     "file": "cairo/COPYING",
+     "from": "https://cairographics.org/releases/cairo-1.18.6.tar.xz#cairo-1.18.6/COPYING",
+     "sha256": "67228a9f7c5f9b67c58f556f1be178f62da4d9e2e6285318d8c74d567255abdf"
+    },
+    {
+     "file": "cairo/COPYING-LGPL-2.1",
+     "from": "https://cairographics.org/releases/cairo-1.18.6.tar.xz#cairo-1.18.6/COPYING-LGPL-2.1",
+     "sha256": "9e9e8608c4cdda51a78cc3a385f4ec9a2e4c96d5ecad74ac8bca5fca3e563b7d"
+    },
+    {
+     "file": "cairo/COPYING-MPL-1.1",
+     "from": "https://cairographics.org/releases/cairo-1.18.6.tar.xz#cairo-1.18.6/COPYING-MPL-1.1",
+     "sha256": "53692a2ed6c6a2c6ec9b32dd0b820dfae91e0a1fcdf625ca9ed0bdf8705fcc4f"
+    }
+   ]
+  },
+  {
+   "name": "cgif",
+   "version": "0.5.4",
+   "licence": "MIT",
+   "source": "https://github.com/dloebl/cgif/archive/v0.5.4.tar.gz",
+   "linked": "libcgif-0.dll",
+   "texts": [
+    {
+     "file": "cgif/LICENSE",
+     "from": "https://github.com/dloebl/cgif/archive/v0.5.4.tar.gz#cgif-0.5.4/LICENSE",
+     "sha256": "7264dede477abab4ac3fe8236beb8153845c04ccd33b18f281085087e219fc6d"
+    }
+   ]
+  },
+  {
+   "name": "exif",
+   "version": "0.6.26",
+   "licence": "LGPL-2.0-or-later",
+   "source": "https://github.com/libexif/libexif/releases/download/v0.6.26/libexif-0.6.26.tar.xz",
+   "linked": "libexif-12.dll",
+   "texts": [
+    {
+     "file": "exif/COPYING",
+     "from": "https://github.com/libexif/libexif/releases/download/v0.6.26/libexif-0.6.26.tar.xz#libexif-0.6.26/COPYING",
+     "sha256": "36b6d3fa47916943fd5fec313c584784946047ec1337a78b440e5992cb595f89"
+    }
+   ]
+  },
+  {
+   "name": "expat",
+   "version": "2.11.0",
+   "licence": "MIT",
+   "source": "https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.xz",
+   "linked": "libexpat-1.dll",
+   "texts": [
+    {
+     "file": "expat/COPYING",
+     "from": "https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.xz#expat-2.11.0/COPYING",
+     "sha256": "31b15de82aa19a845156169a17a5488bf597e561b2c318d159ed583139b25e87"
+    }
+   ]
+  },
+  {
+   "name": "ffi",
+   "version": "3.8.2",
+   "licence": "MIT",
+   "source": "https://github.com/libffi/libffi/releases/download/v3.8.2/libffi-3.8.2.tar.gz",
+   "linked": "libffi-8.dll",
+   "texts": [
+    {
+     "file": "ffi/LICENSE",
+     "from": "https://github.com/libffi/libffi/releases/download/v3.8.2/libffi-3.8.2.tar.gz#libffi-3.8.2/LICENSE",
+     "sha256": "17b64dc60f3b6897a60f971e288b973f655c2edcdf08b25f3c3dd5549857881c"
+    }
+   ]
+  },
+  {
+   "name": "fontconfig",
+   "version": "2.18.4",
+   "licence": "HPND-sell-variant AND MIT-Modern-Variant AND MIT",
+   "source": "https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/2.18.4/fontconfig-2.18.4.tar.xz",
+   "linked": "libfontconfig-1.dll",
+   "texts": [
+    {
+     "file": "fontconfig/COPYING",
+     "from": "https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/2.18.4/fontconfig-2.18.4.tar.xz#fontconfig-2.18.4/COPYING",
+     "sha256": "51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067"
+    }
+   ]
+  },
+  {
+   "name": "freetype",
+   "version": "2.15.0",
+   "licence": "FTL",
+   "source": "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz",
+   "linked": "libfreetype-6.dll",
+   "note": "The build recipe downloads it from a SourceForge mirror; download.savannah.gnu.org, FreeType's own release host, serves the same archive (the same SHA-256). FTL.TXT's section 2 asks that a binary's documentation say the software is based in part on the work of the FreeType Team, and its introduction suggests a credit line: THIRD-PARTY.md gives both.",
+   "texts": [
+    {
+     "file": "freetype/LICENSE.TXT",
+     "from": "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz#freetype-2.15.0/LICENSE.TXT",
+     "sha256": "bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b"
+    },
+    {
+     "file": "freetype/docs/FTL.TXT",
+     "from": "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz#freetype-2.15.0/docs/FTL.TXT",
+     "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f"
+    },
+    {
+     "file": "freetype/docs/GPLv2.TXT",
+     "from": "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz#freetype-2.15.0/docs/GPLv2.TXT",
+     "sha256": "c4120c6752c910c299e3bd9cb3a46ff262c268303ca2069b61f92f10a5656c18"
+    }
+   ]
+  },
+  {
+   "name": "fribidi",
+   "version": "1.0.18",
+   "licence": "LGPL-2.1-or-later",
+   "source": "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz",
+   "linked": "libfribidi-0.dll",
+   "note": "No PATCHES override: MXE's src/ has no fribidi patch, so it is built unmodified.",
+   "texts": [
+    {
+     "file": "fribidi/COPYING",
+     "from": "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz#fribidi-1.0.18/COPYING",
+     "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+    }
+   ]
+  },
+  {
+   "name": "glib",
+   "version": "2.91.0",
+   "licence": "LGPL-2.1-or-later",
+   "source": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz",
+   "linked": "libglib-2.0-0.dll, libgobject-2.0-0.dll, libgio-2.0-0.dll, libgmodule-2.0-0.dll",
+   "note": "2.91.0 is from GLib's odd-numbered development series, not a stable release. COPYING and gmodule/COPYING are symbolic links in the archive to LICENSES/LGPL-2.1-or-later.txt, so their texts are that file's. The LICENSES/ folder (REUSE) is included whole. Which of its texts concern the library's own code is as read from the files' headers, not stated by the project: LGPL-2.1-or-later (and AFL-2.0 for xdgmime, which is likely not compiled for Windows); the others appear to cover tests, documentation and build files.",
+   "texts": [
+    {
+     "file": "glib/COPYING",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/COPYING",
+     "sha256": "fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb"
+    },
+    {
+     "file": "glib/LICENSES/AFL-2.0.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/AFL-2.0.txt",
+     "sha256": "7ecc7db84298adb05d2cf10339c63a5315a1c5c270a68d97d7d40a53b508ccde"
+    },
+    {
+     "file": "glib/LICENSES/Apache-2.0.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/Apache-2.0.txt",
+     "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+    },
+    {
+     "file": "glib/LICENSES/CC-BY-SA-3.0.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/CC-BY-SA-3.0.txt",
+     "sha256": "3f941b3b89cf7b8370ceb83cc76d2120d471b58735d8ca60238a751a48d7f72f"
+    },
+    {
+     "file": "glib/LICENSES/CC0-1.0.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/CC0-1.0.txt",
+     "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    },
+    {
+     "file": "glib/LICENSES/GPL-2.0-or-later.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/GPL-2.0-or-later.txt",
+     "sha256": "aaf135472f81c5b4a0dca9367e5bb5e9750032b5bebe5442b36e4c0a47430df3"
+    },
+    {
+     "file": "glib/LICENSES/LGPL-2.1-only.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/LGPL-2.1-only.txt",
+     "sha256": "fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb"
+    },
+    {
+     "file": "glib/LICENSES/LGPL-2.1-or-later.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/LGPL-2.1-or-later.txt",
+     "sha256": "fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb"
+    },
+    {
+     "file": "glib/LICENSES/LLVM-exception.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/LLVM-exception.txt",
+     "sha256": "e34c58338bd89d43e709e226610d8f32b3e3c47f4ad9a99a8dc1d4ac7842488e"
+    },
+    {
+     "file": "glib/LICENSES/LicenseRef-old-glib-tests.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/LicenseRef-old-glib-tests.txt",
+     "sha256": "fb261b2d5dbe76c4850f90da763210bc385e52428df6bbfd7b06295ac8a32914"
+    },
+    {
+     "file": "glib/LICENSES/MIT.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/MIT.txt",
+     "sha256": "b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0"
+    },
+    {
+     "file": "glib/LICENSES/MPL-1.1.txt",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/LICENSES/MPL-1.1.txt",
+     "sha256": "6214f8b1300bb9f37b16ebc146f8f61af0187e0025042ff95c8b3030744a8795"
+    },
+    {
+     "file": "glib/gmodule/COPYING",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/gmodule/COPYING",
+     "sha256": "fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb"
+    },
+    {
+     "file": "glib/subprojects/gvdb/COPYING",
+     "from": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz#glib-2.91.0/subprojects/gvdb/COPYING",
+     "sha256": "bdbcdaa7858872393e9d6b216bbdc8a23e99d98dd6cdb7cda19458025b9e19fc"
+    }
+   ]
+  },
+  {
+   "name": "harfbuzz",
+   "version": "15.2.0",
+   "licence": "MIT-Modern-Variant AND MIT",
+   "source": "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz",
+   "linked": "libharfbuzz-0.dll",
+   "texts": [
+    {
+     "file": "harfbuzz/COPYING",
+     "from": "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz#harfbuzz-15.2.0/COPYING",
+     "sha256": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64"
+    },
+    {
+     "file": "harfbuzz/src/ms-use/COPYING",
+     "from": "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz#harfbuzz-15.2.0/src/ms-use/COPYING",
+     "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    }
+   ]
+  },
+  {
+   "name": "heif",
+   "version": "1.23.7",
+   "licence": "LGPL-3.0-or-later",
+   "source": "https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz",
+   "linked": "libheif.dll",
+   "note": "This web build has no HEVC decoder or encoder (libde265 and x265 are only in the --with-hevc variant); AV1 (AVIF) goes through aom.",
+   "texts": [
+    {
+     "file": "heif/COPYING",
+     "from": "https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz#libheif-1.23.7/COPYING",
+     "sha256": "fa81ce652315b013359d6e8e4744335f31a50c7c192907176d3632f78a3b4596"
+    }
+   ]
+  },
+  {
+   "name": "highway",
+   "version": "1.4.0",
+   "licence": "BSD-3-Clause",
+   "source": "https://github.com/google/highway/releases/download/1.4.0/highway-1.4.0.tar.gz",
+   "linked": "libhwy.dll",
+   "texts": [
+    {
+     "file": "highway/LICENSE",
+     "from": "https://github.com/google/highway/releases/download/1.4.0/highway-1.4.0.tar.gz#highway-1.4.0/LICENSE",
+     "sha256": "e340270d4f64384569a91d546acb5b094d69ce47f0c015db77abb74dc6f815af"
+    }
+   ]
+  },
+  {
+   "name": "imagequant",
+   "version": "2.4.1",
+   "licence": "BSD-2-Clause",
+   "source": "https://github.com/lovell/libimagequant/archive/v2.4.1.tar.gz",
+   "linked": "libimagequant.dll",
+   "note": "A fork by the sharp project of the last BSD-licensed libimagequant release; later upstream versions are GPL-3.0-or-later.",
+   "texts": [
+    {
+     "file": "imagequant/COPYRIGHT",
+     "from": "https://github.com/lovell/libimagequant/archive/v2.4.1.tar.gz#libimagequant-2.4.1/COPYRIGHT",
+     "sha256": "7391bfbcde4404cefb9849553362c3ab436f929f5cc1abb57071ec045590ee99"
+    }
+   ]
+  },
+  {
+   "name": "lcms",
+   "version": "2.20",
+   "licence": "MIT",
+   "source": "https://github.com/mm2/Little-CMS/releases/download/lcms2.20/lcms2-2.20.tar.gz",
+   "linked": "liblcms2-2.dll",
+   "texts": [
+    {
+     "file": "lcms/LICENSE",
+     "from": "https://github.com/mm2/Little-CMS/releases/download/lcms2.20/lcms2-2.20.tar.gz#lcms2-2.20/LICENSE",
+     "sha256": "6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31"
+    }
+   ]
+  },
+  {
+   "name": "mozjpeg",
+   "version": "0826579",
+   "licence": "IJG AND BSD-3-Clause AND Zlib",
+   "source": "https://github.com/mozilla/mozjpeg/tarball/0826579/mozjpeg-0826579.tar.gz",
+   "linked": "libjpeg-62.dll",
+   "note": "A commit of the master branch, not a release; its source is GitHub's archive of commit 0826579. The IJG licence asks that the documentation say \"this software is based in part on the work of the Independent JPEG Group\": THIRD-PARTY.md says it.",
+   "texts": [
+    {
+     "file": "mozjpeg/LICENSE.md",
+     "from": "https://github.com/mozilla/mozjpeg/tarball/0826579/mozjpeg-0826579.tar.gz#mozilla-mozjpeg-0826579/LICENSE.md",
+     "sha256": "96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430"
+    },
+    {
+     "file": "mozjpeg/README.ijg",
+     "from": "https://github.com/mozilla/mozjpeg/tarball/0826579/mozjpeg-0826579.tar.gz#mozilla-mozjpeg-0826579/README.ijg",
+     "sha256": "f4a85f8677ca4e41b185c0a9f7c31a30ddb9ce43c561483ee92ef12db37c2a10"
+    }
+   ]
+  },
+  {
+   "name": "pango",
+   "version": "1.58.2",
+   "licence": "LGPL-2.0-or-later",
+   "source": "https://download.gnome.org/sources/pango/1.58/pango-1.58.2.tar.xz",
+   "linked": "libpango-1.0-0.dll, libpangocairo-1.0-0.dll, libpangoft2-1.0-0.dll",
+   "texts": [
+    {
+     "file": "pango/COPYING",
+     "from": "https://download.gnome.org/sources/pango/1.58/pango-1.58.2.tar.xz#pango-1.58.2/COPYING",
+     "sha256": "d245807f90032872d1438d741ed21e2490e1175dc8aa3afa5ddb6c8e529b58e5"
+    }
+   ]
+  },
+  {
+   "name": "pixman",
+   "version": "0.46.4",
+   "licence": "MIT",
+   "source": "https://cairographics.org/releases/pixman-0.46.4.tar.gz",
+   "linked": "libpixman-1-0.dll",
+   "texts": [
+    {
+     "file": "pixman/COPYING",
+     "from": "https://cairographics.org/releases/pixman-0.46.4.tar.gz#pixman-0.46.4/COPYING",
+     "sha256": "fac9270f0987b96ff4533fca3548c633e02083cbba4a0172a3b149b2e4019793"
+    }
+   ]
+  },
+  {
+   "name": "png",
+   "version": "1.6.59",
+   "licence": "libpng-2.0",
+   "source": "https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz",
+   "linked": "libpng16-16.dll",
+   "note": "Served by downloads.sourceforge.net/project/libpng, libpng's own release host; its SHA-256 is the recipe's. Built unmodified: no patch of the build or of MXE applies to it.",
+   "texts": [
+    {
+     "file": "png/AUTHORS",
+     "from": "https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz#libpng-1.6.59/AUTHORS",
+     "sha256": "b55efa9a0bb709187cfb609860e926535b462a28bbf61b4294bc2e724747cb8e"
+    },
+    {
+     "file": "png/LICENSE",
+     "from": "https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz#libpng-1.6.59/LICENSE",
+     "sha256": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526"
+    },
+    {
+     "file": "png/LICENSES/MIT-0.txt",
+     "from": "https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz#libpng-1.6.59/LICENSES/MIT-0.txt",
+     "sha256": "8876cdca96eb380d16d5ea32bf4529d85e87dedc7765ae2861a9bec7f34acbed"
+    },
+    {
+     "file": "png/LICENSES/MIT.txt",
+     "from": "https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz#libpng-1.6.59/LICENSES/MIT.txt",
+     "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
+    }
+   ]
+  },
+  {
+   "name": "proxy-libintl",
+   "version": "0.5",
+   "licence": "LGPL-2.0-or-later",
+   "source": "https://github.com/frida/proxy-libintl/archive/0.5.tar.gz",
+   "linked": "static into the DLLs that use gettext (glib and those above it); the recipe builds it with --default-library=static",
+   "note": "Statically linked LGPL code: it is linked into the DLLs that use gettext, glib's among them, which are themselves LGPL and whose sources are listed in this file.",
+   "texts": [
+    {
+     "file": "proxy-libintl/COPYING",
+     "from": "https://github.com/frida/proxy-libintl/archive/0.5.tar.gz#proxy-libintl-0.5/COPYING",
+     "sha256": "d245807f90032872d1438d741ed21e2490e1175dc8aa3afa5ddb6c8e529b58e5"
+    }
+   ]
+  },
+  {
+   "name": "rsvg",
+   "version": "2.63.4",
+   "licence": "LGPL-2.1-or-later",
+   "source": "https://download.gnome.org/sources/librsvg/2.63/librsvg-2.63.4.tar.xz",
+   "linked": "librsvg-2-2.dll, with the Rust standard library and the Rust crates listed below statically linked into it",
+   "note": "The release archive vendors no crates: cargo downloads them from crates.io at build time, pinned by Cargo.lock. They are listed below as the Rust crates built into librsvg-2-2.dll. AUTHORS is left out: the licence does not refer to it.",
+   "texts": [
+    {
+     "file": "rsvg/COPYING.LIB",
+     "from": "https://download.gnome.org/sources/librsvg/2.63/librsvg-2.63.4.tar.xz#librsvg-2.63.4/COPYING.LIB",
+     "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+    }
+   ]
+  },
+  {
+   "name": "tiff",
+   "version": "4.7.2",
+   "licence": "libtiff",
+   "source": "https://download.osgeo.org/libtiff/tiff-4.7.2.tar.xz",
+   "linked": "libtiff-6.dll",
+   "texts": [
+    {
+     "file": "tiff/LICENSE.md",
+     "from": "https://download.osgeo.org/libtiff/tiff-4.7.2.tar.xz#tiff-4.7.2/LICENSE.md",
+     "sha256": "0e27c2382d7b8147972bbb746e04059a1152c8d0fda9d03ef1399d1a433c4ade"
+    }
+   ]
+  },
+  {
+   "name": "uhdr",
+   "version": "2.0.2",
+   "licence": "MIT AND Apache-2.0 AND BSD-3-Clause",
+   "source": "https://github.com/google/libultrahdr/archive/v2.0.2.tar.gz",
+   "linked": "libuhdr.dll",
+   "note": "Apache-2.0 section 4 applies to the Apache parts: keep the licence and the NOTICE (\"This product includes Gain Map technology under license by Adobe.\") with the binary.",
+   "texts": [
+    {
+     "file": "uhdr/LICENSE",
+     "from": "https://github.com/google/libultrahdr/archive/v2.0.2.tar.gz#libultrahdr-2.0.2/LICENSE",
+     "sha256": "c9247b5cb07866938643cc238292434e6f2af8642e1fce10771c0e4cc7909316"
+    },
+    {
+     "file": "uhdr/LICENSE-APACHE",
+     "from": "https://github.com/google/libultrahdr/archive/v2.0.2.tar.gz#libultrahdr-2.0.2/LICENSE-APACHE",
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+     "file": "uhdr/LICENSE-MIT",
+     "from": "https://github.com/google/libultrahdr/archive/v2.0.2.tar.gz#libultrahdr-2.0.2/LICENSE-MIT",
+     "sha256": "029624bf1488ed7b8c92727d267c95f588c9c12fa6932c207884c2641a7e9d37"
+    },
+    {
+     "file": "uhdr/adobe-hdr-gain-map-license/NOTICE",
+     "from": "https://github.com/google/libultrahdr/archive/v2.0.2.tar.gz#libultrahdr-2.0.2/adobe-hdr-gain-map-license/NOTICE",
+     "sha256": "746d8c9c414b335bb7c9615918a15a6489a4dcc1c5c3aac2bda410d1072c332a"
+    },
+    {
+     "file": "uhdr/third_party/image_io/LICENSE",
+     "from": "https://github.com/google/libultrahdr/archive/v2.0.2.tar.gz#libultrahdr-2.0.2/third_party/image_io/LICENSE",
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+     "file": "uhdr/third_party/image_io/src/modp_b64/LICENSE",
+     "from": "https://github.com/google/libultrahdr/archive/v2.0.2.tar.gz#libultrahdr-2.0.2/third_party/image_io/src/modp_b64/LICENSE",
+     "sha256": "d47e8390fb0d7ad4a18f26aedd6283c7ab6b5b4fabab536ccb4db7f9f6d90c08"
+    }
+   ]
+  },
+  {
+   "name": "vips",
+   "version": "8.18.8",
+   "licence": "LGPL-2.1-or-later AND MIT",
+   "source": "https://github.com/libvips/libvips/releases/download/v8.18.8/vips-8.18.8.tar.xz",
+   "linked": "libvips-42.dll, libvips-cpp-42.dll, vips.exe, vipsedit.exe, vipsheader.exe, vipsthumbnail.exe",
+   "note": "No patch of the build applies to libvips in the web variant (vips-8-dlldir-as-libdir.patch belongs to the all-deps variant).",
+   "texts": [
+    {
+     "file": "vips/LICENSE",
+     "from": "https://github.com/libvips/libvips/releases/download/v8.18.8/vips-8.18.8.tar.xz#vips-8.18.8/LICENSE",
+     "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+    },
+    {
+     "file": "vips/libvips/foreign/libnsgif/COPYING",
+     "from": "https://github.com/libvips/libvips/releases/download/v8.18.8/vips-8.18.8.tar.xz#vips-8.18.8/libvips/foreign/libnsgif/COPYING",
+     "sha256": "1469b759cf18e43c6e1b4ff892307d3962cbbb337ac497620d6690a219fad10c"
+    }
+   ]
+  },
+  {
+   "name": "webp",
+   "version": "1.6.0",
+   "licence": "BSD-3-Clause",
+   "source": "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz",
+   "linked": "libwebp-7.dll, libsharpyuv-0.dll, libwebpdemux-2.dll, libwebpmux-3.dll",
+   "note": "No PATCHES override and no MXE patch: built unmodified.",
+   "texts": [
+    {
+     "file": "webp/COPYING",
+     "from": "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz#libwebp-1.6.0/COPYING",
+     "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"
+    },
+    {
+     "file": "webp/PATENTS",
+     "from": "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz#libwebp-1.6.0/PATENTS",
+     "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c"
+    }
+   ]
+  },
+  {
+   "name": "xml2",
+   "version": "2.15.4",
+   "licence": "MIT",
+   "source": "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz",
+   "linked": "libxml2-16.dll",
+   "note": "The build recipe's address for 2.15.4 points at the 2.14 folder of download.gnome.org, so MXE falls back to its second address or its own mirror. The source address is the 2.15 folder's; its SHA-256 is the recipe's.",
+   "texts": [
+    {
+     "file": "xml2/Copyright",
+     "from": "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz#libxml2-2.15.4/Copyright",
+     "sha256": "5d4873884a890122a4b9b20ad56ac6f7da1d796a5bfcf04a427970ac96217626"
+    }
+   ]
+  },
+  {
+   "name": "zlib-ng",
+   "version": "2.3.3",
+   "licence": "Zlib",
+   "source": "https://github.com/zlib-ng/zlib-ng/archive/2.3.3.tar.gz",
+   "linked": "libz1.dll",
+   "texts": [
+    {
+     "file": "zlib-ng/LICENSE.md",
+     "from": "https://github.com/zlib-ng/zlib-ng/archive/2.3.3.tar.gz#zlib-ng-2.3.3/LICENSE.md",
+     "sha256": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee"
+    }
+   ]
+  },
+  {
+   "name": "llvm (libc++, libc++abi, libunwind, compiler-rt builtins)",
+   "version": "23.1.5",
+   "licence": "Apache-2.0 WITH LLVM-exception",
+   "source": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/llvm-project-23.1.5.src.tar.xz",
+   "linked": "libc++.dll (libc++abi static inside it: LIBCXX_ENABLE_STATIC_ABI_LIBRARY), libunwind.dll; compiler-rt builtins static into every DLL and EXE",
+   "note": "Not listed in versions.json or the build's README table. MXE's llvm.mk builds compiler-rt's builtins and the runtimes libunwind, libcxxabi and libcxx for the target from this archive; libc++.dll's strings name llvm-project-23.1.5.src paths. The checksum is the build recipe's; the archive itself was not downloaded and checked. The LLVM exception means the runtime's licence terms do not attach to the programs linked with it; the licence text goes with libc++.dll and libunwind.dll, which are files of the bin folder. That the compiler-rt builtins are linked statically follows from llvm-mingw's default (--rtlib=compiler-rt); the binaries do not show it.",
+   "texts": [
+    {
+     "file": "llvm/libcxx/LICENSE.TXT",
+     "from": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-23.1.5/libcxx/LICENSE.TXT",
+     "sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b"
+    },
+    {
+     "file": "llvm/libcxxabi/LICENSE.TXT",
+     "from": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-23.1.5/libcxxabi/LICENSE.TXT",
+     "sha256": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c"
+    },
+    {
+     "file": "llvm/libunwind/LICENSE.TXT",
+     "from": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-23.1.5/libunwind/LICENSE.TXT",
+     "sha256": "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d"
+    },
+    {
+     "file": "llvm/compiler-rt/LICENSE.TXT",
+     "from": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-23.1.5/compiler-rt/LICENSE.TXT",
+     "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d"
+    }
+   ]
+  },
+  {
+   "name": "mingw-w64 (CRT start-up and runtime code)",
+   "version": "ee9bd87",
+   "licence": "LicenseRef-MinGW-w64-runtime",
+   "source": "https://github.com/mingw-w64/mingw-w64/tarball/ee9bd87/mingw-w64-mingw-w64-ee9bd87.tar.gz",
+   "linked": "static into every DLL and EXE (strings \"Mingw-w64 runtime failure:\" in libvips-42.dll, libglib-2.0-0.dll, librsvg-2-2.dll, libc++.dll, vips.exe); the C library itself is Windows' UCRT (api-ms-win-crt-*.dll), not shipped",
+   "note": "Not listed in versions.json or the README table. winpthreads is not linked: the llvm-mingw plugin disables the pthreads package (\"libc++ uses Win32 threads\") and no libwinpthread DLL is in bin, so its COPYING is not included. AUTHORS is kept because COPYING refers to it. COPYING.MinGW-w64.txt is kept for completeness; by its own words it applies to MinGW-w64 itself rather than to binaries built with it.",
+   "texts": [
+    {
+     "file": "mingw-w64/AUTHORS",
+     "from": "https://github.com/mingw-w64/mingw-w64/tarball/ee9bd87/mingw-w64-mingw-w64-ee9bd87.tar.gz#mingw-w64-mingw-w64-ee9bd87/AUTHORS",
+     "sha256": "8f308316e7a94b8410f871868bd3948f126526dc1775aeee97a0e365f9a0fd9f"
+    },
+    {
+     "file": "mingw-w64/COPYING",
+     "from": "https://github.com/mingw-w64/mingw-w64/tarball/ee9bd87/mingw-w64-mingw-w64-ee9bd87.tar.gz#mingw-w64-mingw-w64-ee9bd87/COPYING",
+     "sha256": "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f"
+    },
+    {
+     "file": "mingw-w64/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt",
+     "from": "https://github.com/mingw-w64/mingw-w64/tarball/ee9bd87/mingw-w64-mingw-w64-ee9bd87.tar.gz#mingw-w64-mingw-w64-ee9bd87/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt",
+     "sha256": "1db8da07b436c68833c0673ffee3d9fcb2526047f3820b81661865dfedc79a1f"
+    },
+    {
+     "file": "mingw-w64/COPYING.MinGW-w64/COPYING.MinGW-w64.txt",
+     "from": "https://github.com/mingw-w64/mingw-w64/tarball/ee9bd87/mingw-w64-mingw-w64-ee9bd87.tar.gz#mingw-w64-mingw-w64-ee9bd87/COPYING.MinGW-w64/COPYING.MinGW-w64.txt",
+     "sha256": "f38e6194bd3bfa1b654f118e5acefe0aead437bbe669eee43957ccc65a7127f1"
+    }
+   ]
+  },
+  {
+   "name": "llvm-mingw (toolchain scripts and wrappers)",
+   "version": "20261104",
+   "licence": "ISC",
+   "source": "https://github.com/mstorsjo/llvm-mingw/archive/20261104.tar.gz",
+   "linked": "nothing: build scripts only; listed because it is part of the build's toolchain source",
+   "texts": [
+    {
+     "file": "llvm-mingw/LICENSE.txt",
+     "from": "https://github.com/mstorsjo/llvm-mingw/archive/20261104.tar.gz#llvm-mingw-20261104/LICENSE.txt",
+     "sha256": "8e5db0129069005be2a07be3297e198888fd72fad62a13a611504660c6b7e3c7"
+    }
+   ]
+  },
+  {
+   "name": "rust standard library (std, core, alloc, panic_abort, compiler_builtins and their crates)",
+   "version": "1.101.0-nightly (2d20b42b8 2026-11-04), the nightly of 2026-11-05",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.rust-lang.org/dist/2026-11-05/rustc-nightly-src.tar.xz",
+   "linked": "static into librsvg-2-2.dll (the recipe notes std is built from source with -Zbuild-std)",
+   "note": "Not listed in versions.json or the build's README table. The checksum is the build recipe's, which equals the hash-sha256 of rustc-nightly-src.tar.xz in https://static.rust-lang.org/dist/2026-11-05/channel-rust-nightly.toml; the archive itself was not downloaded and checked. The crates the standard library itself depends on (for Windows likely addr2line 0.27.1, gimli 0.34.0, object 0.39.1, adler2 2.0.1, miniz_oxide 0.9.1, cfg-if 1.0.4, hashbrown 0.17.1, foldhash 0.2.0, memchr 2.8.3 and rustc-demangle 0.1.28, by library/Cargo.lock at that commit), and the LLVM compiler-rt code in compiler_builtins, have no texts here.",
+   "texts": [
+    {
+     "file": "rust-std/COPYRIGHT",
+     "from": "https://raw.githubusercontent.com/rust-lang/rust/2d20b42b883dcfc014f3c2c56081eeb6091c2179/COPYRIGHT",
+     "sha256": "172020dbfd5b53a226dfde77616190a48dcff519b0bc0e6deb91a8450782c4af"
+    },
+    {
+     "file": "rust-std/LICENSE-APACHE",
+     "from": "https://raw.githubusercontent.com/rust-lang/rust/2d20b42b883dcfc014f3c2c56081eeb6091c2179/LICENSE-APACHE",
+     "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+     "file": "rust-std/LICENSE-MIT",
+     "from": "https://raw.githubusercontent.com/rust-lang/rust/2d20b42b883dcfc014f3c2c56081eeb6091c2179/LICENSE-MIT",
+     "sha256": "b71bd43a069ca0641a9ecfe585ca7b3c53b5cc1608f8b68321168698e28b5ea1"
+    }
+   ]
+  }
+ ],
+ "crates": [
+  {
+   "name": "adler2",
+   "version": "2.0.1",
+   "licence": "0BSD OR MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/adler2/adler2-2.0.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/adler2-2.0.1/LICENSE-0BSD",
+     "from": "https://static.crates.io/crates/adler2/adler2-2.0.1.crate#adler2-2.0.1/LICENSE-0BSD",
+     "sha256": "861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17"
+    },
+    {
+     "file": "crates/adler2-2.0.1/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/adler2/adler2-2.0.1.crate#adler2-2.0.1/LICENSE-APACHE",
+     "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
+    },
+    {
+     "file": "crates/adler2-2.0.1/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/adler2/adler2-2.0.1.crate#adler2-2.0.1/LICENSE-MIT",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+   ]
+  },
+  {
+   "name": "aho-corasick",
+   "version": "1.1.5",
+   "licence": "Unlicense OR MIT",
+   "source": "https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.5.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/aho-corasick-1.1.5/COPYING",
+     "from": "https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.5.crate#aho-corasick-1.1.5/COPYING",
+     "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+    },
+    {
+     "file": "crates/aho-corasick-1.1.5/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.5.crate#aho-corasick-1.1.5/LICENSE-MIT",
+     "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    },
+    {
+     "file": "crates/aho-corasick-1.1.5/UNLICENSE",
+     "from": "https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.5.crate#aho-corasick-1.1.5/UNLICENSE",
+     "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    }
+   ]
+  },
+  {
+   "name": "approx",
+   "version": "0.5.1",
+   "licence": "Apache-2.0",
+   "source": "https://static.crates.io/crates/approx/approx-0.5.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/approx-0.5.1/LICENSE",
+     "from": "https://static.crates.io/crates/approx/approx-0.5.1.crate#approx-0.5.1/LICENSE",
+     "sha256": "3ddf9be5c28fe27dad143a5dc76eea25222ad1dd68934a047064e56ed2fa40c5"
+    }
+   ]
+  },
+  {
+   "name": "bitflags",
+   "version": "2.13.2",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/bitflags/bitflags-2.13.2.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/bitflags-2.13.2/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/bitflags/bitflags-2.13.2.crate#bitflags-2.13.2/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/bitflags-2.13.2/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/bitflags/bitflags-2.13.2.crate#bitflags-2.13.2/LICENSE-MIT",
+     "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+   ]
+  },
+  {
+   "name": "bytemuck",
+   "version": "1.25.2",
+   "licence": "Zlib OR Apache-2.0 OR MIT",
+   "source": "https://static.crates.io/crates/bytemuck/bytemuck-1.25.2.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/bytemuck-1.25.2/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/bytemuck/bytemuck-1.25.2.crate#bytemuck-1.25.2/LICENSE-APACHE",
+     "sha256": "e3ba223bb1423f0aad8c3dfce0fe3148db48926d41e6fbc3afbbf5ff9e1c89cb"
+    },
+    {
+     "file": "crates/bytemuck-1.25.2/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/bytemuck/bytemuck-1.25.2.crate#bytemuck-1.25.2/LICENSE-MIT",
+     "sha256": "9df9ba60a11af705f2e451b53762686e615d86f76b169cf075c3237730dbd7e2"
+    },
+    {
+     "file": "crates/bytemuck-1.25.2/LICENSE-ZLIB",
+     "from": "https://static.crates.io/crates/bytemuck/bytemuck-1.25.2.crate#bytemuck-1.25.2/LICENSE-ZLIB",
+     "sha256": "84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151"
+    }
+   ]
+  },
+  {
+   "name": "byteorder-lite",
+   "version": "0.1.0",
+   "licence": "Unlicense OR MIT",
+   "source": "https://static.crates.io/crates/byteorder-lite/byteorder-lite-0.1.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/byteorder-lite-0.1.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/byteorder-lite/byteorder-lite-0.1.0.crate#byteorder-lite-0.1.0/LICENSE-MIT",
+     "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    },
+    {
+     "file": "crates/byteorder-lite-0.1.0/UNLICENSE",
+     "from": "https://static.crates.io/crates/byteorder-lite/byteorder-lite-0.1.0.crate#byteorder-lite-0.1.0/UNLICENSE",
+     "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    }
+   ]
+  },
+  {
+   "name": "cairo-rs",
+   "version": "0.22.9",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/cairo-rs/cairo-rs-0.22.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/cairo-rs-0.22.9/COPYRIGHT",
+     "from": "https://static.crates.io/crates/cairo-rs/cairo-rs-0.22.9.crate#cairo-rs-0.22.9/COPYRIGHT",
+     "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+    },
+    {
+     "file": "crates/cairo-rs-0.22.9/LICENSE",
+     "from": "https://static.crates.io/crates/cairo-rs/cairo-rs-0.22.9.crate#cairo-rs-0.22.9/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "cairo-sys-rs",
+   "version": "0.22.9",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/cairo-sys-rs/cairo-sys-rs-0.22.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/cairo-sys-rs-0.22.9/LICENSE",
+     "from": "https://static.crates.io/crates/cairo-sys-rs/cairo-sys-rs-0.22.9.crate#cairo-sys-rs-0.22.9/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "cast",
+   "version": "0.3.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/cast/cast-0.3.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/cast-0.3.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/cast/cast-0.3.0.crate#cast-0.3.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/cast-0.3.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/cast/cast-0.3.0.crate#cast-0.3.0/LICENSE-MIT",
+     "sha256": "005b3f9b4687364514bbaea2a25e96d54ce6a59277d157386e8259cbcae8e095"
+    }
+   ]
+  },
+  {
+   "name": "cfg-if",
+   "version": "1.0.5",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.5.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/cfg-if-1.0.5/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.5.crate#cfg-if-1.0.5/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/cfg-if-1.0.5/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.5.crate#cfg-if-1.0.5/LICENSE-MIT",
+     "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    }
+   ]
+  },
+  {
+   "name": "core_detect",
+   "version": "1.0.0",
+   "licence": "MIT/Apache-2.0",
+   "source": "https://static.crates.io/crates/core_detect/core_detect-1.0.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/core_detect-1.0.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/core_detect/core_detect-1.0.0.crate#core_detect-1.0.0/LICENSE-APACHE",
+     "sha256": "769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb"
+    },
+    {
+     "file": "crates/core_detect-1.0.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/core_detect/core_detect-1.0.0.crate#core_detect-1.0.0/LICENSE-MIT",
+     "sha256": "8569ebf6bf52937b961d9c9c934d8400a2bb6b09651a9afacbb3fc18fe5c09b1"
+    }
+   ]
+  },
+  {
+   "name": "crc32fast",
+   "version": "1.5.3",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/crc32fast/crc32fast-1.5.3.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/crc32fast-1.5.3/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/crc32fast/crc32fast-1.5.3.crate#crc32fast-1.5.3/LICENSE-APACHE",
+     "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    {
+     "file": "crates/crc32fast-1.5.3/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/crc32fast/crc32fast-1.5.3.crate#crc32fast-1.5.3/LICENSE-MIT",
+     "sha256": "61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf"
+    }
+   ]
+  },
+  {
+   "name": "crossbeam-deque",
+   "version": "0.8.8",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/crossbeam-deque/crossbeam-deque-0.8.8.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/crossbeam-deque-0.8.8/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/crossbeam-deque/crossbeam-deque-0.8.8.crate#crossbeam-deque-0.8.8/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/crossbeam-deque-0.8.8/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/crossbeam-deque/crossbeam-deque-0.8.8.crate#crossbeam-deque-0.8.8/LICENSE-MIT",
+     "sha256": "5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab"
+    }
+   ]
+  },
+  {
+   "name": "crossbeam-epoch",
+   "version": "0.9.21",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/crossbeam-epoch/crossbeam-epoch-0.9.21.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/crossbeam-epoch-0.9.21/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/crossbeam-epoch/crossbeam-epoch-0.9.21.crate#crossbeam-epoch-0.9.21/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/crossbeam-epoch-0.9.21/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/crossbeam-epoch/crossbeam-epoch-0.9.21.crate#crossbeam-epoch-0.9.21/LICENSE-MIT",
+     "sha256": "5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab"
+    }
+   ]
+  },
+  {
+   "name": "crossbeam-utils",
+   "version": "0.8.23",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/crossbeam-utils/crossbeam-utils-0.8.23.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/crossbeam-utils-0.8.23/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/crossbeam-utils/crossbeam-utils-0.8.23.crate#crossbeam-utils-0.8.23/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/crossbeam-utils-0.8.23/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/crossbeam-utils/crossbeam-utils-0.8.23.crate#crossbeam-utils-0.8.23/LICENSE-MIT",
+     "sha256": "5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab"
+    }
+   ]
+  },
+  {
+   "name": "cssparser",
+   "version": "0.37.0",
+   "licence": "MPL-2.0",
+   "source": "https://static.crates.io/crates/cssparser/cssparser-0.37.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/cssparser-0.37.0/LICENSE",
+     "from": "https://static.crates.io/crates/cssparser/cssparser-0.37.0.crate#cssparser-0.37.0/LICENSE",
+     "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
+    }
+   ]
+  },
+  {
+   "name": "cssparser-color",
+   "version": "0.5.0",
+   "licence": "MPL-2.0",
+   "source": "https://static.crates.io/crates/cssparser-color/cssparser-color-0.5.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/cssparser-color-0.5.0/LICENSE",
+     "from": "https://static.crates.io/crates/cssparser-color/cssparser-color-0.5.0.crate#cssparser-color-0.5.0/LICENSE",
+     "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
+    }
+   ]
+  },
+  {
+   "name": "data-url",
+   "version": "0.3.2",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/data-url/data-url-0.3.2.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/data-url-0.3.2/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/data-url/data-url-0.3.2.crate#data-url-0.3.2/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/data-url-0.3.2/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/data-url/data-url-0.3.2.crate#data-url-0.3.2/LICENSE-MIT",
+     "sha256": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5"
+    }
+   ]
+  },
+  {
+   "name": "derive_more",
+   "version": "2.1.1",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/derive_more/derive_more-2.1.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/derive_more-2.1.1/LICENSE",
+     "from": "https://static.crates.io/crates/derive_more/derive_more-2.1.1.crate#derive_more-2.1.1/LICENSE",
+     "sha256": "8a35369f3ca263b3c62fbb5032947e53b6bfebc6c8a4d1bb982de1c069f6fba5"
+    }
+   ]
+  },
+  {
+   "name": "dtoa",
+   "version": "1.0.11",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/dtoa/dtoa-1.0.11.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/dtoa-1.0.11/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/dtoa/dtoa-1.0.11.crate#dtoa-1.0.11/LICENSE-APACHE",
+     "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+     "file": "crates/dtoa-1.0.11/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/dtoa/dtoa-1.0.11.crate#dtoa-1.0.11/LICENSE-MIT",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+   ]
+  },
+  {
+   "name": "dtoa-short",
+   "version": "0.3.5",
+   "licence": "MPL-2.0",
+   "source": "https://static.crates.io/crates/dtoa-short/dtoa-short-0.3.5.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/dtoa-short-0.3.5/LICENSE",
+     "from": "https://static.crates.io/crates/dtoa-short/dtoa-short-0.3.5.crate#dtoa-short-0.3.5/LICENSE",
+     "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
+    }
+   ]
+  },
+  {
+   "name": "either",
+   "version": "1.19.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/either/either-1.19.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/either-1.19.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/either/either-1.19.0.crate#either-1.19.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/either-1.19.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/either/either-1.19.0.crate#either-1.19.0/LICENSE-MIT",
+     "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
+    }
+   ]
+  },
+  {
+   "name": "encoding_rs",
+   "version": "0.8.42",
+   "licence": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
+   "source": "https://static.crates.io/crates/encoding_rs/encoding_rs-0.8.42.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/encoding_rs-0.8.42/COPYRIGHT",
+     "from": "https://static.crates.io/crates/encoding_rs/encoding_rs-0.8.42.crate#encoding_rs-0.8.42/COPYRIGHT",
+     "sha256": "11789f45bb180841cd362a5eee6789c68ddb573a11105e30768c308a6add0190"
+    },
+    {
+     "file": "crates/encoding_rs-0.8.42/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/encoding_rs/encoding_rs-0.8.42.crate#encoding_rs-0.8.42/LICENSE-APACHE",
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+     "file": "crates/encoding_rs-0.8.42/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/encoding_rs/encoding_rs-0.8.42.crate#encoding_rs-0.8.42/LICENSE-MIT",
+     "sha256": "3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c"
+    },
+    {
+     "file": "crates/encoding_rs-0.8.42/LICENSE-WHATWG",
+     "from": "https://static.crates.io/crates/encoding_rs/encoding_rs-0.8.42.crate#encoding_rs-0.8.42/LICENSE-WHATWG",
+     "sha256": "838118388fe5c2e7f1dbbaeed13e1c7f3ebf88be91319c7c1d77c18e987d1a50"
+    }
+   ]
+  },
+  {
+   "name": "fdeflate",
+   "version": "0.3.7",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/fdeflate/fdeflate-0.3.7.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/fdeflate-0.3.7/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/fdeflate/fdeflate-0.3.7.crate#fdeflate-0.3.7/LICENSE-APACHE",
+     "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+     "file": "crates/fdeflate-0.3.7/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/fdeflate/fdeflate-0.3.7.crate#fdeflate-0.3.7/LICENSE-MIT",
+     "sha256": "c77a4cf9da729987d0fe7ccd811e3bd27393914ddf3d23467c18cc22954513b3"
+    }
+   ]
+  },
+  {
+   "name": "flate2",
+   "version": "1.1.10",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/flate2/flate2-1.1.10.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/flate2-1.1.10/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/flate2/flate2-1.1.10.crate#flate2-1.1.10/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/flate2-1.1.10/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/flate2/flate2-1.1.10.crate#flate2-1.1.10/LICENSE-MIT",
+     "sha256": "025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112"
+    }
+   ]
+  },
+  {
+   "name": "float-cmp",
+   "version": "0.10.0",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/float-cmp/float-cmp-0.10.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/float-cmp-0.10.0/LICENSE",
+     "from": "https://static.crates.io/crates/float-cmp/float-cmp-0.10.0.crate#float-cmp-0.10.0/LICENSE",
+     "sha256": "40be1e77825d7e49485a2e43d89bed29dfff29f8f529e71d3c683656021f0d08"
+    }
+   ]
+  },
+  {
+   "name": "form_urlencoded",
+   "version": "1.2.2",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/form_urlencoded/form_urlencoded-1.2.2.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/form_urlencoded-1.2.2/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/form_urlencoded/form_urlencoded-1.2.2.crate#form_urlencoded-1.2.2/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/form_urlencoded-1.2.2/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/form_urlencoded/form_urlencoded-1.2.2.crate#form_urlencoded-1.2.2/LICENSE-MIT",
+     "sha256": "20c7855c364d57ea4c97889a5e8d98470a9952dade37bd9248b9a54431670e5e"
+    }
+   ]
+  },
+  {
+   "name": "futures-channel",
+   "version": "0.3.34",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/futures-channel/futures-channel-0.3.34.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/futures-channel-0.3.34/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/futures-channel/futures-channel-0.3.34.crate#futures-channel-0.3.34/LICENSE-APACHE",
+     "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+    },
+    {
+     "file": "crates/futures-channel-0.3.34/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/futures-channel/futures-channel-0.3.34.crate#futures-channel-0.3.34/LICENSE-MIT",
+     "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    }
+   ]
+  },
+  {
+   "name": "futures-core",
+   "version": "0.3.34",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/futures-core/futures-core-0.3.34.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/futures-core-0.3.34/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/futures-core/futures-core-0.3.34.crate#futures-core-0.3.34/LICENSE-APACHE",
+     "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+    },
+    {
+     "file": "crates/futures-core-0.3.34/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/futures-core/futures-core-0.3.34.crate#futures-core-0.3.34/LICENSE-MIT",
+     "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    }
+   ]
+  },
+  {
+   "name": "futures-executor",
+   "version": "0.3.34",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/futures-executor/futures-executor-0.3.34.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/futures-executor-0.3.34/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/futures-executor/futures-executor-0.3.34.crate#futures-executor-0.3.34/LICENSE-APACHE",
+     "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+    },
+    {
+     "file": "crates/futures-executor-0.3.34/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/futures-executor/futures-executor-0.3.34.crate#futures-executor-0.3.34/LICENSE-MIT",
+     "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    }
+   ]
+  },
+  {
+   "name": "futures-io",
+   "version": "0.3.34",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/futures-io/futures-io-0.3.34.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/futures-io-0.3.34/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/futures-io/futures-io-0.3.34.crate#futures-io-0.3.34/LICENSE-APACHE",
+     "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+    },
+    {
+     "file": "crates/futures-io-0.3.34/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/futures-io/futures-io-0.3.34.crate#futures-io-0.3.34/LICENSE-MIT",
+     "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    }
+   ]
+  },
+  {
+   "name": "futures-task",
+   "version": "0.3.34",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/futures-task/futures-task-0.3.34.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/futures-task-0.3.34/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/futures-task/futures-task-0.3.34.crate#futures-task-0.3.34/LICENSE-APACHE",
+     "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+    },
+    {
+     "file": "crates/futures-task-0.3.34/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/futures-task/futures-task-0.3.34.crate#futures-task-0.3.34/LICENSE-MIT",
+     "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    }
+   ]
+  },
+  {
+   "name": "futures-util",
+   "version": "0.3.34",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/futures-util/futures-util-0.3.34.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/futures-util-0.3.34/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/futures-util/futures-util-0.3.34.crate#futures-util-0.3.34/LICENSE-APACHE",
+     "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+    },
+    {
+     "file": "crates/futures-util-0.3.34/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/futures-util/futures-util-0.3.34.crate#futures-util-0.3.34/LICENSE-MIT",
+     "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    }
+   ]
+  },
+  {
+   "name": "gio",
+   "version": "0.22.10",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/gio/gio-0.22.10.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/gio-0.22.10/COPYRIGHT",
+     "from": "https://static.crates.io/crates/gio/gio-0.22.10.crate#gio-0.22.10/COPYRIGHT",
+     "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+    },
+    {
+     "file": "crates/gio-0.22.10/LICENSE",
+     "from": "https://static.crates.io/crates/gio/gio-0.22.10.crate#gio-0.22.10/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "gio-sys",
+   "version": "0.22.9",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/gio-sys/gio-sys-0.22.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/gio-sys-0.22.9/LICENSE",
+     "from": "https://static.crates.io/crates/gio-sys/gio-sys-0.22.9.crate#gio-sys-0.22.9/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "glib",
+   "version": "0.22.10",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/glib/glib-0.22.10.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/glib-0.22.10/COPYRIGHT",
+     "from": "https://static.crates.io/crates/glib/glib-0.22.10.crate#glib-0.22.10/COPYRIGHT",
+     "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+    },
+    {
+     "file": "crates/glib-0.22.10/LICENSE",
+     "from": "https://static.crates.io/crates/glib/glib-0.22.10.crate#glib-0.22.10/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "glib-sys",
+   "version": "0.22.9",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/glib-sys/glib-sys-0.22.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/glib-sys-0.22.9/LICENSE",
+     "from": "https://static.crates.io/crates/glib-sys/glib-sys-0.22.9.crate#glib-sys-0.22.9/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "gobject-sys",
+   "version": "0.22.9",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/gobject-sys/gobject-sys-0.22.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/gobject-sys-0.22.9/LICENSE",
+     "from": "https://static.crates.io/crates/gobject-sys/gobject-sys-0.22.9.crate#gobject-sys-0.22.9/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "icu_collections",
+   "version": "2.4.0",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/icu_collections/icu_collections-2.4.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/icu_collections-2.4.0/LICENSE",
+     "from": "https://static.crates.io/crates/icu_collections/icu_collections-2.4.0.crate#icu_collections-2.4.0/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "icu_locale_core",
+   "version": "2.4.0",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/icu_locale_core/icu_locale_core-2.4.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/icu_locale_core-2.4.0/LICENSE",
+     "from": "https://static.crates.io/crates/icu_locale_core/icu_locale_core-2.4.0.crate#icu_locale_core-2.4.0/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "icu_normalizer",
+   "version": "2.4.0",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/icu_normalizer/icu_normalizer-2.4.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/icu_normalizer-2.4.0/LICENSE",
+     "from": "https://static.crates.io/crates/icu_normalizer/icu_normalizer-2.4.0.crate#icu_normalizer-2.4.0/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "icu_normalizer_data",
+   "version": "2.4.0",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/icu_normalizer_data/icu_normalizer_data-2.4.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/icu_normalizer_data-2.4.0/LICENSE",
+     "from": "https://static.crates.io/crates/icu_normalizer_data/icu_normalizer_data-2.4.0.crate#icu_normalizer_data-2.4.0/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "icu_properties",
+   "version": "2.4.0",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/icu_properties/icu_properties-2.4.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/icu_properties-2.4.0/LICENSE",
+     "from": "https://static.crates.io/crates/icu_properties/icu_properties-2.4.0.crate#icu_properties-2.4.0/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "icu_properties_data",
+   "version": "2.4.0",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/icu_properties_data/icu_properties_data-2.4.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/icu_properties_data-2.4.0/LICENSE",
+     "from": "https://static.crates.io/crates/icu_properties_data/icu_properties_data-2.4.0.crate#icu_properties_data-2.4.0/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "icu_provider",
+   "version": "2.4.0",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/icu_provider/icu_provider-2.4.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/icu_provider-2.4.0/LICENSE",
+     "from": "https://static.crates.io/crates/icu_provider/icu_provider-2.4.0.crate#icu_provider-2.4.0/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "idna",
+   "version": "1.1.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/idna/idna-1.1.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/idna-1.1.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/idna/idna-1.1.0.crate#idna-1.1.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/idna-1.1.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/idna/idna-1.1.0.crate#idna-1.1.0/LICENSE-MIT",
+     "sha256": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5"
+    }
+   ]
+  },
+  {
+   "name": "idna_adapter",
+   "version": "1.2.2",
+   "licence": "Apache-2.0 OR MIT",
+   "source": "https://static.crates.io/crates/idna_adapter/idna_adapter-1.2.2.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/idna_adapter-1.2.2/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/idna_adapter/idna_adapter-1.2.2.crate#idna_adapter-1.2.2/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/idna_adapter-1.2.2/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/idna_adapter/idna_adapter-1.2.2.crate#idna_adapter-1.2.2/LICENSE-MIT",
+     "sha256": "8b43ce8accd61e9d370b5ca9e9c4f953279b5c239926c62315b40e24df51b726"
+    }
+   ]
+  },
+  {
+   "name": "image",
+   "version": "0.25.10",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/image/image-0.25.10.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/image-0.25.10/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/image/image-0.25.10.crate#image-0.25.10/LICENSE-APACHE",
+     "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+     "file": "crates/image-0.25.10/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/image/image-0.25.10.crate#image-0.25.10/LICENSE-MIT",
+     "sha256": "c77a4cf9da729987d0fe7ccd811e3bd27393914ddf3d23467c18cc22954513b3"
+    }
+   ]
+  },
+  {
+   "name": "itertools",
+   "version": "0.15.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/itertools/itertools-0.15.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/itertools-0.15.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/itertools/itertools-0.15.0.crate#itertools-0.15.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/itertools-0.15.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/itertools/itertools-0.15.0.crate#itertools-0.15.0/LICENSE-MIT",
+     "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
+    }
+   ]
+  },
+  {
+   "name": "itoa",
+   "version": "1.0.18",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/itoa/itoa-1.0.18.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/itoa-1.0.18/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/itoa/itoa-1.0.18.crate#itoa-1.0.18/LICENSE-APACHE",
+     "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+     "file": "crates/itoa-1.0.18/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/itoa/itoa-1.0.18.crate#itoa-1.0.18/LICENSE-MIT",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+   ]
+  },
+  {
+   "name": "language-tags",
+   "version": "0.3.2",
+   "licence": "MIT/Apache-2.0",
+   "source": "https://static.crates.io/crates/language-tags/language-tags-0.3.2.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/language-tags-0.3.2/LICENSE",
+     "from": "https://static.crates.io/crates/language-tags/language-tags-0.3.2.crate#language-tags-0.3.2/LICENSE",
+     "sha256": "e03e58ea9205f51989b7a50f450051b24e6516cc1f0b920222dcda992072be99"
+    }
+   ]
+  },
+  {
+   "name": "lazy_static",
+   "version": "1.5.1",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/lazy_static/lazy_static-1.5.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/lazy_static-1.5.1/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/lazy_static/lazy_static-1.5.1.crate#lazy_static-1.5.1/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/lazy_static-1.5.1/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/lazy_static/lazy_static-1.5.1.crate#lazy_static-1.5.1/LICENSE-MIT",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+   ]
+  },
+  {
+   "name": "libc",
+   "version": "0.2.191",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/libc/libc-0.2.191.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/libc-0.2.191/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/libc/libc-0.2.191.crate#libc-0.2.191/LICENSE-APACHE",
+     "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+     "file": "crates/libc-0.2.191/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/libc/libc-0.2.191.crate#libc-0.2.191/LICENSE-MIT",
+     "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+    }
+   ]
+  },
+  {
+   "name": "litemap",
+   "version": "0.8.3",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/litemap/litemap-0.8.3.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/litemap-0.8.3/LICENSE",
+     "from": "https://static.crates.io/crates/litemap/litemap-0.8.3.crate#litemap-0.8.3/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "locale_config",
+   "version": "0.3.0",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/locale_config/locale_config-0.3.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/locale_config-0.3.0/LICENSE",
+     "from": "https://static.crates.io/crates/locale_config/locale_config-0.3.0.crate#locale_config-0.3.0/LICENSE",
+     "sha256": "0ceba5b58dfaeb0281ccd2da83a34eed8b3c5d5e0c1e1b947ce93000043f0200"
+    }
+   ]
+  },
+  {
+   "name": "lock_api",
+   "version": "0.4.14",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/lock_api/lock_api-0.4.14.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/lock_api-0.4.14/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/lock_api/lock_api-0.4.14.crate#lock_api-0.4.14/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/lock_api-0.4.14/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/lock_api/lock_api-0.4.14.crate#lock_api-0.4.14/LICENSE-MIT",
+     "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    }
+   ]
+  },
+  {
+   "name": "log",
+   "version": "0.4.34",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/log/log-0.4.34.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/log-0.4.34/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/log/log-0.4.34.crate#log-0.4.34/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/log-0.4.34/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/log/log-0.4.34.crate#log-0.4.34/LICENSE-MIT",
+     "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+   ]
+  },
+  {
+   "name": "markup5ever",
+   "version": "0.39.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/markup5ever/markup5ever-0.39.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/markup5ever-0.39.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/markup5ever/markup5ever-0.39.0.crate#markup5ever-0.39.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/markup5ever-0.39.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/markup5ever/markup5ever-0.39.0.crate#markup5ever-0.39.0/LICENSE-MIT",
+     "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3"
+    }
+   ]
+  },
+  {
+   "name": "matrixmultiply",
+   "version": "0.3.11",
+   "licence": "MIT/Apache-2.0",
+   "source": "https://static.crates.io/crates/matrixmultiply/matrixmultiply-0.3.11.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/matrixmultiply-0.3.11/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/matrixmultiply/matrixmultiply-0.3.11.crate#matrixmultiply-0.3.11/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/matrixmultiply-0.3.11/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/matrixmultiply/matrixmultiply-0.3.11.crate#matrixmultiply-0.3.11/LICENSE-MIT",
+     "sha256": "792d075c7bad6dac258a44e799eb64cbf465e24d9932d27669be08c5ec957e27"
+    }
+   ]
+  },
+  {
+   "name": "memchr",
+   "version": "2.8.3",
+   "licence": "Unlicense OR MIT",
+   "source": "https://static.crates.io/crates/memchr/memchr-2.8.3.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/memchr-2.8.3/COPYING",
+     "from": "https://static.crates.io/crates/memchr/memchr-2.8.3.crate#memchr-2.8.3/COPYING",
+     "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+    },
+    {
+     "file": "crates/memchr-2.8.3/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/memchr/memchr-2.8.3.crate#memchr-2.8.3/LICENSE-MIT",
+     "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    },
+    {
+     "file": "crates/memchr-2.8.3/UNLICENSE",
+     "from": "https://static.crates.io/crates/memchr/memchr-2.8.3.crate#memchr-2.8.3/UNLICENSE",
+     "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    }
+   ]
+  },
+  {
+   "name": "miniz_oxide",
+   "version": "0.8.9",
+   "licence": "MIT OR Zlib OR Apache-2.0",
+   "source": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.8.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/miniz_oxide-0.8.9/LICENSE",
+     "from": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.8.9.crate#miniz_oxide-0.8.9/LICENSE",
+     "sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b"
+    },
+    {
+     "file": "crates/miniz_oxide-0.8.9/LICENSE-APACHE.md",
+     "from": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.8.9.crate#miniz_oxide-0.8.9/LICENSE-APACHE.md",
+     "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+     "file": "crates/miniz_oxide-0.8.9/LICENSE-MIT.md",
+     "from": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.8.9.crate#miniz_oxide-0.8.9/LICENSE-MIT.md",
+     "sha256": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
+    },
+    {
+     "file": "crates/miniz_oxide-0.8.9/LICENSE-ZLIB.md",
+     "from": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.8.9.crate#miniz_oxide-0.8.9/LICENSE-ZLIB.md",
+     "sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+    }
+   ]
+  },
+  {
+   "name": "miniz_oxide",
+   "version": "0.9.1",
+   "licence": "MIT OR Zlib OR Apache-2.0",
+   "source": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.9.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/miniz_oxide-0.9.1/LICENSE",
+     "from": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.9.1.crate#miniz_oxide-0.9.1/LICENSE",
+     "sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b"
+    },
+    {
+     "file": "crates/miniz_oxide-0.9.1/LICENSE-APACHE.md",
+     "from": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.9.1.crate#miniz_oxide-0.9.1/LICENSE-APACHE.md",
+     "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+     "file": "crates/miniz_oxide-0.9.1/LICENSE-MIT.md",
+     "from": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.9.1.crate#miniz_oxide-0.9.1/LICENSE-MIT.md",
+     "sha256": "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
+    },
+    {
+     "file": "crates/miniz_oxide-0.9.1/LICENSE-ZLIB.md",
+     "from": "https://static.crates.io/crates/miniz_oxide/miniz_oxide-0.9.1.crate#miniz_oxide-0.9.1/LICENSE-ZLIB.md",
+     "sha256": "0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39"
+    }
+   ]
+  },
+  {
+   "name": "moxcms",
+   "version": "0.8.1",
+   "licence": "BSD-3-Clause OR Apache-2.0",
+   "source": "https://static.crates.io/crates/moxcms/moxcms-0.8.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/moxcms-0.8.1/LICENSE-APACHE.md",
+     "from": "https://static.crates.io/crates/moxcms/moxcms-0.8.1.crate#moxcms-0.8.1/LICENSE-APACHE.md",
+     "sha256": "90bf2d659c43045111b65c733ab2a6d4cbcb422a098368c8c58a9ba3db4ed0c5"
+    },
+    {
+     "file": "crates/moxcms-0.8.1/LICENSE.md",
+     "from": "https://static.crates.io/crates/moxcms/moxcms-0.8.1.crate#moxcms-0.8.1/LICENSE.md",
+     "sha256": "2aa92cada6431e75615e3fe6cb1a9082c98f777d48ae1c087c0da0e37f7b8bff"
+    }
+   ]
+  },
+  {
+   "name": "nalgebra",
+   "version": "0.35.0",
+   "licence": "Apache-2.0",
+   "source": "https://static.crates.io/crates/nalgebra/nalgebra-0.35.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/nalgebra-0.35.0/LICENSE",
+     "from": "https://static.crates.io/crates/nalgebra/nalgebra-0.35.0.crate#nalgebra-0.35.0/LICENSE",
+     "sha256": "ceacfa4d7fa67df64ab09a56fe248c50a3bfc9bc00374d69bd74ad763b14b89c"
+    }
+   ]
+  },
+  {
+   "name": "new_debug_unreachable",
+   "version": "1.0.6",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/new_debug_unreachable/new_debug_unreachable-1.0.6.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/new_debug_unreachable-1.0.6/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/new_debug_unreachable/new_debug_unreachable-1.0.6.crate#new_debug_unreachable-1.0.6/LICENSE-MIT",
+     "sha256": "f7715d38a3fa1b4ac97c5729740752505a39cb92ee83ab5b102aeb5eaa7cdea4"
+    }
+   ]
+  },
+  {
+   "name": "num-complex",
+   "version": "0.4.6",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/num-complex/num-complex-0.4.6.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/num-complex-0.4.6/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/num-complex/num-complex-0.4.6.crate#num-complex-0.4.6/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/num-complex-0.4.6/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/num-complex/num-complex-0.4.6.crate#num-complex-0.4.6/LICENSE-MIT",
+     "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+   ]
+  },
+  {
+   "name": "num-integer",
+   "version": "0.1.47",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/num-integer/num-integer-0.1.47.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/num-integer-0.1.47/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/num-integer/num-integer-0.1.47.crate#num-integer-0.1.47/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/num-integer-0.1.47/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/num-integer/num-integer-0.1.47.crate#num-integer-0.1.47/LICENSE-MIT",
+     "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+   ]
+  },
+  {
+   "name": "num-rational",
+   "version": "0.4.2",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/num-rational/num-rational-0.4.2.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/num-rational-0.4.2/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/num-rational/num-rational-0.4.2.crate#num-rational-0.4.2/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/num-rational-0.4.2/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/num-rational/num-rational-0.4.2.crate#num-rational-0.4.2/LICENSE-MIT",
+     "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+   ]
+  },
+  {
+   "name": "num-traits",
+   "version": "0.2.19",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/num-traits/num-traits-0.2.19.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/num-traits-0.2.19/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/num-traits/num-traits-0.2.19.crate#num-traits-0.2.19/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/num-traits-0.2.19/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/num-traits/num-traits-0.2.19.crate#num-traits-0.2.19/LICENSE-MIT",
+     "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+   ]
+  },
+  {
+   "name": "pango",
+   "version": "0.22.9",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/pango/pango-0.22.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/pango-0.22.9/COPYRIGHT",
+     "from": "https://static.crates.io/crates/pango/pango-0.22.9.crate#pango-0.22.9/COPYRIGHT",
+     "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+    },
+    {
+     "file": "crates/pango-0.22.9/LICENSE",
+     "from": "https://static.crates.io/crates/pango/pango-0.22.9.crate#pango-0.22.9/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "pango-sys",
+   "version": "0.22.9",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/pango-sys/pango-sys-0.22.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/pango-sys-0.22.9/LICENSE",
+     "from": "https://static.crates.io/crates/pango-sys/pango-sys-0.22.9.crate#pango-sys-0.22.9/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "pangocairo",
+   "version": "0.22.9",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/pangocairo/pangocairo-0.22.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/pangocairo-0.22.9/COPYRIGHT",
+     "from": "https://static.crates.io/crates/pangocairo/pangocairo-0.22.9.crate#pangocairo-0.22.9/COPYRIGHT",
+     "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+    },
+    {
+     "file": "crates/pangocairo-0.22.9/LICENSE",
+     "from": "https://static.crates.io/crates/pangocairo/pangocairo-0.22.9.crate#pangocairo-0.22.9/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "pangocairo-sys",
+   "version": "0.22.9",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/pangocairo-sys/pangocairo-sys-0.22.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/pangocairo-sys-0.22.9/LICENSE",
+     "from": "https://static.crates.io/crates/pangocairo-sys/pangocairo-sys-0.22.9.crate#pangocairo-sys-0.22.9/LICENSE",
+     "sha256": "8cf56d10131ce201cf69ab74b111d3ebac1acca3833d7efb39ae357224b70edb"
+    }
+   ]
+  },
+  {
+   "name": "parking_lot",
+   "version": "0.12.5",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/parking_lot/parking_lot-0.12.5.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/parking_lot-0.12.5/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/parking_lot/parking_lot-0.12.5.crate#parking_lot-0.12.5/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/parking_lot-0.12.5/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/parking_lot/parking_lot-0.12.5.crate#parking_lot-0.12.5/LICENSE-MIT",
+     "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    }
+   ]
+  },
+  {
+   "name": "parking_lot_core",
+   "version": "0.9.12",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/parking_lot_core/parking_lot_core-0.9.12.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/parking_lot_core-0.9.12/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/parking_lot_core/parking_lot_core-0.9.12.crate#parking_lot_core-0.9.12/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/parking_lot_core-0.9.12/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/parking_lot_core/parking_lot_core-0.9.12.crate#parking_lot_core-0.9.12/LICENSE-MIT",
+     "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    }
+   ]
+  },
+  {
+   "name": "percent-encoding",
+   "version": "2.3.2",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/percent-encoding/percent-encoding-2.3.2.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/percent-encoding-2.3.2/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/percent-encoding/percent-encoding-2.3.2.crate#percent-encoding-2.3.2/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/percent-encoding-2.3.2/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/percent-encoding/percent-encoding-2.3.2.crate#percent-encoding-2.3.2/LICENSE-MIT",
+     "sha256": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5"
+    }
+   ]
+  },
+  {
+   "name": "phf",
+   "version": "0.13.1",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/phf/phf-0.13.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/phf-0.13.1/LICENSE",
+     "from": "https://static.crates.io/crates/phf/phf-0.13.1.crate#phf-0.13.1/LICENSE",
+     "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38"
+    }
+   ]
+  },
+  {
+   "name": "phf_shared",
+   "version": "0.13.1",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/phf_shared/phf_shared-0.13.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/phf_shared-0.13.1/LICENSE",
+     "from": "https://static.crates.io/crates/phf_shared/phf_shared-0.13.1.crate#phf_shared-0.13.1/LICENSE",
+     "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38"
+    }
+   ]
+  },
+  {
+   "name": "phf_shared",
+   "version": "0.14.0",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/phf_shared/phf_shared-0.14.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/phf_shared-0.14.0/LICENSE",
+     "from": "https://static.crates.io/crates/phf_shared/phf_shared-0.14.0.crate#phf_shared-0.14.0/LICENSE",
+     "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38"
+    }
+   ]
+  },
+  {
+   "name": "pin-project-lite",
+   "version": "0.2.17",
+   "licence": "Apache-2.0 OR MIT",
+   "source": "https://static.crates.io/crates/pin-project-lite/pin-project-lite-0.2.17.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/pin-project-lite-0.2.17/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/pin-project-lite/pin-project-lite-0.2.17.crate#pin-project-lite-0.2.17/LICENSE-APACHE",
+     "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+     "file": "crates/pin-project-lite-0.2.17/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/pin-project-lite/pin-project-lite-0.2.17.crate#pin-project-lite-0.2.17/LICENSE-MIT",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+   ]
+  },
+  {
+   "name": "png",
+   "version": "0.18.1",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/png/png-0.18.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/png-0.18.1/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/png/png-0.18.1.crate#png-0.18.1/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/png-0.18.1/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/png/png-0.18.1.crate#png-0.18.1/LICENSE-MIT",
+     "sha256": "eaf40297c75da471f7cda1f3458e8d91b4b2ec866e609527a13acfa93b638652"
+    }
+   ]
+  },
+  {
+   "name": "potential_utf",
+   "version": "0.1.6",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/potential_utf/potential_utf-0.1.6.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/potential_utf-0.1.6/LICENSE",
+     "from": "https://static.crates.io/crates/potential_utf/potential_utf-0.1.6.crate#potential_utf-0.1.6/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "precomputed-hash",
+   "version": "0.1.1",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/precomputed-hash/precomputed-hash-0.1.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/precomputed-hash-0.1.1/LICENSE",
+     "from": "https://static.crates.io/crates/precomputed-hash/precomputed-hash-0.1.1.crate#precomputed-hash-0.1.1/LICENSE",
+     "sha256": "7ca6700600dfa9c9497bf5556365067daa802c871ea78239f129309c7a2048f7"
+    }
+   ]
+  },
+  {
+   "name": "pxfm",
+   "version": "0.1.30",
+   "licence": "BSD-3-Clause OR Apache-2.0",
+   "source": "https://static.crates.io/crates/pxfm/pxfm-0.1.30.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/pxfm-0.1.30/LICENSE-APACHE.md",
+     "from": "https://static.crates.io/crates/pxfm/pxfm-0.1.30.crate#pxfm-0.1.30/LICENSE-APACHE.md",
+     "sha256": "90bf2d659c43045111b65c733ab2a6d4cbcb422a098368c8c58a9ba3db4ed0c5"
+    },
+    {
+     "file": "crates/pxfm-0.1.30/LICENSE.md",
+     "from": "https://static.crates.io/crates/pxfm/pxfm-0.1.30.crate#pxfm-0.1.30/LICENSE.md",
+     "sha256": "2aa92cada6431e75615e3fe6cb1a9082c98f777d48ae1c087c0da0e37f7b8bff"
+    }
+   ]
+  },
+  {
+   "name": "rawpointer",
+   "version": "0.2.1",
+   "licence": "MIT/Apache-2.0",
+   "source": "https://static.crates.io/crates/rawpointer/rawpointer-0.2.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/rawpointer-0.2.1/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/rawpointer/rawpointer-0.2.1.crate#rawpointer-0.2.1/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/rawpointer-0.2.1/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/rawpointer/rawpointer-0.2.1.crate#rawpointer-0.2.1/LICENSE-MIT",
+     "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
+    }
+   ]
+  },
+  {
+   "name": "rayon",
+   "version": "1.12.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/rayon/rayon-1.12.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/rayon-1.12.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/rayon/rayon-1.12.0.crate#rayon-1.12.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/rayon-1.12.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/rayon/rayon-1.12.0.crate#rayon-1.12.0/LICENSE-MIT",
+     "sha256": "0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720"
+    }
+   ]
+  },
+  {
+   "name": "rayon-core",
+   "version": "1.13.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/rayon-core/rayon-core-1.13.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/rayon-core-1.13.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/rayon-core/rayon-core-1.13.0.crate#rayon-core-1.13.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/rayon-core-1.13.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/rayon-core/rayon-core-1.13.0.crate#rayon-core-1.13.0/LICENSE-MIT",
+     "sha256": "0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720"
+    }
+   ]
+  },
+  {
+   "name": "rctree",
+   "version": "0.6.0",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/rctree/rctree-0.6.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/rctree-0.6.0/LICENSE",
+     "from": "https://static.crates.io/crates/rctree/rctree-0.6.0.crate#rctree-0.6.0/LICENSE",
+     "sha256": "554c76c3cb6277827297f0af0ce2dedc0d2bcfef92517f9b4766762ac502eb72"
+    }
+   ]
+  },
+  {
+   "name": "regex",
+   "version": "1.13.1",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/regex/regex-1.13.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/regex-1.13.1/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/regex/regex-1.13.1.crate#regex-1.13.1/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/regex-1.13.1/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/regex/regex-1.13.1.crate#regex-1.13.1/LICENSE-MIT",
+     "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+   ]
+  },
+  {
+   "name": "regex-automata",
+   "version": "0.4.18",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/regex-automata/regex-automata-0.4.18.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/regex-automata-0.4.18/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/regex-automata/regex-automata-0.4.18.crate#regex-automata-0.4.18/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/regex-automata-0.4.18/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/regex-automata/regex-automata-0.4.18.crate#regex-automata-0.4.18/LICENSE-MIT",
+     "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+   ]
+  },
+  {
+   "name": "regex-syntax",
+   "version": "0.8.11",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.11.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/regex-syntax-0.8.11/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.11.crate#regex-syntax-0.8.11/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/regex-syntax-0.8.11/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.11.crate#regex-syntax-0.8.11/LICENSE-MIT",
+     "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    }
+   ]
+  },
+  {
+   "name": "rgb",
+   "version": "0.8.53",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/rgb/rgb-0.8.53.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/rgb-0.8.53/LICENSE",
+     "from": "https://static.crates.io/crates/rgb/rgb-0.8.53.crate#rgb-0.8.53/LICENSE",
+     "sha256": "457b464bc0fba8a3d67d2458569104f5611869f0c1563a1a12d9c51a0bca9261"
+    }
+   ]
+  },
+  {
+   "name": "rustc-hash",
+   "version": "2.1.3",
+   "licence": "Apache-2.0 OR MIT",
+   "source": "https://static.crates.io/crates/rustc-hash/rustc-hash-2.1.3.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/rustc-hash-2.1.3/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/rustc-hash/rustc-hash-2.1.3.crate#rustc-hash-2.1.3/LICENSE-APACHE",
+     "sha256": "95bd3988beee069fa2848f648dab43cc6e0b2add2ad6bcb17360caf749802bcc"
+    },
+    {
+     "file": "crates/rustc-hash-2.1.3/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/rustc-hash/rustc-hash-2.1.3.crate#rustc-hash-2.1.3/LICENSE-MIT",
+     "sha256": "30fefc3a7d6a0041541858293bcbea2dde4caa4c0a5802f996a7f7e8c0085652"
+    }
+   ]
+  },
+  {
+   "name": "safe_arch",
+   "version": "1.2.0",
+   "licence": "Zlib OR Apache-2.0 OR MIT",
+   "source": "https://static.crates.io/crates/safe_arch/safe_arch-1.2.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/safe_arch-1.2.0/LICENSE-APACHE.md",
+     "from": "https://static.crates.io/crates/safe_arch/safe_arch-1.2.0.crate#safe_arch-1.2.0/LICENSE-APACHE.md",
+     "sha256": "e3ba223bb1423f0aad8c3dfce0fe3148db48926d41e6fbc3afbbf5ff9e1c89cb"
+    },
+    {
+     "file": "crates/safe_arch-1.2.0/LICENSE-MIT.md",
+     "from": "https://static.crates.io/crates/safe_arch/safe_arch-1.2.0.crate#safe_arch-1.2.0/LICENSE-MIT.md",
+     "sha256": "e57011537d230b14e790f6666dc00816f7b371ebbd7da8a12491e51086fec278"
+    },
+    {
+     "file": "crates/safe_arch-1.2.0/LICENSE-ZLIB.md",
+     "from": "https://static.crates.io/crates/safe_arch/safe_arch-1.2.0.crate#safe_arch-1.2.0/LICENSE-ZLIB.md",
+     "sha256": "c43b9a9b1387ed53d2c49263838261129a010e280e3a174a792242c3e2c98db9"
+    }
+   ]
+  },
+  {
+   "name": "scopeguard",
+   "version": "1.2.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/scopeguard/scopeguard-1.2.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/scopeguard-1.2.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/scopeguard/scopeguard-1.2.0.crate#scopeguard-1.2.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/scopeguard-1.2.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/scopeguard/scopeguard-1.2.0.crate#scopeguard-1.2.0/LICENSE-MIT",
+     "sha256": "fb77f0a9c53e473abe5103c8632ef9f0f2874d4fb3f17cb2d8c661aab9cee9d7"
+    }
+   ]
+  },
+  {
+   "name": "selectors",
+   "version": "0.40.0",
+   "licence": "MPL-2.0",
+   "source": "https://static.crates.io/crates/selectors/selectors-0.40.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/selectors-0.40.0/MPL-2.0.txt",
+     "from": "https://www.mozilla.org/media/MPL/2.0/index.txt",
+     "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+    }
+   ],
+   "note": "The crate ships no licence file, and none was found in its repository at that version; the text is the Mozilla Public License 2.0 as Mozilla publishes it, standing in for it. The crate's sources carry the MPL-2.0 notice."
+  },
+  {
+   "name": "serde",
+   "version": "1.0.229",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/serde/serde-1.0.229.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/serde-1.0.229/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/serde/serde-1.0.229.crate#serde-1.0.229/LICENSE-APACHE",
+     "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+     "file": "crates/serde-1.0.229/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/serde/serde-1.0.229.crate#serde-1.0.229/LICENSE-MIT",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+   ]
+  },
+  {
+   "name": "serde_core",
+   "version": "1.0.229",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/serde_core/serde_core-1.0.229.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/serde_core-1.0.229/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/serde_core/serde_core-1.0.229.crate#serde_core-1.0.229/LICENSE-APACHE",
+     "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+     "file": "crates/serde_core-1.0.229/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/serde_core/serde_core-1.0.229.crate#serde_core-1.0.229/LICENSE-MIT",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+   ]
+  },
+  {
+   "name": "servo_arc",
+   "version": "0.4.3",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/servo_arc/servo_arc-0.4.3.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/servo_arc-0.4.3/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/servo_arc/servo_arc-0.4.3.crate#servo_arc-0.4.3/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/servo_arc-0.4.3/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/servo_arc/servo_arc-0.4.3.crate#servo_arc-0.4.3/LICENSE-MIT",
+     "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+   ]
+  },
+  {
+   "name": "simba",
+   "version": "0.10.2",
+   "licence": "Apache-2.0",
+   "source": "https://static.crates.io/crates/simba/simba-0.10.2.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/simba-0.10.2/LICENSE",
+     "from": "https://static.crates.io/crates/simba/simba-0.10.2.crate#simba-0.10.2/LICENSE",
+     "sha256": "ceacfa4d7fa67df64ab09a56fe248c50a3bfc9bc00374d69bd74ad763b14b89c"
+    }
+   ]
+  },
+  {
+   "name": "simd-adler32",
+   "version": "0.3.10",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/simd-adler32/simd-adler32-0.3.10.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/simd-adler32-0.3.10/LICENSE.md",
+     "from": "https://static.crates.io/crates/simd-adler32/simd-adler32-0.3.10.crate#simd-adler32-0.3.10/LICENSE.md",
+     "sha256": "42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d"
+    }
+   ]
+  },
+  {
+   "name": "simdutf8",
+   "version": "0.1.5",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/simdutf8/simdutf8-0.1.5.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/simdutf8-0.1.5/LICENSE-Apache",
+     "from": "https://static.crates.io/crates/simdutf8/simdutf8-0.1.5.crate#simdutf8-0.1.5/LICENSE-Apache",
+     "sha256": "0cec06e0e55fbc3dc5cee4fca9b607f66cb8f4e4dbcf3b3c013594dd156732e9"
+    },
+    {
+     "file": "crates/simdutf8-0.1.5/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/simdutf8/simdutf8-0.1.5.crate#simdutf8-0.1.5/LICENSE-MIT",
+     "sha256": "1847e0e0698142ed4347c1441a9fa81c8fbddd44b1d8bbcd5e3647f991759d7f"
+    }
+   ]
+  },
+  {
+   "name": "siphasher",
+   "version": "1.0.4",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/siphasher/siphasher-1.0.4.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/siphasher-1.0.4/COPYING",
+     "from": "https://static.crates.io/crates/siphasher/siphasher-1.0.4.crate#siphasher-1.0.4/COPYING",
+     "sha256": "c962ee4d1d05ddc138b202b2540219ebc57893fcf97b364852094a9a94ce1365"
+    },
+    {
+     "file": "crates/siphasher-1.0.4/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/siphasher/siphasher-1.0.4.crate#siphasher-1.0.4/LICENSE-APACHE",
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+     "file": "crates/siphasher-1.0.4/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/siphasher/siphasher-1.0.4.crate#siphasher-1.0.4/LICENSE-MIT",
+     "sha256": "f9c4c77baa3828004ee54b8a4f2db2e88ed44a6237a493965bf551fac0fcb62d"
+    }
+   ]
+  },
+  {
+   "name": "slab",
+   "version": "0.4.12",
+   "licence": "MIT",
+   "source": "https://static.crates.io/crates/slab/slab-0.4.12.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/slab-0.4.12/LICENSE",
+     "from": "https://static.crates.io/crates/slab/slab-0.4.12.crate#slab-0.4.12/LICENSE",
+     "sha256": "8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18"
+    }
+   ]
+  },
+  {
+   "name": "smallvec",
+   "version": "1.16.4",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/smallvec/smallvec-1.16.4.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/smallvec-1.16.4/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/smallvec/smallvec-1.16.4.crate#smallvec-1.16.4/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/smallvec-1.16.4/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/smallvec/smallvec-1.16.4.crate#smallvec-1.16.4/LICENSE-MIT",
+     "sha256": "0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9"
+    }
+   ]
+  },
+  {
+   "name": "stable_deref_trait",
+   "version": "1.2.1",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/stable_deref_trait/stable_deref_trait-1.2.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/stable_deref_trait-1.2.1/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/stable_deref_trait/stable_deref_trait-1.2.1.crate#stable_deref_trait-1.2.1/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/stable_deref_trait-1.2.1/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/stable_deref_trait/stable_deref_trait-1.2.1.crate#stable_deref_trait-1.2.1/LICENSE-MIT",
+     "sha256": "5e05b024f653a5ce199e77cbbbd42fb5553562ec714b819421ed0c3e552a75d7"
+    }
+   ]
+  },
+  {
+   "name": "string_cache",
+   "version": "0.10.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/string_cache/string_cache-0.10.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/string_cache-0.10.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/string_cache/string_cache-0.10.0.crate#string_cache-0.10.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/string_cache-0.10.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/string_cache/string_cache-0.10.0.crate#string_cache-0.10.0/LICENSE-MIT",
+     "sha256": "62065228e42caebca7e7d7db1204cbb867033de5982ca4009928915e4095f3a3"
+    }
+   ]
+  },
+  {
+   "name": "string_cache",
+   "version": "0.9.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/string_cache/string_cache-0.9.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/string_cache-0.9.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/string_cache/string_cache-0.9.0.crate#string_cache-0.9.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/string_cache-0.9.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/string_cache/string_cache-0.9.0.crate#string_cache-0.9.0/LICENSE-MIT",
+     "sha256": "62065228e42caebca7e7d7db1204cbb867033de5982ca4009928915e4095f3a3"
+    }
+   ]
+  },
+  {
+   "name": "tendril",
+   "version": "0.5.1",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/tendril/tendril-0.5.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/tendril-0.5.1/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/tendril/tendril-0.5.1.crate#tendril-0.5.1/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/tendril-0.5.1/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/tendril/tendril-0.5.1.crate#tendril-0.5.1/LICENSE-MIT",
+     "sha256": "60a7062291b01ba068f300612cdbdc20382ac1d4934f07bcdd7167c15299f309"
+    }
+   ]
+  },
+  {
+   "name": "tinystr",
+   "version": "0.8.5",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/tinystr/tinystr-0.8.5.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/tinystr-0.8.5/LICENSE",
+     "from": "https://static.crates.io/crates/tinystr/tinystr-0.8.5.crate#tinystr-0.8.5/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "tinyvec",
+   "version": "1.13.3",
+   "licence": "Zlib OR Apache-2.0 OR MIT",
+   "source": "https://static.crates.io/crates/tinyvec/tinyvec-1.13.3.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/tinyvec-1.13.3/LICENSE-APACHE.md",
+     "from": "https://static.crates.io/crates/tinyvec/tinyvec-1.13.3.crate#tinyvec-1.13.3/LICENSE-APACHE.md",
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+     "file": "crates/tinyvec-1.13.3/LICENSE-MIT.md",
+     "from": "https://static.crates.io/crates/tinyvec/tinyvec-1.13.3.crate#tinyvec-1.13.3/LICENSE-MIT.md",
+     "sha256": "fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc"
+    },
+    {
+     "file": "crates/tinyvec-1.13.3/LICENSE-ZLIB.md",
+     "from": "https://static.crates.io/crates/tinyvec/tinyvec-1.13.3.crate#tinyvec-1.13.3/LICENSE-ZLIB.md",
+     "sha256": "84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151"
+    }
+   ]
+  },
+  {
+   "name": "typenum",
+   "version": "1.20.1",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/typenum/typenum-1.20.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/typenum-1.20.1/LICENSE",
+     "from": "https://static.crates.io/crates/typenum/typenum-1.20.1.crate#typenum-1.20.1/LICENSE",
+     "sha256": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a"
+    },
+    {
+     "file": "crates/typenum-1.20.1/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/typenum/typenum-1.20.1.crate#typenum-1.20.1/LICENSE-APACHE",
+     "sha256": "516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406"
+    },
+    {
+     "file": "crates/typenum-1.20.1/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/typenum/typenum-1.20.1.crate#typenum-1.20.1/LICENSE-MIT",
+     "sha256": "a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f"
+    }
+   ]
+  },
+  {
+   "name": "url",
+   "version": "2.5.8",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/url/url-2.5.8.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/url-2.5.8/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/url/url-2.5.8.crate#url-2.5.8/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/url-2.5.8/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/url/url-2.5.8.crate#url-2.5.8/LICENSE-MIT",
+     "sha256": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5"
+    }
+   ]
+  },
+  {
+   "name": "utf8_iter",
+   "version": "1.0.4",
+   "licence": "Apache-2.0 OR MIT",
+   "source": "https://static.crates.io/crates/utf8_iter/utf8_iter-1.0.4.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/utf8_iter-1.0.4/COPYRIGHT",
+     "from": "https://static.crates.io/crates/utf8_iter/utf8_iter-1.0.4.crate#utf8_iter-1.0.4/COPYRIGHT",
+     "sha256": "c30152c94a6d75e021adbc52b3a52470366a46edb917e17deae3259251af244c"
+    },
+    {
+     "file": "crates/utf8_iter-1.0.4/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/utf8_iter/utf8_iter-1.0.4.crate#utf8_iter-1.0.4/LICENSE-APACHE",
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+     "file": "crates/utf8_iter-1.0.4/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/utf8_iter/utf8_iter-1.0.4.crate#utf8_iter-1.0.4/LICENSE-MIT",
+     "sha256": "3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c"
+    }
+   ]
+  },
+  {
+   "name": "web_atoms",
+   "version": "0.2.6",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/web_atoms/web_atoms-0.2.6.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/web_atoms-0.2.6/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/web_atoms/web_atoms-0.2.6.crate#web_atoms-0.2.6/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/web_atoms-0.2.6/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/web_atoms/web_atoms-0.2.6.crate#web_atoms-0.2.6/LICENSE-MIT",
+     "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3"
+    }
+   ]
+  },
+  {
+   "name": "wide",
+   "version": "1.7.1",
+   "licence": "Zlib OR Apache-2.0 OR MIT",
+   "source": "https://static.crates.io/crates/wide/wide-1.7.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/wide-1.7.1/LICENSE-APACHE.txt",
+     "from": "https://static.crates.io/crates/wide/wide-1.7.1.crate#wide-1.7.1/LICENSE-APACHE.txt",
+     "sha256": "d64ac6ba60c7352115244dcfcb46c24f934603dd92e64835beafe7631c485abc"
+    },
+    {
+     "file": "crates/wide-1.7.1/LICENSE-MIT.txt",
+     "from": "https://static.crates.io/crates/wide/wide-1.7.1.crate#wide-1.7.1/LICENSE-MIT.txt",
+     "sha256": "69c62cda6938d510467c134dc0b5c83fb9c8ca847b9cd9d9d2fe9ab427c82100"
+    },
+    {
+     "file": "crates/wide-1.7.1/LICENSE-ZLIB.txt",
+     "from": "https://static.crates.io/crates/wide/wide-1.7.1.crate#wide-1.7.1/LICENSE-ZLIB.txt",
+     "sha256": "3c6921f3dfec0bed0cfa2d632616edd7380a875c8ad76c7b23dc59892259f62c"
+    }
+   ]
+  },
+  {
+   "name": "winapi",
+   "version": "0.3.9",
+   "licence": "MIT/Apache-2.0",
+   "source": "https://static.crates.io/crates/winapi/winapi-0.3.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/winapi-0.3.9/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/winapi/winapi-0.3.9.crate#winapi-0.3.9/LICENSE-APACHE",
+     "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+    },
+    {
+     "file": "crates/winapi-0.3.9/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/winapi/winapi-0.3.9.crate#winapi-0.3.9/LICENSE-MIT",
+     "sha256": "ce7bc3499fee93d5022ef430d5e4201e79a6d9154f3974e42f41349f0569e09b"
+    }
+   ]
+  },
+  {
+   "name": "windows-link",
+   "version": "0.2.1",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/windows-link/windows-link-0.2.1.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/windows-link-0.2.1/license-apache-2.0",
+     "from": "https://static.crates.io/crates/windows-link/windows-link-0.2.1.crate#windows-link-0.2.1/license-apache-2.0",
+     "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+     "file": "crates/windows-link-0.2.1/license-mit",
+     "from": "https://static.crates.io/crates/windows-link/windows-link-0.2.1.crate#windows-link-0.2.1/license-mit",
+     "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    }
+   ]
+  },
+  {
+   "name": "windows-sys",
+   "version": "0.61.2",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/windows-sys/windows-sys-0.61.2.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/windows-sys-0.61.2/license-apache-2.0",
+     "from": "https://static.crates.io/crates/windows-sys/windows-sys-0.61.2.crate#windows-sys-0.61.2/license-apache-2.0",
+     "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+     "file": "crates/windows-sys-0.61.2/license-mit",
+     "from": "https://static.crates.io/crates/windows-sys/windows-sys-0.61.2.crate#windows-sys-0.61.2/license-mit",
+     "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    }
+   ]
+  },
+  {
+   "name": "writeable",
+   "version": "0.6.4",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/writeable/writeable-0.6.4.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/writeable-0.6.4/LICENSE",
+     "from": "https://static.crates.io/crates/writeable/writeable-0.6.4.crate#writeable-0.6.4/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "xml5ever",
+   "version": "0.39.0",
+   "licence": "MIT OR Apache-2.0",
+   "source": "https://static.crates.io/crates/xml5ever/xml5ever-0.39.0.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/xml5ever-0.39.0/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/xml5ever/xml5ever-0.39.0.crate#xml5ever-0.39.0/LICENSE-APACHE",
+     "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+     "file": "crates/xml5ever-0.39.0/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/xml5ever/xml5ever-0.39.0.crate#xml5ever-0.39.0/LICENSE-MIT",
+     "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3"
+    }
+   ]
+  },
+  {
+   "name": "yoke",
+   "version": "0.8.4",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/yoke/yoke-0.8.4.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/yoke-0.8.4/LICENSE",
+     "from": "https://static.crates.io/crates/yoke/yoke-0.8.4.crate#yoke-0.8.4/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "zerofrom",
+   "version": "0.1.8",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/zerofrom/zerofrom-0.1.8.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/zerofrom-0.1.8/LICENSE",
+     "from": "https://static.crates.io/crates/zerofrom/zerofrom-0.1.8.crate#zerofrom-0.1.8/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "zerotrie",
+   "version": "0.2.5",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/zerotrie/zerotrie-0.2.5.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/zerotrie-0.2.5/LICENSE",
+     "from": "https://static.crates.io/crates/zerotrie/zerotrie-0.2.5.crate#zerotrie-0.2.5/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "zerovec",
+   "version": "0.11.9",
+   "licence": "Unicode-3.0",
+   "source": "https://static.crates.io/crates/zerovec/zerovec-0.11.9.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/zerovec-0.11.9/LICENSE",
+     "from": "https://static.crates.io/crates/zerovec/zerovec-0.11.9.crate#zerovec-0.11.9/LICENSE",
+     "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    }
+   ]
+  },
+  {
+   "name": "zune-core",
+   "version": "0.5.3",
+   "licence": "MIT OR Apache-2.0 OR Zlib",
+   "source": "https://static.crates.io/crates/zune-core/zune-core-0.5.3.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/zune-core-0.5.3/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/zune-core/zune-core-0.5.3.crate#zune-core-0.5.3/LICENSE-APACHE",
+     "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+     "file": "crates/zune-core-0.5.3/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/zune-core/zune-core-0.5.3.crate#zune-core-0.5.3/LICENSE-MIT",
+     "sha256": "d30047bca3b516639339a3c279bb84c3483124fb5a9dafe3c75056a85090e745"
+    },
+    {
+     "file": "crates/zune-core-0.5.3/LICENSE-ZLIB",
+     "from": "https://static.crates.io/crates/zune-core/zune-core-0.5.3.crate#zune-core-0.5.3/LICENSE-ZLIB",
+     "sha256": "d201d14804d3bcd3b944147173175e4abfbd838b7c8069b6bd3452496bf13e6c"
+    }
+   ]
+  },
+  {
+   "name": "zune-jpeg",
+   "version": "0.5.15",
+   "licence": "MIT OR Apache-2.0 OR Zlib",
+   "source": "https://static.crates.io/crates/zune-jpeg/zune-jpeg-0.5.15.crate",
+   "linked": "static into librsvg-2-2.dll",
+   "texts": [
+    {
+     "file": "crates/zune-jpeg-0.5.15/LICENSE-APACHE",
+     "from": "https://static.crates.io/crates/zune-jpeg/zune-jpeg-0.5.15.crate#zune-jpeg-0.5.15/LICENSE-APACHE",
+     "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+     "file": "crates/zune-jpeg-0.5.15/LICENSE-MIT",
+     "from": "https://static.crates.io/crates/zune-jpeg/zune-jpeg-0.5.15.crate#zune-jpeg-0.5.15/LICENSE-MIT",
+     "sha256": "d30047bca3b516639339a3c279bb84c3483124fb5a9dafe3c75056a85090e745"
+    },
+    {
+     "file": "crates/zune-jpeg-0.5.15/LICENSE-ZLIB",
+     "from": "https://static.crates.io/crates/zune-jpeg/zune-jpeg-0.5.15.crate#zune-jpeg-0.5.15/LICENSE-ZLIB",
+     "sha256": "d201d14804d3bcd3b944147173175e4abfbd838b7c8069b6bd3452496bf13e6c"
+    }
+   ]
+  }
+ ]
+}

@@ -1,11 +1,13 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: nine commands, the two of the update check (`update`),
-//! the events, and the window's close.
+//! between the two: ten commands (one of them, `show_licences`, from
+//! `licences`), the two of the update check (`update`), the events, and the
+//! window's close.
 
 pub mod app;
 pub mod host;
+pub mod licences;
 pub mod store;
 pub mod update;
 
@@ -19,6 +21,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 
 use crate::app::{App, View};
 use crate::host::SystemHost;
+use crate::licences::SystemOpener;
 use crate::store::{CredentialStore, Keyring};
 use crate::update::Updates;
 
@@ -88,6 +91,19 @@ async fn set_force_software(app: State<'_, App>, on: bool) -> Result<(), String>
 #[tauri::command]
 async fn set_limits(app: State<'_, App>, limits: Limits) -> Result<(), String> {
     app.set_limits(limits)
+}
+
+/// Opens the licences folder beside the app in the file manager; the error is
+/// the word `licences`. The page gives no path: the folder is the resource
+/// directory's. Async, so that the file manager is started off the window's
+/// thread.
+#[tauri::command]
+async fn show_licences(handle: AppHandle) -> Result<(), String> {
+    let resources = handle
+        .path()
+        .resource_dir()
+        .map_err(|_| "licences".to_string())?;
+    licences::show_licences(&resources, &SystemOpener)
 }
 
 #[tauri::command]
@@ -247,6 +263,7 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             set_paused,
             set_force_software,
             set_limits,
+            show_licences,
             clear_cache,
             disconnect,
             quit,
@@ -342,5 +359,19 @@ mod tests {
         );
         assert_eq!(updater["windows"]["installMode"], "passive");
         assert_eq!(updater["requireSignedVersion"], true);
+        // The installer's metadata names the copyright holder and the licence.
+        // The context keeps only some of the bundle's keys (the publisher and
+        // the copyright are left out), so they are read from the file the
+        // bundler reads.
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let bundle = &file["bundle"];
+        assert_eq!(bundle["publisher"], "Owlee Software Ltd");
+        assert_eq!(bundle["copyright"], "Copyright (C) 2026 Owlee Software Ltd");
+        assert_eq!(bundle["license"], "GPL-3.0-or-later");
+        // No licence page: its words ask the user to accept the licence,
+        // which the GPL does not ask; the licence is installed instead.
+        assert!(bundle.get("licenseFile").is_none());
+        assert_eq!(config.bundle.license.as_deref(), Some("GPL-3.0-or-later"));
     }
 }

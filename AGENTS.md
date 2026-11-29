@@ -86,14 +86,27 @@ Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: nine commands (`view`, `connect`, `set_paused`,
-  `set_force_software`, `set_limits`, `clear_cache`, `disconnect`, `quit`,
-  `keep_working`), the update's two
-  (`update_check`, `update_install`, from `src-tauri/src/update.rs`), the
-  events `view` and `close-asked`, and the window's close. Each command has
-  its own permission (`src-tauri/build.rs`); `capabilities/default.json`
-  grants those and the listening to events, nothing else (none of the
-  updater plugin's own commands: the update is asked from the back end).
+  the thin layer: ten commands (`view`, `connect`, `set_paused`,
+  `set_force_software`, `set_limits`, `show_licences`, `clear_cache`,
+  `disconnect`, `quit`, `keep_working`), the update's two
+  (`update_check`, `update_install`, from `src-tauri/src/update.rs`), twelve
+  in all, the events `view` and `close-asked`, and the window's close.
+  Each command has its own permission (`src-tauri/build.rs`);
+  `capabilities/default.json` grants those and the listening to events,
+  nothing else (none of the updater plugin's own commands: the update is
+  asked from the back end).
+- `show_licences` (`src-tauri/src/licences.rs`) opens the installed
+  `licences` folder in the file manager: the resource directory's
+  `licences`, simplified with `dunce` as the tools' path is, never a path
+  from the page (the command takes no argument, so its permission
+  `allow-show-licences` reaches that folder only). It starts
+  `%SystemRoot%\explorer.exe` with the folder as its one argument through
+  `std::process::Command` (no crate or plugin added; `open` on a Mac and
+  `xdg-open` elsewhere, for development), behind the `Opener` trait that
+  its tests replace; Explorer answers 1 even when it opened the folder, so
+  only a failure to start it counts. A folder that is not there, or a file
+  manager that cannot be started, is the error `licences`, and Settings
+  then says "The folder could not be opened." under the button.
 - One copy of the app runs at a time: `tauri-plugin-single-instance` makes a
   second launch bring the first window to the front and end. Behind it,
   `Engine::start` takes an exclusive lock of the system on
@@ -131,6 +144,10 @@ Tests that run no encode take nothing.
   `src/lib/backend.ts` is the only module that imports `@tauri-apps/api`.
 - Every word and sentence is in `src/lib/text.ts`; sizes are in decimal
   units.
+- Settings ends with the version and the app's notices: the copyright line
+  ("Copyright (C) 2026 Owlee Software Ltd"), that it is free software under
+  the GPL, version 3 or later, with no warranty, and where the licences are,
+  with the button "Show licences" (`show_licences`, above).
 - Vitest runs two projects (`vite.config.ts`): `node`, where the screens are
   rendered to text with `svelte/server`, and `dom`, the `*.dom.test.ts`
   files, where a screen is mounted in `jsdom` with Svelte's browser build
@@ -362,27 +379,65 @@ goes however the job ends. A job of a kind the app does not know is still
   files taken from it and where they go under `src-tauri/tools/` (ignored by
   git): `ffmpeg/ffmpeg.exe`, `ffmpeg/ffprobe.exe`, `vips/bin/` whole (the
   programs need the libraries beside them), and `licences/` with each
-  archive's own licence files and `THIRD-PARTY.md`, which says what is
-  bundled, under which licence, and where its source is. The FFmpeg
+  archive's own licence files. The FFmpeg
   builder publishes a `.sha256` file for each package, and the lock's hash
   matches it. libvips publishes no checksum for its Windows archives: the
   lock's hash was compared with the digest GitHub shows for the release
   asset. The libvips archive holds no licence file but libvips's own; its
   libraries and their licences are listed in the build's repository (the
-  table "libvips-web dependencies" of its `README.md` at the release's tag).
-- The installer carries `licences\` beside the app (the resource
-  `licences/` of `tauri.conf.json`, the tools being `tools/ffmpeg/` and
-  `tools/vips/`): `node scripts/licences.mjs` writes it into
-  `src-tauri/licences/` (ignored by git) from the tools' licence files, the
-  typefaces' licences (`typefaces/`) and a generated
-  `THIRD-PARTY-NOTICES.txt` of every crate linked into the Windows app
-  (`cargo metadata --filter-platform x86_64-pc-windows-msvc`, normal
-  dependencies, no procedural macros) and every npm package the page
-  bundles (the dependencies of `package.json` with theirs, and the packages
-  of the client build's modules, which the plugin in `vite.config.ts` writes
-  to `target/front-end-packages.json`). It runs in `beforeBuildCommand`,
-  after `bun run build`, so `bun run tauri build` and both workflows run it;
-  it needs the tools fetched first.
+  table "libvips-web dependencies" of its `README.md` at the release's tag),
+  and, with those it leaves out and their texts, in `third-party/libvips/`.
+- The installer carries `licences\` beside the app (the resource `licences/`
+  of `tauri.conf.json`, the tools being `tools/ffmpeg/` and `tools/vips/`):
+  `node scripts/licences.mjs` writes it into `src-tauri/licences/` (ignored by
+  git). It holds the app's `LICENSE` and `LICENSE-EXCEPTION.md` (the
+  additional permission, under the GPL's section 7, to link Microsoft's Edge
+  WebView2 Loader, which `webview2-com-sys` links into the Windows app, whose
+  source code Microsoft does not publish and which is not part of Windows;
+  Owlee Software Ltd grants it as the copyright holder, and the README names
+  it beside the licence) and `THIRD-PARTY.md` (what is bundled, under which
+  licence, and where its source is), all three copied from the top of the
+  repository so that a build never installs a stale one; the tools' licence
+  files; for each build, `ffmpeg/` and `libvips/`, `libraries/<name>/...` with
+  the licence texts of every library built into it
+  (`libvips/libraries/crates/...` for the 127 crates inside `librsvg-2-2.dll`)
+  and a generated `LIBRARIES.txt` (each library's version, licence, how it is
+  linked, its source at that version, a note and its texts; plain text, lines
+  of at most 100 characters but an address); the typefaces' licences
+  (`typefaces/`); and a generated `THIRD-PARTY-NOTICES.txt` (whose header
+  names the copyright holder, the licence, the exception, `THIRD-PARTY.md`,
+  the builds' folders and `typefaces/`) of every crate linked into the Windows
+  app (`cargo metadata --filter-platform x86_64-pc-windows-msvc`, normal
+  dependencies, no procedural macros), every npm package the page bundles (the
+  dependencies of `package.json` with theirs, and the packages of the client
+  build's modules, which the plugin in `vite.config.ts` writes to
+  `target/front-end-packages.json`) and the Rust standard library. It runs in
+  `beforeBuildCommand`, after `bun run build`, so `bun run tauri build` and
+  both workflows run it; it needs the tools fetched first. The same input
+  gives the same bytes (sorted, no dates). About 440 files and 6 MB; the
+  longest path, from the folder, is 92 characters.
+- The libraries' lists and texts are kept in `third-party/`, byte for byte
+  (`.gitattributes`: `-text`): `ffmpeg/libraries.json` and
+  `libvips/libraries.json` (with `crates`), each `texts` entry naming its file
+  under `texts/`, where it was taken from and its SHA-256, and
+  `app/extra.json` with `app/texts/`: licence files in a crate's subfolders,
+  the texts of crates that ship none (with `webview2-com-sys`, Microsoft's
+  `LICENSE.txt` and `NOTICE.txt` of `Microsoft.Web.WebView2` 1.0.3800.47,
+  whose `WebView2LoaderStatic.lib` is, byte for byte, the crate's; a new
+  `webview2-com-sys` needs the SDK version its `update-bindings` names,
+  checked the same way), tailwindcss (its CSS is in the page; the plugin
+  records only JavaScript) and the Rust standard library of
+  `rust-toolchain.toml`. The `note`, `licence` and list fields are written for
+  the person who reads `LIBRARIES.txt`: impersonal, a fact or a plain "not
+  known"; a text, its `sha256` and its `from` are never edited. A test checks
+  that `LIBRARIES.txt` holds no working notes ("my reading", "HEAD request"
+  and the like) and that `THIRD-PARTY.md` states the credits FreeType and the
+  IJG (mozjpeg) ask for. A test checks every text against its SHA-256, and the
+  script checks them again as it copies. The script stops, naming it, at a
+  crate or npm package with no licence expression or no licence text from any
+  of these, at a library of a build with none, and at an entry of `extra.json`
+  for a crate or package the app does not have at that version, or a standard
+  library of another toolchain.
 - `node scripts/fetch-tools.mjs` downloads each archive to a temporary
   directory and refuses it, naming it, when its SHA-256 is not the lock's;
   only when all match does it unpack the listed files (an entry with `..`,
@@ -399,13 +454,17 @@ goes however the job ends. A job of a kind the app does not know is still
   `hevc_nvenc`, `h264_qsv`, `hevc_qsv`, `h264_amf` and `hevc_amf`, and
   `ffprobe -version` and `vips --version` must answer. Its parsing is tested on a Mac
   (`scripts/check-tools.test.ts`); the real runs are the workflows'.
-- To move to a newer release of a tool: change its entry in
-  `tools.lock.json` (version, address, the SHA-256 worked out from the
-  downloaded file and compared with the publisher's own where there is one,
-  the paths inside the archive, listed with `unzip -l`), update
-  `THIRD-PARTY.md`, run `node scripts/fetch-tools.mjs`, and open a pull
-  request: the `check` workflow runs `check-tools.mjs` and the tests against
-  the bundled libvips and FFmpeg on Windows.
+- To move to a newer release of a tool: change its entry in `tools.lock.json`
+  (version, address, the SHA-256 worked out from the downloaded file and
+  compared with the publisher's own where there is one, the paths inside the
+  archive, listed with `unzip -l`), update `THIRD-PARTY.md`, and change the
+  build's list and texts in `third-party/` with it: every library of the new
+  build, its version, licence, how it is linked, its source at that version
+  and its texts with their SHA-256 (a new Rust toolchain or a moved crate
+  changes `app/extra.json` the same way; the script refuses an entry left
+  behind). Run `node scripts/fetch-tools.mjs`, and open a pull request: the
+  `check` workflow runs `check-tools.mjs` and the tests against the bundled
+  libvips and FFmpeg on Windows.
 - The tools are run with no console window on Windows
   (`CREATE_NO_WINDOW` in `crates/engine/src/tools.rs`).
 
@@ -450,7 +509,10 @@ goes however the job ends. A job of a kind the app does not know is still
   three run even when a step before them failed, so one run shows both).
   `installer`: the NSIS installer built as the release builds it, but with
   `bundle.createUpdaterArtifacts` set to false on the command line (no
-  signing key, so the placeholder key does not matter), uploaded as the
+  signing key, so the placeholder key does not matter), installed silently
+  on the runner (`/S` and `/D=`, which starts no app) to list the installed
+  `licences` folder's top two levels and fail when a file it must hold is
+  missing, uploaded as the
   workflow artifact `installer`, kept 7 days. To install a pull request's
   build: `gh run download <run id> --repo owleesoftware/lk-transcoder
   --name installer`, then run the `-setup.exe` it holds. And
@@ -478,6 +540,19 @@ goes however the job ends. A job of a kind the app does not know is still
   it until a higher one is out.
 - The installer is not code-signed: Windows SmartScreen asks once
   ("Run anyway").
+- The installer's metadata (`bundle` in `tauri.conf.json`): `publisher` "Owlee
+  Software Ltd" (NSIS's manufacturer: the uninstall entry's publisher and the
+  registry key `Software\Owlee Software Ltd\Lightkeeper Transcoder`, which
+  keeps the install folder for the next installer), `copyright` (the
+  installer's branding text and its file's `LegalCopyright`) and `license`.
+  There is no `licenseFile`, so the installer shows no licence page: that
+  page's words ask the user to accept the licence, which the GPL does not ask;
+  the licence is installed in `licences\` and Settings says where. The context
+  compiled into the app keeps neither `publisher` nor `copyright` (tauri-utils
+  writes `None` for them), so `builder_builds_its_context` reads the three
+  from the file and checks that `licenseFile` is absent. The workspace's
+  `Cargo.toml` (`authors`, inherited by both crates) and `package.json`
+  (`author`) name Owlee Software Ltd too.
 
 ## End-to-end test
 

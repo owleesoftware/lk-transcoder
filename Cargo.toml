@@ -4,6 +4,9 @@ members = ["crates/engine", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
+authors = ["Owlee Software Ltd"]
 edition = "2024"
+# With the additional permission of LICENSE-EXCEPTION.md (linking Microsoft's
+# Edge WebView2 Loader).
 license = "GPL-3.0-or-later"
 rust-version = "1.100"

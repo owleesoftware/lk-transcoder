@@ -19,6 +19,7 @@ fn main() {
         "set_paused",
         "set_force_software",
         "set_limits",
+        "show_licences",
         "clear_cache",
         "disconnect",
         "quit",

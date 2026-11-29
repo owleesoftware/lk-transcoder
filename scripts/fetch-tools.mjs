@@ -12,7 +12,6 @@
 
 import { createHash } from 'node:crypto';
 import {
-	copyFileSync,
 	createWriteStream,
 	existsSync,
 	mkdirSync,
@@ -89,11 +88,6 @@ function readLock(file) {
 			if (!isInside(from) || !isInside(to) || from.endsWith('/') !== to.endsWith('/')) {
 				throw new Refusal(`The lock maps ${from} of ${archive.name} to ${to}, which is not a path inside the tools.`);
 			}
-		}
-	}
-	for (const [from, to] of Object.entries(lock.copies ?? {})) {
-		if (!isInside(from) || !isInside(to)) {
-			throw new Refusal(`The lock copies ${from} to ${to}, which is not a path inside the tools.`);
 		}
 	}
 	return { lock, hash: createHash('sha256').update(text).digest('hex') };
@@ -215,7 +209,6 @@ function unpack(file, archive, dir) {
 async function main() {
 	const { lock: lockFile, out } = options(process.argv.slice(2));
 	const { lock, hash } = readLock(lockFile);
-	const base = dirname(lockFile);
 
 	if (inPlace(out, hash)) {
 		console.log(`The tools are in place in ${relative(process.cwd(), out) || '.'}.`);
@@ -248,14 +241,6 @@ async function main() {
 			rmSync(next, { recursive: true, force: true });
 		}
 		console.log(`The tools are in ${relative(process.cwd(), out) || '.'}.`);
-	}
-
-	// The repository's own files (what is bundled, and where its source is) are
-	// copied every run: they change without the archives changing.
-	for (const [from, to] of Object.entries(lock.copies ?? {})) {
-		const target = resolve(out, to);
-		mkdirSync(dirname(target), { recursive: true });
-		copyFileSync(resolve(base, from), target);
 	}
 }
 

@@ -106,6 +106,8 @@ export interface Backend {
 	setForceSoftware(on: boolean): Promise<boolean>;
 	/** Whether the five limits were saved. */
 	setLimits(limits: Limits): Promise<boolean>;
+	/** Whether the licences folder beside the app was opened in the file manager. */
+	showLicences(): Promise<boolean>;
 	clearCache(): Promise<number>;
 	disconnect(): Promise<void>;
 	quit(): Promise<void>;
@@ -137,6 +139,8 @@ export class AppState {
 	forceSoftwareFailed = $state(false);
 	/** The state the switch was set to, shown until the view says it. */
 	#forceSoftware = $state<boolean | null>(null);
+	/** The licences folder could not be opened, the last time it was asked for. */
+	licencesFailed = $state(false);
 	/** The last change of the limits could not be saved. */
 	limitsFailed = $state(false);
 	/** The limits last set, shown until the view says them. */
@@ -273,6 +277,16 @@ export class AppState {
 		} else if (this.status && sameLimits(allLimits(this.status.limits), this.#limits)) {
 			this.#limits = null;
 		}
+	}
+
+	/** The sentence under "Show licences". */
+	get licencesMessage(): string {
+		return this.licencesFailed ? text.settings.licencesFailed : '';
+	}
+
+	/** Opens the licences folder; one that cannot be opened is said. */
+	async showLicences() {
+		this.licencesFailed = !(await this.#backend.showLicences());
 	}
 
 	/** The sentence under the update's button. */

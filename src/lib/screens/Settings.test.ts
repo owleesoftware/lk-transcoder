@@ -263,3 +263,54 @@ describe('settings_screen_limits', () => {
 		expect(await backend.setLimits(limits)).toBe(false);
 	});
 });
+
+describe('settings_screen_licences', () => {
+	/** A back end whose `showLicences` answers `opened`, and counts its calls. */
+	function opener(opened: boolean) {
+		const calls: number[] = [];
+		const backend = {
+			showLicences: async () => {
+				calls.push(1);
+				return opened;
+			}
+		} as Backend;
+		return { backend, calls };
+	}
+
+	test('the copyright, the licence and no warranty are said, with a button to the licences', () => {
+		const body = page(appWith(opener(true).backend, status));
+		expect(body).toContain(
+			'Copyright (C) 2026 Owlee Software Ltd. This app is free software: you may share and change it under the GNU General Public License, version 3 or later. It comes with no warranty. The licence, and those of FFmpeg, libvips and the other parts it includes, are in the licences folder.'
+		);
+		const button = body.match(/<button[^>]*>[^<]*Show licences[^<]*<\/button>/);
+		expect(button, 'the button is rendered').not.toBeNull();
+		expect(body).not.toContain('The folder could not be opened.');
+	});
+
+	test('the button opens the folder; a folder that cannot be opened is said', async () => {
+		const shown = opener(true);
+		const app = appWith(shown.backend, status);
+		await app.showLicences();
+		expect(shown.calls).toEqual([1]);
+		expect(app.licencesMessage).toBe('');
+
+		let opens = false;
+		const other = appWith({ showLicences: async () => opens } as Backend, status);
+		await other.showLicences();
+		expect(other.licencesMessage).toBe('The folder could not be opened.');
+		expect(page(other)).toContain('The folder could not be opened.');
+		// A later try that opens it takes the sentence away.
+		opens = true;
+		await other.showLicences();
+		expect(other.licencesMessage).toBe('');
+	});
+
+	test('show_licences is called with nothing from the page', async () => {
+		const { backend } = await import('$lib/backend');
+		invoke.mockResolvedValueOnce(null);
+		expect(await backend.showLicences()).toBe(true);
+		expect(invoke).toHaveBeenLastCalledWith('show_licences');
+		invoke.mockRejectedValueOnce('licences');
+		expect(await backend.showLicences()).toBe(false);
+	});
+});
