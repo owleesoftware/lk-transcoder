@@ -1,6 +1,6 @@
 import { render } from 'svelte/server';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { AppState, type Backend, type Status, type View } from '$lib/app.svelte';
+import { AppState, type Backend, type Limits, type Status, type View } from '$lib/app.svelte';
 import Settings from './Settings.svelte';
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -18,19 +18,39 @@ const status: Status = {
 	gpu: null,
 	lookingForGpu: false,
 	gpuGivenUp: false,
-	forceSoftware: false
+	forceSoftware: false,
+	limits: {}
 };
 
-/** A back end whose `setForceSoftware` answers `saved`, and records each call. */
+/** A back end whose saves answer `saved`, and records each call. */
 function fake(saved: boolean) {
 	const calls: boolean[] = [];
+	const limits: Limits[] = [];
 	const backend = {
 		setForceSoftware: async (on: boolean) => {
 			calls.push(on);
 			return saved;
+		},
+		setLimits: async (set: Limits) => {
+			limits.push(set);
+			return saved;
 		}
 	} as Backend;
-	return { backend, calls };
+	return { backend, calls, limits };
+}
+
+const LABELS = [
+	'Largest picture (megapixels)',
+	'Longest a picture may take (minutes)',
+	'Longest a video may take (hours)',
+	'End an encode that makes no progress for (minutes)',
+	'Stop using the GPU after this many failures in a row'
+];
+
+/** Each number field of Limits, with its label and its line under it. */
+function limitFields(body: string) {
+	const inputs = [...body.matchAll(/<input[^>]*>/g)].map((m) => m[0]);
+	return inputs.filter((i) => i.includes('type="number"'));
 }
 
 /** The app showing a view of work with this status. */
@@ -78,10 +98,17 @@ describe('settings_screen_words', () => {
 		expect(body).not.toContain('found on this PC');
 	});
 
-	test('a GPU that failed three times in a row', () => {
-		const body = page(appWith(fake(true).backend, { ...status, gpu: 'QSV', gpuGivenUp: true }));
+	test('a GPU that failed the number of times set, in a row', () => {
+		const body = page(
+			appWith(fake(true).backend, {
+				...status,
+				gpu: 'QSV',
+				gpuGivenUp: true,
+				limits: { gpuFailures: 5 }
+			})
+		);
 		expect(body).toContain(
-			'QSV found on this PC, but it failed three times in a row. Videos are encoded in software until the app is started again.'
+			'QSV found on this PC, but it failed 5 times in a row. Videos are encoded in software until the app is started again.'
 		);
 		expect(body).not.toContain('No GPU encoder found.');
 	});
@@ -125,5 +152,105 @@ describe('settings_screen_words', () => {
 		const body = page(app);
 		expect(theSwitch(body)).toContain('aria-checked="false"');
 		expect(body).toContain('The setting could not be saved. Try again.');
+	});
+});
+
+describe('settings_screen_limits', () => {
+	test('five fields under the encoder, above the cache, with their labels and the hint', () => {
+		const body = page(appWith(fake(true).backend, status));
+		expect(body).toContain('Limits');
+		expect(body).toContain('Leave a field empty for no limit. A change applies from the next job.');
+		const at = (words: string) => body.indexOf(words);
+		expect(at('Video encoder')).toBeLessThan(at('>Limits<'));
+		expect(at('>Limits<')).toBeLessThan(at('Downloaded originals'));
+		const fields = limitFields(body);
+		expect(fields).toHaveLength(5);
+		LABELS.forEach((label, n) => {
+			const id = fields[n].match(/id="([^"]+)"/)![1];
+			expect(body).toContain(`<label for="${id}" class="block text-base font-bold">${label}</label>`);
+			expect(fields[n]).toContain('inputmode="numeric"');
+			// The line under it is in the page, empty, before anything is said.
+			const described = fields[n].match(/aria-describedby="([^"]+)"/)![1].split(' ');
+			const line = new RegExp(`<p id="${id}-error"[^>]*role="alert"[^>]*>\\s*</p>`);
+			expect(described).toContain(`${id}-error`);
+			expect(body).toMatch(line);
+		});
+	});
+
+	test('an empty field says "No limit"', () => {
+		const fields = limitFields(page(appWith(fake(true).backend, status)));
+		for (const field of fields) {
+			expect(field).toContain('placeholder="No limit"');
+			expect(field).toContain('value=""');
+		}
+		const set = limitFields(page(appWith(fake(true).backend, { ...status, limits: { videoHours: 12 } })));
+		expect(set[2]).toContain('value="12"');
+		expect(set[0]).toContain('value=""');
+	});
+
+	test('a bad entry puts the field back, says why, and saves nothing', async () => {
+		for (const bad of ['0', '-3', '2.5', '1e3', 'twelve', '1000001']) {
+			const f = fake(true);
+			const app = appWith(f.backend, { ...status, limits: { maxMegapixels: 50 } });
+			app.editLimit('maxMegapixels', bad);
+			await app.commitLimit('maxMegapixels');
+			expect(f.limits, bad).toEqual([]);
+			expect(app.limitText('maxMegapixels')).toBe('50');
+			expect(app.limitMessage('maxMegapixels')).toBe('Enter a whole number, or leave it empty.');
+			const body = page(app);
+			expect(limitFields(body)[0]).toContain('value="50"');
+			expect(limitFields(body)[0]).toContain('aria-invalid="true"');
+			expect(body).toContain('Enter a whole number, or leave it empty.');
+			// The other fields say nothing.
+			expect(app.limitMessage('videoHours')).toBe('');
+		}
+	});
+
+	test('a whole number is saved with the other four, and emptying a field is no limit', async () => {
+		const f = fake(true);
+		const app = appWith(f.backend, { ...status, limits: { quietMinutes: 10 } });
+		app.editLimit('maxMegapixels', ' 1000000 ');
+		await app.commitLimit('maxMegapixels');
+		expect(f.limits).toEqual([
+			{ maxMegapixels: 1_000_000, imageMinutes: null, videoHours: null, quietMinutes: 10, gpuFailures: null }
+		]);
+		expect(app.limitText('maxMegapixels')).toBe('1000000');
+		expect(app.limitMessage('maxMegapixels')).toBe('');
+		app.editLimit('quietMinutes', '');
+		await app.commitLimit('quietMinutes');
+		expect(f.limits[1]).toEqual({
+			maxMegapixels: 1_000_000,
+			imageMinutes: null,
+			videoHours: null,
+			quietMinutes: null,
+			gpuFailures: null
+		});
+		// The same value again is not sent again.
+		app.editLimit('quietMinutes', '');
+		await app.commitLimit('quietMinutes');
+		expect(f.limits).toHaveLength(2);
+	});
+
+	test('a save that fails is said, and the fields go back', async () => {
+		const f = fake(false);
+		const app = appWith(f.backend, { ...status, limits: { imageMinutes: 10 } });
+		app.editLimit('imageMinutes', '20');
+		await app.commitLimit('imageMinutes');
+		expect(f.limits).toHaveLength(1);
+		expect(app.limitText('imageMinutes')).toBe('10');
+		expect(app.limitsMessage).toBe('The setting could not be saved. Try again.');
+		const body = page(app);
+		expect(body).toContain('The setting could not be saved. Try again.');
+		expect(limitFields(body)[1]).toContain('value="10"');
+	});
+
+	test('set_limits takes all five', async () => {
+		const { backend } = await import('$lib/backend');
+		const limits = { maxMegapixels: 1, imageMinutes: null, videoHours: 2, quietMinutes: null, gpuFailures: 3 };
+		invoke.mockResolvedValueOnce(null);
+		expect(await backend.setLimits(limits)).toBe(true);
+		expect(invoke).toHaveBeenLastCalledWith('set_limits', { limits });
+		invoke.mockRejectedValueOnce('settings');
+		expect(await backend.setLimits(limits)).toBe(false);
 	});
 });

@@ -15,7 +15,7 @@ use engine::api::{ApiError, Credentials, pair};
 use engine::code::{CodeError, parse_code};
 use engine::engine::{Config, Connection, Engine, GpuSearch, Handle, Status, Tuning};
 use engine::host::Host;
-use engine::settings;
+use engine::settings::{self, Limits};
 use engine::tools::Tools;
 use serde::Serialize;
 use tokio::sync::watch;
@@ -185,6 +185,24 @@ impl App {
         settings::save(&self.inner.data_dir, &kept).map_err(|_| "settings".to_owned())?;
         if let Some(running) = running.as_ref() {
             running.handle.set_force_software(on);
+        }
+        Ok(())
+    }
+
+    /// Keeps the five limits of this device in `settings.json` and gives them
+    /// to the engine, for the jobs that start from now on. The error is a
+    /// word: `limits` (a value outside 1 to 1,000,000) or `settings` (it was
+    /// not saved); either way nothing changed.
+    pub fn set_limits(&self, limits: Limits) -> Result<(), String> {
+        if !limits.valid() {
+            return Err("limits".to_owned());
+        }
+        let running = self.inner.running();
+        let mut kept = settings::load(&self.inner.data_dir);
+        kept.limits = limits;
+        settings::save(&self.inner.data_dir, &kept).map_err(|_| "settings".to_owned())?;
+        if let Some(running) = running.as_ref() {
+            running.handle.set_limits(limits);
         }
         Ok(())
     }

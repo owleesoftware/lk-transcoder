@@ -26,6 +26,41 @@ export interface Finished {
 	at: string;
 }
 
+/** The five limits of the device, in the order the screen shows them. */
+export const LIMIT_KEYS = [
+	'maxMegapixels',
+	'imageMinutes',
+	'videoHours',
+	'quietMinutes',
+	'gpuFailures'
+] as const;
+export type LimitKey = (typeof LIMIT_KEYS)[number];
+/** Each limit, `null` for no limit: what `set_limits` takes. */
+export type Limits = Record<LimitKey, number | null>;
+/** The largest value of a limit; the smallest is 1. */
+export const MAX_LIMIT = 1_000_000;
+
+/** Every limit, absent ones as `null`. */
+function allLimits(kept: Partial<Limits> | undefined): Limits {
+	return Object.fromEntries(LIMIT_KEYS.map((key) => [key, kept?.[key] ?? null])) as Limits;
+}
+
+function sameLimits(a: Limits, b: Limits | null): boolean {
+	return b !== null && LIMIT_KEYS.every((key) => a[key] === b[key]);
+}
+
+/**
+ * What a field of Limits holds: `null` when empty, the number when it is a
+ * whole number from 1 to 1,000,000, else `undefined`.
+ */
+export function parseLimit(typed: string): number | null | undefined {
+	const trimmed = typed.trim();
+	if (trimmed === '') return null;
+	if (!/^[0-9]+$/.test(trimmed)) return undefined;
+	const n = Number(trimmed);
+	return n >= 1 && n <= MAX_LIMIT ? n : undefined;
+}
+
 /** The engine's status, as it sends it. */
 export interface Status {
 	name: string | null;
@@ -41,10 +76,12 @@ export interface Status {
 	gpu: string | null;
 	/** The GPU is still looked for: `gpu` says nothing yet. */
 	lookingForGpu: boolean;
-	/** The GPU failed three encodes in a row: videos are made in software until the app starts again. */
+	/** The GPU failed `limits.gpuFailures` encodes in a row: videos are made in software until the app starts again. */
 	gpuGivenUp: boolean;
 	/** The switch "Always encode in software". */
 	forceSoftware: boolean;
+	/** The limits of the device; one that is absent is no limit. */
+	limits: Partial<Limits>;
 }
 
 export interface View {
@@ -67,6 +104,8 @@ export interface Backend {
 	setPaused(paused: boolean): Promise<void>;
 	/** Whether the switch was saved. */
 	setForceSoftware(on: boolean): Promise<boolean>;
+	/** Whether the five limits were saved. */
+	setLimits(limits: Limits): Promise<boolean>;
 	clearCache(): Promise<number>;
 	disconnect(): Promise<void>;
 	quit(): Promise<void>;
@@ -98,6 +137,14 @@ export class AppState {
 	forceSoftwareFailed = $state(false);
 	/** The state the switch was set to, shown until the view says it. */
 	#forceSoftware = $state<boolean | null>(null);
+	/** The last change of the limits could not be saved. */
+	limitsFailed = $state(false);
+	/** The limits last set, shown until the view says them. */
+	#limits = $state<Limits | null>(null);
+	/** What is typed in a field of Limits and not yet saved. */
+	#limitDrafts = $state<Partial<Record<LimitKey, string>>>({});
+	/** The fields whose last entry was not a whole number from 1 to 1,000,000. */
+	#limitErrors = $state<Partial<Record<LimitKey, boolean>>>({});
 
 	#backend: Backend;
 	#heard = false;
@@ -142,6 +189,7 @@ export class AppState {
 			this.connectError = null;
 		}
 		if (view.status?.forceSoftware === this.#forceSoftware) this.#forceSoftware = null;
+		if (view.status && sameLimits(allLimits(view.status.limits), this.#limits)) this.#limits = null;
 		this.view = view;
 	}
 
@@ -176,6 +224,55 @@ export class AppState {
 	/** The sentence under the software switch. */
 	get forceSoftwareMessage(): string {
 		return this.forceSoftwareFailed ? text.settings.softwareFailed : '';
+	}
+
+	/** What the limits are, as the fields show them when nothing is typed. */
+	get limits(): Limits {
+		return this.#limits ?? allLimits(this.status?.limits);
+	}
+
+	/** What a field of Limits shows: what is typed, else the limit, else nothing. */
+	limitText(key: LimitKey): string {
+		return this.#limitDrafts[key] ?? String(this.limits[key] ?? '');
+	}
+
+	/** The sentence under a field of Limits. */
+	limitMessage(key: LimitKey): string {
+		return this.#limitErrors[key] ? text.settings.badLimit : '';
+	}
+
+	/** The sentence under Limits when a change could not be saved. */
+	get limitsMessage(): string {
+		return this.limitsFailed ? text.settings.softwareFailed : '';
+	}
+
+	editLimit(key: LimitKey, typed: string) {
+		this.#limitDrafts[key] = typed;
+	}
+
+	/**
+	 * Saves what is typed in a field (when it loses focus, or on Enter), with
+	 * the other four. What is not a whole number from 1 to 1,000,000 puts the
+	 * field back and says so; a save that fails puts every field back.
+	 */
+	async commitLimit(key: LimitKey) {
+		const typed = this.#limitDrafts[key];
+		if (typed === undefined) return;
+		delete this.#limitDrafts[key];
+		const value = parseLimit(typed);
+		this.#limitErrors[key] = value === undefined;
+		if (value === undefined || value === this.limits[key]) return;
+		const next = { ...this.limits, [key]: value };
+		this.#limits = next;
+		this.limitsFailed = false;
+		const saved = await this.#backend.setLimits(next);
+		if (!saved) {
+			this.#limits = null;
+			this.#limitDrafts = {};
+			this.limitsFailed = true;
+		} else if (this.status && sameLimits(allLimits(this.status.limits), this.#limits)) {
+			this.#limits = null;
+		}
 	}
 
 	/** The sentence under the update's button. */

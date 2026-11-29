@@ -18,6 +18,7 @@ fn main() {
         "connect",
         "set_paused",
         "set_force_software",
+        "set_limits",
         "clear_cache",
         "disconnect",
         "quit",

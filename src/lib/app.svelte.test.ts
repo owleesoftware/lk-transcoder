@@ -13,7 +13,8 @@ const status: Status = {
 	gpu: null,
 	lookingForGpu: false,
 	gpuGivenUp: false,
-	forceSoftware: false
+	forceSoftware: false,
+	limits: {}
 };
 
 const connectView: View = { screen: 'connect', status: null, version: '0.1.0', notice: null };
@@ -49,6 +50,10 @@ function fake(
 		},
 		setForceSoftware: async (on) => {
 			calls.push(`setForceSoftware ${on}`);
+			return true;
+		},
+		setLimits: async () => {
+			calls.push('setLimits');
 			return true;
 		},
 		clearCache: async () => {

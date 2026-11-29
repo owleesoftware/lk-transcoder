@@ -28,6 +28,14 @@ export const backend: Backend = {
 			return false;
 		}
 	},
+	setLimits: async (limits) => {
+		try {
+			await invoke('set_limits', { limits });
+			return true;
+		} catch {
+			return false;
+		}
+	},
 	clearCache: () => invoke<number>('clear_cache'),
 	disconnect: () => invoke('disconnect'),
 	quit: () => invoke('quit'),

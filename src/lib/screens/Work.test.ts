@@ -29,7 +29,8 @@ const status: Status = {
 	gpu: 'NVENC',
 	lookingForGpu: false,
 	gpuGivenUp: false,
-	forceSoftware: false
+	forceSoftware: false,
+	limits: {}
 };
 
 function page(shown: Status): string {

@@ -86,8 +86,8 @@ Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: eight commands (`view`, `connect`, `set_paused`,
-  `set_force_software`, `clear_cache`, `disconnect`, `quit`,
+  the thin layer: nine commands (`view`, `connect`, `set_paused`,
+  `set_force_software`, `set_limits`, `clear_cache`, `disconnect`, `quit`,
   `keep_working`), the update's two
   (`update_check`, `update_install`, from `src-tauri/src/update.rs`), the
   events `view` and `close-asked`, and the window's close. Each command has
@@ -252,7 +252,9 @@ goes however the job ends. A job of a kind the app does not know is still
   20 seconds (`TRIAL_LIMIT`); a stop ends the search at once. The one found
   is shown in Settings and said in each check-in. The switch "Always encode
   in software" (`settings.json` in the data directory) is the app's, never
-  the recipe's, and a job reads it once, as it starts. Its arguments: NVENC
+  the recipe's, and a job reads it once, as it starts. The trial's 20
+  seconds are the only time limit built into the app: it runs once and
+  holds no job (see "Limits" below). Its arguments: NVENC
   `-preset p5 -rc vbr -cq <n> -b:v 0` with `yuv420p`, Quick Sync `-preset
   medium -global_quality <n>` with `nv12`, AMF `-quality quality -rc cqp
   -qp_i <n> -qp_p <n>`, plus `-qp_b <n>` for H.264 only (FFmpeg 9.1's
@@ -275,15 +277,16 @@ goes however the job ends. A job of a kind the app does not know is still
   and no tool runs (`room_to_encode` in `job.rs`: the download's check
   leaves that much only when it ran, and a cached original skips it).
 - **The retry.** A GPU encode whose tool fails, whose result fails the check,
-  that runs past the 12-hour `ENCODE_LIMIT`, or whose progress does not move
-  for 10 minutes (`QUIET_LIMIT`: a driver that hangs) has its file removed
-  and is made once more in software, with limits of its own; its progress
-  starts from 0 again (the job's percent, which only rises, holds until the
+  that runs past the device's `videoHours`, or whose progress does not move
+  for its `quietMinutes` (a driver that hangs), when those are set, has its
+  file removed and is made once more in software, under the same limits;
+  its progress starts from 0 again (the job's percent, which only rises, holds until the
   second run passes it). A second failure is the software run's: the tool's
   first error line, or what the check found. A cancel is never tried again,
   nor a full disk. Only `work/out.mp4` is written, and left only on success.
 - **The watchdog.** An encode, on the GPU or in software, whose `-progress`
-  shows no `out_time_us` past the last one for `QUIET_LIMIT` is ended as
+  shows no `out_time_us` past the last one for the device's `quietMinutes`,
+  when it is set, is ended as
   `encoder_error` "The tool stopped answering" (`run_lines` in `tools.rs`,
   given what counts as a moving line). FFmpeg 9.1 writes a block of
   progress every half second even while it is stuck (`out_time_us=N/A`, or
@@ -294,13 +297,36 @@ goes however the job ends. A job of a kind the app does not know is still
   the status's `recent` entry carries `encoder` ("NVENC", "QSV", "AMF" or
   "software"; absent for an image), and Work's "Last results" shows "Done
   (NVENC)" or "Done (software)". Each GPU run is counted
-  (`Encoders::gpu_ended`): after three GPU encodes in a row that each had
-  to be made again in software (`GPU_FAILURES`), no job uses the GPU until
-  the app is started again; a GPU encode that succeeds starts the count
-  again. The status says so (`gpuGivenUp`, beside `gpu`), and Settings'
-  encoder line becomes "<name> found on this PC, but it failed three times
-  in a row. Videos are encoded in software until the app is started
-  again."; `gpuEncoder` in the check-in still names what was found.
+  (`Encoders::gpu_ended`): when the device's `gpuFailures` is set, after
+  that many GPU encodes in a row that each had to be made again in software,
+  no job uses the GPU until the app is started again (or the count is
+  raised); a GPU encode that succeeds starts the count again. Without it the
+  GPU is never given up. The status says so (`gpuGivenUp`, beside `gpu`),
+  and Settings' encoder line becomes "<name> found on this PC, but it failed
+  <n> times in a row. Videos are encoded in software until the app is
+  started again."; `gpuEncoder` in the check-in still names what was found.
+- **Limits.** None is built into the app but the GPU trial's 20 seconds.
+  Five are settings of the device, in `settings.json` beside
+  `forceSoftware`, each a whole number from 1 to 1,000,000 or absent for no
+  limit, which is what a fresh install has: `maxMegapixels` (a picture of
+  more megapixels, as stored, is refused before it is decoded, "The picture
+  is too large (<width> by <height>)", `unsupported_input`: a 69-byte PNG can
+  claim 65535 by 65535), `imageMinutes` (each run of an image tool, the
+  header reads too: "The tool took too long", `encoder_error`),
+  `videoHours` (each video encode, the GPU's and the software's, and each
+  probe), `quietMinutes` (the watchdog) and `gpuFailures` (above). Reading
+  the file takes each key on its own: 0, a negative number, a fraction,
+  more than 1,000,000 or anything that is not a number is no limit, and the
+  file is left as it is; saving writes the whole file to
+  `settings.json.new` and renames it over. Settings shows them under
+  "Limits" (one command, `set_limits`, takes all five; a value is saved when
+  its field loses focus or on Enter), and the status carries them
+  (`limits`, a key absent for no limit). A job reads them once, as it
+  starts (`JobContext::limits`, a `JobLimits` of `Option<Duration>`s and
+  the pixel count, beside `Encoders::for_a_job()`), so a change applies
+  from the next job; a limit that is unset adds no timer at all.
+  `make_image` and `make_video` take a `JobLimits`, so tests set fractions
+  of a second; `JobLimits::NONE` is no limit.
 - The GPU arguments were checked against FFmpeg's source and as lists in the
   tests; no machine of the tests has such a GPU (the Mac's FFmpeg has none
   of the three encoders, the Windows runner's has them and no hardware), so
@@ -484,12 +510,12 @@ root: this repository is public and its build must never read a workspace's
   `localhost` or `127.0.0.1` is taken only when the paired server's own
   address is one of those two (`signed_address_allowed` in
   `crates/engine/src/code.rs`).
-- `make_image` is bounded: a source of more than 300,000,000 pixels is
-  refused before it is decoded (a 69-byte PNG can claim 65535 by 65535),
-  each run of an image tool is killed after 10 minutes (`IMAGE_TOOL_LIMIT`,
-  a parameter of `tools::run`), the shrink makes at most 12 smaller tries,
-  each with the source's proportions (`fit`), and a result outside the
-  recipe's limits or larger than its source is an error, never sent.
+- `make_image` is bounded by the device's limits only (see "Limits"
+  under Video jobs). The shrink has no cap of its own: each try is at most
+  0.95 of the last on each side, with the source's proportions (`fit`),
+  until the picture fits or is 1 by 1 ("Cannot fit <n> bytes, even at 1
+  pixel a side"). A result outside the recipe's limits or larger than its
+  source is an error, never sent.
 - libvips 8.18.7 reads a JPEG with an Ultra HDR gain map (as recent phones
   write) with `uhdrload`, ahead of `jpegload`. The app takes it as a JPEG.
   `keep=all` keeps the gain map, scaled, in a JPEG result, which `vipsheader`

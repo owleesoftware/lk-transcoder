@@ -36,12 +36,23 @@ export const text = {
 	settings: {
 		encoder: 'Video encoder',
 		gpuFound: (name: string) => `${name} found on this PC`,
-		gpuGivenUp: (name: string) =>
-			`${name} found on this PC, but it failed three times in a row. Videos are encoded in software until the app is started again.`,
+		gpuGivenUp: (name: string, times: number) =>
+			`${name} found on this PC, but it failed ${times} times in a row. Videos are encoded in software until the app is started again.`,
 		noGpu: 'No GPU encoder found. Videos are encoded in software.',
 		lookingForGpu: 'Looking for a GPU encoder…',
 		forceSoftware: 'Always encode in software',
 		softwareFailed: 'The setting could not be saved. Try again.',
+		limits: 'Limits',
+		limitsHint: 'Leave a field empty for no limit. A change applies from the next job.',
+		limitLabels: {
+			maxMegapixels: 'Largest picture (megapixels)',
+			imageMinutes: 'Longest a picture may take (minutes)',
+			videoHours: 'Longest a video may take (hours)',
+			quietMinutes: 'End an encode that makes no progress for (minutes)',
+			gpuFailures: 'Stop using the GPU after this many failures in a row'
+		},
+		noLimit: 'No limit',
+		badLimit: 'Enter a whole number, or leave it empty.',
 		cache: 'Downloaded originals',
 		cacheHint: 'Kept for 7 days after their last use.',
 		clear: 'Clear cache',
