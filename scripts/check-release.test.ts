@@ -12,7 +12,7 @@ describe('check_release', () => {
 	test('a tag that is not v and the version is refused, with both named', () => {
 		for (const tag of ['v0.1.1', '0.1.0', 'v0.1.0-rc1', 'refs/tags/v0.1.0']) {
 			expect(releaseProblem(tag, config('0.1.0', key)), tag).toBe(
-				`The tag ${tag} is not v0.1.0, the version in src-tauri/tauri.conf.json. Raise the version there and in the workspace's Cargo.toml, or tag v0.1.0.`
+				`The tag ${tag} is not v0.1.0, the version in src-tauri/tauri.conf.json. Raise the version there, in the workspace's Cargo.toml and in package.json, or tag v0.1.0.`
 			);
 		}
 	});

@@ -19,7 +19,7 @@ export function releaseProblem(tag, config) {
 	}
 	const wanted = `v${config.version}`;
 	if (tag !== wanted) {
-		return `The tag ${tag} is not ${wanted}, the version in src-tauri/tauri.conf.json. Raise the version there and in the workspace's Cargo.toml, or tag ${wanted}.`;
+		return `The tag ${tag} is not ${wanted}, the version in src-tauri/tauri.conf.json. Raise the version there, in the workspace's Cargo.toml and in package.json, or tag ${wanted}.`;
 	}
 	return null;
 }

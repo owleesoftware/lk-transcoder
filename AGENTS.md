@@ -112,11 +112,19 @@ writes it with `/bin/sh` or PowerShell.
   git): `ffmpeg/ffmpeg.exe`, `ffmpeg/ffprobe.exe`, `vips/bin/` whole (the
   programs need the libraries beside them), and `licences/` with each
   archive's own licence files and `THIRD-PARTY.md`, which says what is
-  bundled, under which licence, and where its source is.
+  bundled, under which licence, and where its source is. The FFmpeg
+  builder publishes a `.sha256` file for each package, and the lock's hash
+  matches it. libvips publishes no checksum for its Windows archives: the
+  lock's hash was compared with the digest GitHub shows for the release
+  asset. The libvips archive holds no licence file but libvips's own; its
+  libraries and their licences are listed in the build's repository (the
+  table "libvips-web dependencies" of its `README.md` at the release's tag).
 - `node scripts/fetch-tools.mjs` downloads each archive to a temporary
   directory and refuses it, naming it, when its SHA-256 is not the lock's;
-  only when all match does it unpack the listed files (an entry with `..` or
-  an absolute path refuses the archive) into a directory that then takes the
+  only when all match does it unpack the listed files (an entry with `..`,
+  an absolute path, a `:`, a name ending in a dot or a space, or a reserved
+  Windows name such as `CON` or `NUL` refuses the archive; a download may
+  take 10 minutes) into a directory that then takes the
   place of `src-tauri/tools/`. A stamp of the lock's hash beside them makes a
   later run do nothing. It needs Node 24 and nothing else: it reads `.zip`
   itself with `node:zlib`, so a pinned archive must be a `.zip` (no `.7z`,
@@ -125,7 +133,7 @@ writes it with `/bin/sh` or PowerShell.
 - `node scripts/check-tools.mjs` runs the fetched tools, on Windows only:
   `ffmpeg -encoders` must list `libx264`, `libx265`, `h264_nvenc`,
   `hevc_nvenc`, `h264_qsv`, `hevc_qsv`, `h264_amf` and `hevc_amf`, and
-  `vips --version` must answer. Its parsing is tested on a Mac
+  `ffprobe -version` and `vips --version` must answer. Its parsing is tested on a Mac
   (`scripts/check-tools.test.ts`); the real runs are the workflows'.
 - To move to a newer release of a tool: change its entry in
   `tools.lock.json` (version, address, the SHA-256 worked out from the
@@ -161,7 +169,11 @@ writes it with `/bin/sh` or PowerShell.
   public half pasted into `tauri.conf.json`. The private key never enters the
   repository, a log or a conversation. Losing it means no installed app can
   update again: a new key pair goes into a new release, and every user
-  installs that release by hand once.
+  installs that release by hand once. A forged or broken answer of a
+  "newer version" leaves the app on Update required with no way out but a
+  fixed release: nothing unsigned is ever installed, and
+  `requireSignedVersion` refuses an update whose signature was made for
+  another version than the one announced.
 - What runs where. On this Mac: the five checks, `scripts/e2e.sh`, and
   `node scripts/fetch-tools.mjs` (download and check only). On GitHub, on
   `windows-latest`: `.github/workflows/check.yml` on every pull request and
@@ -171,13 +183,13 @@ writes it with `/bin/sh` or PowerShell.
   `bun run check`, `bun run test`), and `.github/workflows/release.yml` on a
   version tag only. A pull request is merged only with the `check` workflow
   green.
-- A release: raise the version in `src-tauri/tauri.conf.json`, the
-  workspace's `Cargo.toml` and `package.json`, merge, then push the tag
+- A release: raise the version in `src-tauri/tauri.conf.json`, in the
+  workspace's `Cargo.toml` and in `package.json`, merge, then push the tag
   `v<version>`. `.github/workflows/release.yml` runs on that tag only, on
   `windows-latest`: it checks that the tag is `v` and the version and that
   the key is not the placeholder (`scripts/check-release.mjs`), fetches and
-  checks the tools, runs the engine's tests with the bundled libvips on the
-  path, then `tauri-apps/tauri-action` builds the installer, signs the update
+  checks the tools, runs the engine's tests with the bundled libvips
+  (`LK_TRANSCODER_TOOLS`), then `tauri-apps/tauri-action` builds the installer, signs the update
   and publishes the release with the installer, its signature and
   `latest.json`. Every action is pinned to a commit, its version in a
   comment.

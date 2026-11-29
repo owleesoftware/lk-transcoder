@@ -31,6 +31,10 @@ import { crc32, inflateRawSync } from 'node:zlib';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STAMP = '.stamp.json';
+/** How long one archive's download may take, all of it. */
+const DOWNLOAD_LIMIT_MS = 10 * 60 * 1000;
+/** Names Windows reserves for devices, with any extension. */
+const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
 
 class Refusal extends Error {}
 
@@ -46,11 +50,27 @@ function options(argv) {
 	return named;
 }
 
-/** A relative path with `/` that stays inside the directory it is relative to. */
+/**
+ * A relative path with `/` that stays inside the directory it is relative to
+ * and names a file Windows can make: no component is `..`, holds `:`, ends in
+ * a dot or a space, or is a reserved device name (`CON`, `NUL`, `COM1`…).
+ * A directory's path may end in `/`.
+ */
 function isInside(path) {
 	if (path === '' || path.includes('\\') || path.includes('\0')) return false;
-	if (isAbsolute(path) || /^[A-Za-z]:/.test(path) || path.startsWith('/')) return false;
-	return !path.split('/').includes('..');
+	if (isAbsolute(path) || path.startsWith('/')) return false;
+	return path
+		.replace(/\/$/, '')
+		.split('/')
+		.every(
+			(part) =>
+				part !== '' &&
+				part !== '.' &&
+				part !== '..' &&
+				!part.includes(':') &&
+				!/[. ]$/.test(part) &&
+				!RESERVED.test(part)
+		);
 }
 
 function readLock(file) {
@@ -91,7 +111,10 @@ function inPlace(out, hash) {
 
 /** Downloads `url` to `file`, answering the SHA-256 of what was written. */
 async function download(url, file) {
-	const response = await fetch(url, { redirect: 'follow' });
+	const response = await fetch(url, {
+		redirect: 'follow',
+		signal: AbortSignal.timeout(DOWNLOAD_LIMIT_MS)
+	});
 	if (!response.ok || !response.body) {
 		throw new Refusal(`${url} answered ${response.status}.`);
 	}
@@ -132,7 +155,7 @@ function entries(zip, name) {
 			name: zip.toString('utf8', at + 46, at + 46 + zip.readUInt16LE(at + 28))
 		};
 		if (flags & 1) refuse(`${entry.name} is encrypted`);
-		if (!isInside(entry.name.replace(/\/$/, '') || '.')) {
+		if (!isInside(entry.name)) {
 			refuse(`the entry ${entry.name} is a path that leaves its directory`);
 		}
 		list.push(entry);

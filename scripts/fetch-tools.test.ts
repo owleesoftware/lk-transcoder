@@ -194,7 +194,19 @@ describe('fetch_tools_checks_before_copying', () => {
 	});
 
 	test('an archive with a path that leaves its directory is refused', async () => {
-		for (const name of ['ffmpeg-1.0/../../evil.exe', '/etc/evil', 'C:/evil.exe']) {
+		const names = [
+			'ffmpeg-1.0/../../evil.exe',
+			'/etc/evil',
+			'C:/evil.exe',
+			'ffmpeg-1.0/bin/evil.',
+			'ffmpeg-1.0/bin/evil ',
+			'ffmpeg-1.0/bin/a:stream',
+			'ffmpeg-1.0/CON',
+			'ffmpeg-1.0/bin/nul.txt',
+			'ffmpeg-1.0/COM1/x.exe',
+			'ffmpeg-1.0/lpt9'
+		];
+		for (const name of names) {
 			const args = setUp(undefined, { [name]: 'evil' });
 			const { code, stderr } = await run(args);
 			expect(code, name).toBe(1);
@@ -202,5 +214,24 @@ describe('fetch_tools_checks_before_copying', () => {
 			expect(tree(join(root, 'tools'))).toEqual([]);
 			expect(existsSync(join(root, 'evil.exe'))).toBe(false);
 		}
+	});
+
+	test('the first archive refused, the second is never asked for', async () => {
+		const args = setUp('ffmpeg');
+		const { code, stderr } = await run(args);
+		expect(code).toBe(1);
+		expect(stderr).toContain('ffmpeg');
+		expect(requests).toEqual(['/ffmpeg.zip']);
+	});
+
+	test('a refusal leaves the tools already in place as they were', async () => {
+		const args = setUp();
+		expect((await run(args)).code).toBe(0);
+		const out = join(root, 'tools');
+		const before = tree(out).map((file) => [file, readFileSync(join(out, file), 'utf8')]);
+		const refused = await run(setUp('vips'));
+		expect(refused.code).toBe(1);
+		expect(tree(out).map((file) => [file, readFileSync(join(out, file), 'utf8')])).toEqual(before);
+		expect(existsSync(`${out}.next`)).toBe(false);
 	});
 });

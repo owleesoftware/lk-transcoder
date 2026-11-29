@@ -17,6 +17,7 @@ concurrency:
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 90
     permissions:
       contents: write
     defaults:
@@ -42,6 +43,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+          no-cache: true
 
       - name: Install the Rust toolchain of rust-toolchain.toml
         run: |
@@ -56,14 +58,12 @@ jobs:
       - name: Check the tools' encoders
         run: node scripts/check-tools.mjs
 
-      # The engine's tests against the bundled libvips: they run `vips` and
-      # `vipsheader` from the path.
+      # The engine's tests against the bundled libvips (tests/support reads
+      # the variable).
       - name: Test the engine with the bundled tools
         env:
           LK_TRANSCODER_TOOLS: ${{ github.workspace }}\src-tauri\tools
-        run: |
-          export PATH="$(cygpath -u "$LK_TRANSCODER_TOOLS")/vips/bin:$PATH"
-          cargo test -p lk-transcoder-engine
+        run: cargo test -p lk-transcoder-engine --locked
 
       - name: Build, sign and publish
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
@@ -73,6 +73,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tauriScript: bun run tauri
+          # After `--`, for cargo: build from Cargo.lock as committed.
+          args: -- --locked
           tagName: ${{ github.ref_name }}
           releaseName: Lightkeeper Transcoder ${{ github.ref_name }}
           releaseBody: The Windows installer of Lightkeeper Transcoder ${{ github.ref_name }}. Installed apps update to it at startup.

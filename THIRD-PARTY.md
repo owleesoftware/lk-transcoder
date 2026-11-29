@@ -16,7 +16,8 @@ licence files.
   `ffmpeg/LICENSE`.
 - The build:
   https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
-  (SHA-256 `b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd`).
+  (SHA-256 `b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd`,
+  the same as the publisher's own `.sha256` file for this package).
 - Its source: FFmpeg at commit `74e4393595cf2b5857f0da925c4e0dd74ea306e5`,
   the tag `n9.1`:
   https://github.com/FFmpeg/FFmpeg/commit/74e4393595cf2b5857f0da925c4e0dd74ea306e5
@@ -30,12 +31,20 @@ licence files.
 - Build: the "web" build for 64-bit Windows of `libvips/build-win64-mxe`,
   release `v8.18.8`.
 - Licence: libvips is under LGPL-2.1-or-later. Its text is
-  `libvips/LICENSE`. The build also holds the libraries it was made with,
-  each under its own licence; their names and versions are in
-  `libvips/versions.json`, copied from the archive.
+  `libvips/LICENSE`. The build also holds the libraries it was made with
+  (aom, cairo, glib, librsvg, libheif, mozjpeg, libwebp and others), each
+  under its own licence; their names and versions are in
+  `libvips/versions.json`, copied from the archive. The archive holds no
+  licence file but libvips's own `LICENSE`; the build's repository lists each
+  library, its version and the licence it is used under in the table
+  "libvips-web dependencies" of
+  https://github.com/libvips/build-win64-mxe/blob/v8.18.8/README.md
 - The build:
   https://github.com/libvips/build-win64-mxe/releases/download/v8.18.8/vips-dev-x64-web-8.18.8.zip
   (SHA-256 `f3e9ea8bd1fe89934055263a3956db8092f535e2dedb0c222968b796291dc588`).
+  libvips publishes no checksum for its Windows archives; this hash was
+  worked out from the downloaded file and compared with the digest GitHub
+  shows for the release asset.
 - Its source: libvips at the tag `v8.18.8`,
   https://github.com/libvips/libvips/tree/v8.18.8, built by the scripts of
   https://github.com/libvips/build-win64-mxe/tree/v8.18.8, which name the

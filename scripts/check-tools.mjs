@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Checks the fetched tools on Windows, where they run: `ffmpeg -encoders` must
-// list every encoder the app needs and `vips --version` must answer. It fails
-// with what is missing. The release workflow runs it; on a Mac the programs,
+// list every encoder the app needs, and `ffprobe -version` and `vips --version`
+// must answer. It fails with what is missing. The workflows run it; on a Mac
+// the programs,
 // which are Windows ones, cannot run, and only the parsing is tested.
 //
 //   node scripts/check-tools.mjs [--out src-tauri/tools]
@@ -61,6 +62,12 @@ function main() {
 		if (missing.length > 0) problems.push(`ffmpeg lacks the encoders ${missing.join(', ')}`);
 	}
 
+	const ffprobe = answer(join(out, 'ffmpeg', 'ffprobe.exe'), ['-hide_banner', '-version']);
+	if (ffprobe.failure) problems.push(ffprobe.failure);
+	else if (!/^ffprobe version /.test(ffprobe.output)) {
+		problems.push(`ffprobe -version answered ${ffprobe.output.split(/\r?\n/)[0]}`);
+	}
+
 	const vips = answer(join(out, 'vips', 'bin', 'vips.exe'), ['--version']);
 	if (vips.failure) problems.push(vips.failure);
 	else if (!/^vips-\d/.test(vips.output.trim())) problems.push(`vips --version answered ${vips.output.trim()}`);
@@ -69,7 +76,9 @@ function main() {
 		console.error(`The bundled tools are not fit to ship: ${problems.join('; ')}.`);
 		process.exitCode = 1;
 	} else {
-		console.log(`ffmpeg has the ${ENCODERS.length} encoders; ${vips.output.trim()}.`);
+		console.log(
+			`ffmpeg has the ${ENCODERS.length} encoders; ${ffprobe.output.split(/\r?\n/)[0]}; ${vips.output.trim()}.`
+		);
 	}
 }
 

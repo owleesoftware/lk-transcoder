@@ -272,5 +272,6 @@ mod tests {
             ])
         );
         assert_eq!(updater["windows"]["installMode"], "passive");
+        assert_eq!(updater["requireSignedVersion"], true);
     }
 }
