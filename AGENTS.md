@@ -347,20 +347,42 @@ goes however the job ends. A job of a kind the app does not know is still
   lock's hash was compared with the digest GitHub shows for the release
   asset. The libvips archive holds no licence file but libvips's own; its
   libraries and their licences are listed in the build's repository (the
-  table "libvips-web dependencies" of its `README.md` at the release's tag).
+  table "libvips-web dependencies" of its `README.md` at the release's tag),
+  and, with those it leaves out and their texts, in `third-party/libvips/`.
 - The installer carries `licences\` beside the app (the resource
   `licences/` of `tauri.conf.json`, the tools being `tools/ffmpeg/` and
   `tools/vips/`): `node scripts/licences.mjs` writes it into
-  `src-tauri/licences/` (ignored by git) from the tools' licence files, the
-  typefaces' licences (`typefaces/`) and a generated
+  `src-tauri/licences/` (ignored by git). It holds the app's `LICENSE`, the
+  tools' licence files and `THIRD-PARTY.md`; for each build, `ffmpeg/` and
+  `libvips/`, `libraries/<name>/...` with the licence texts of every library
+  built into it (`libvips/libraries/crates/...` for the 127 crates inside
+  `librsvg-2-2.dll`) and a generated `LIBRARIES.txt` (each library's
+  version, licence, how it is linked, its source at that version, a note and
+  its texts; plain text, lines of at most 100 characters but an address);
+  the typefaces' licences (`typefaces/`); and a generated
   `THIRD-PARTY-NOTICES.txt` of every crate linked into the Windows app
   (`cargo metadata --filter-platform x86_64-pc-windows-msvc`, normal
-  dependencies, no procedural macros) and every npm package the page
-  bundles (the dependencies of `package.json` with theirs, and the packages
-  of the client build's modules, which the plugin in `vite.config.ts` writes
-  to `target/front-end-packages.json`). It runs in `beforeBuildCommand`,
-  after `bun run build`, so `bun run tauri build` and both workflows run it;
-  it needs the tools fetched first.
+  dependencies, no procedural macros), every npm package the page bundles
+  (the dependencies of `package.json` with theirs, and the packages of the
+  client build's modules, which the plugin in `vite.config.ts` writes to
+  `target/front-end-packages.json`) and the Rust standard library. It runs
+  in `beforeBuildCommand`, after `bun run build`, so `bun run tauri build`
+  and both workflows run it; it needs the tools fetched first. The same
+  input gives the same bytes (sorted, no dates). About 440 files and 6 MB;
+  the longest path, from the folder, is 92 characters.
+- The libraries' lists and texts are kept in `third-party/`, byte for byte
+  (`.gitattributes`: `-text`): `ffmpeg/libraries.json` and
+  `libvips/libraries.json` (with `crates`), each `texts` entry naming its file
+  under `texts/`, where it was taken from and its SHA-256, and `app/extra.json`
+  with `app/texts/`: licence files in a crate's subfolders, the texts of
+  crates that ship none, tailwindcss (its CSS is in the page; the plugin
+  records only JavaScript) and the Rust standard library of
+  `rust-toolchain.toml`. A test checks every text against its SHA-256, and
+  the script checks them again as it copies. The script stops, naming it, at
+  a crate or npm package with no licence expression or no licence text from
+  any of these, at a library of a build with none, and at an entry of
+  `extra.json` for a crate or package the app does not have at that version,
+  or a standard library of another toolchain.
 - `node scripts/fetch-tools.mjs` downloads each archive to a temporary
   directory and refuses it, naming it, when its SHA-256 is not the lock's;
   only when all match does it unpack the listed files (an entry with `..`,
@@ -381,7 +403,12 @@ goes however the job ends. A job of a kind the app does not know is still
   `tools.lock.json` (version, address, the SHA-256 worked out from the
   downloaded file and compared with the publisher's own where there is one,
   the paths inside the archive, listed with `unzip -l`), update
-  `THIRD-PARTY.md`, run `node scripts/fetch-tools.mjs`, and open a pull
+  `THIRD-PARTY.md`, and change the build's list and texts in `third-party/`
+  with it: every library of the new build, its version, licence, how it is
+  linked, its source at that version and its texts with their SHA-256 (a
+  new Rust toolchain or a moved crate changes `app/extra.json` the same way;
+  the script refuses an entry left behind). Run
+  `node scripts/fetch-tools.mjs`, and open a pull
   request: the `check` workflow runs `check-tools.mjs` and the tests against
   the bundled libvips and FFmpeg on Windows.
 - The tools are run with no console window on Windows
