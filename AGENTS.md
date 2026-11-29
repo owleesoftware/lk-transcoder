@@ -131,6 +131,11 @@ Tests that run no encode take nothing.
   `src/lib/backend.ts` is the only module that imports `@tauri-apps/api`.
 - Every word and sentence is in `src/lib/text.ts`; sizes are in decimal
   units.
+- Vitest runs two projects (`vite.config.ts`): `node`, where the screens are
+  rendered to text with `svelte/server`, and `dom`, the `*.dom.test.ts`
+  files, where a screen is mounted in `jsdom` with Svelte's browser build
+  and typed into a character at a time (`Settings.dom.test.ts`, the fields
+  of Limits).
 - The theme is copied from the web client by hand, to keep in step by hand:
   `src/app.css` is its `src/app.css` (comments about the web client's own
   files taken out, and its `choice` utility, unused here, whose `data:` image
@@ -253,8 +258,8 @@ goes however the job ends. A job of a kind the app does not know is still
   is shown in Settings and said in each check-in. The switch "Always encode
   in software" (`settings.json` in the data directory) is the app's, never
   the recipe's, and a job reads it once, as it starts. The trial's 20
-  seconds are the only time limit built into the app: it runs once and
-  holds no job (see "Limits" below). Its arguments: NVENC
+  seconds are the only built-in limit on a run of a tool: the trial runs
+  once and holds no job (see "Limits" below). Its arguments: NVENC
   `-preset p5 -rc vbr -cq <n> -b:v 0` with `yuv420p`, Quick Sync `-preset
   medium -global_quality <n>` with `nv12`, AMF `-quality quality -rc cqp
   -qp_i <n> -qp_p <n>`, plus `-qp_b <n>` for H.264 only (FFmpeg 9.1's
@@ -304,9 +309,17 @@ goes however the job ends. A job of a kind the app does not know is still
   GPU is never given up. The status says so (`gpuGivenUp`, beside `gpu`),
   and Settings' encoder line becomes "<name> found on this PC, but it failed
   <n> times in a row. Videos are encoded in software until the app is
-  started again."; `gpuEncoder` in the check-in still names what was found.
-- **Limits.** None is built into the app but the GPU trial's 20 seconds.
-  Five are settings of the device, in `settings.json` beside
+  started again." (only with the count there to say; without it the line
+  stays "<name> found on this PC"); `gpuEncoder` in the check-in still
+  names what was found.
+- **Limits.** No picture is refused for its size and no run of a tool is
+  ended for its time by anything built into the app, but the GPU trial's 20
+  seconds. The network's limits are built in and are not settings: 15
+  seconds for an answer of the server (`REQUEST_LIMIT` in `api.rs`), 60
+  seconds without a byte for a download (`Pacing::idle_limit` in
+  `download.rs`) and the same for an upload that stalls (`upload.rs`), and
+  10 seconds for the update check (`CHECK_LIMIT` in `src-tauri/src/update.rs`).
+  Five limits are settings of the device, in `settings.json` beside
   `forceSoftware`, each a whole number from 1 to 1,000,000 or absent for no
   limit, which is what a fresh install has: `maxMegapixels` (a picture of
   more megapixels, as stored, is refused before it is decoded, "The picture
@@ -318,9 +331,18 @@ goes however the job ends. A job of a kind the app does not know is still
   the file takes each key on its own: 0, a negative number, a fraction,
   more than 1,000,000 or anything that is not a number is no limit, and the
   file is left as it is; saving writes the whole file to
-  `settings.json.new` and renames it over. Settings shows them under
+  `settings.json.new` and renames it over. A save writes the file anew from
+  what the app understood, so a value outside 1 to 1,000,000, or a key the
+  app does not know, written there by hand, is gone after the next save of
+  either setting. Settings shows them under
   "Limits" (one command, `set_limits`, takes all five; a value is saved when
-  its field loses focus or on Enter), and the status carries them
+  its field loses focus or on Enter). Each field is `type="text"` with
+  `inputmode="numeric"` and `autocomplete="off"`, so what was typed is what
+  is read: a number input empties itself on a minus sign, a point or an
+  exponent typed part-way, and the digits after it would be saved. Spaces
+  around a whole number are trimmed; anything else that is not a whole
+  number from 1 to 1,000,000 puts the field back, saves nothing and says
+  "Enter a whole number, or leave it empty." The status carries them
   (`limits`, a key absent for no limit). A job reads them once, as it
   starts (`JobContext::limits`, a `JobLimits` of `Option<Duration>`s and
   the pixel count, beside `Encoders::for_a_job()`), so a change applies
