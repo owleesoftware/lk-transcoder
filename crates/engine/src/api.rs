@@ -22,7 +22,7 @@ pub enum ApiError {
     /// 401: the key is wrong, revoked, or its owner's standing is too low.
     #[error("the server does not accept the key")]
     Unauthorized,
-    /// 404. On a job route: the job is no longer this app's (this includes a `done`
+    /// The answer 404. On a job route the job is no longer this app's (this includes a `done`
     /// whose earlier answer was lost, and a `done` the server refuses because the
     /// upload is not there). On `pair` and `check_in` the server never answers 404,
     /// so there it means a wrong address or something in between.
