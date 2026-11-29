@@ -7,6 +7,7 @@
 			"url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
 			"sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
 			"size": 119467219,
+			"unpacked": 221044037,
 			"licence": "GNU GPL, version 3 or later",
 			"files": {
 				"ffmpeg-9.1-essentials_build/bin/ffmpeg.exe": "ffmpeg/ffmpeg.exe",
@@ -22,6 +23,7 @@
 			"url": "https://github.com/libvips/build-win64-mxe/releases/download/v8.18.8/vips-dev-x64-web-8.18.8.zip",
 			"sha256": "f3e9ea8bd1fe89934055263a3956db8092f535e2dedb0c222968b796291dc588",
 			"size": 11472086,
+			"unpacked": 23658998,
 			"licence": "GNU LGPL, version 2.1 or later",
 			"files": {
 				"vips-dev-8.18/bin/": "vips/bin/",

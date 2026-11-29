@@ -103,7 +103,7 @@ afterEach(async () => {
 function setUp(
 	wrong?: 'vips' | 'ffmpeg',
 	extra: Record<string, string> = {},
-	keys: (archive: Buffer) => Record<string, unknown> = () => ({})
+	keys: (archive: Buffer, name: 'ffmpeg' | 'libvips') => Record<string, unknown> = () => ({})
 ) {
 	const ffmpeg = zip({
 		'ffmpeg-1.0/bin/ffmpeg.exe': 'ffmpeg',
@@ -131,7 +131,7 @@ function setUp(
 				version: '1.0',
 				url: `${base}/ffmpeg.zip`,
 				sha256: wrong === 'ffmpeg' ? zero : sha256(ffmpeg),
-				...keys(ffmpeg),
+				...keys(ffmpeg, 'ffmpeg'),
 				files: {
 					'ffmpeg-1.0/bin/ffmpeg.exe': 'ffmpeg/ffmpeg.exe',
 					'ffmpeg-1.0/bin/ffprobe.exe': 'ffmpeg/ffprobe.exe',
@@ -143,7 +143,7 @@ function setUp(
 				version: '1.0',
 				url: `${base}/vips.zip`,
 				sha256: wrong === 'vips' ? zero : sha256(vips),
-				...keys(vips),
+				...keys(vips, 'libvips'),
 				files: { 'vips-dev/bin/': 'vips/bin/', 'vips-dev/LICENSE': 'licences/libvips/LICENSE' }
 			}
 		]
@@ -210,7 +210,9 @@ describe('fetch_tools_checks_before_copying', () => {
 			'ffmpeg-1.0/CON',
 			'ffmpeg-1.0/bin/nul.txt',
 			'ffmpeg-1.0/COM1/x.exe',
-			'ffmpeg-1.0/lpt9'
+			'ffmpeg-1.0/lpt9',
+			'ffmpeg-1.0/CONIN$',
+			'ffmpeg-1.0/bin/clock$.txt'
 		];
 		for (const name of names) {
 			const args = setUp(undefined, { [name]: 'evil' });
@@ -230,8 +232,14 @@ describe('fetch_tools_checks_before_copying', () => {
 		expect(requests).toEqual(['/ffmpeg.zip']);
 	});
 
-	test('the size and the licence of each archive are taken, and a wrong size is refused', async () => {
-		const right = setUp(undefined, {}, (archive) => ({ size: archive.length, licence: 'GNU GPL' }));
+	test('the size, the unpacked size and the licence are taken, and a wrong size is refused', async () => {
+		// The bytes of the files each lock names: ffmpeg, ffprobe and GPL; vips, libvips and LGPL.
+		const unpacked = { ffmpeg: 6 + 7 + 3, libvips: 4 + 7 + 4 };
+		const right = setUp(undefined, {}, (archive, name) => ({
+			size: archive.length,
+			unpacked: unpacked[name],
+			licence: 'GNU GPL'
+		}));
 		const taken = await run(right);
 		expect(taken.stderr).toBe('');
 		expect(taken.code).toBe(0);
@@ -244,7 +252,24 @@ describe('fetch_tools_checks_before_copying', () => {
 		expect(refused.stderr).toContain('bytes');
 		expect(tree(join(root, 'tools'))).toEqual([]);
 
-		for (const bad of [{ size: 0 }, { size: 1.5 }, { size: '12' }, { licence: '' }, { licence: 3 }]) {
+		rmSync(join(root, 'tools'), { recursive: true, force: true });
+		const more = setUp(undefined, {}, (archive, name) => ({ size: archive.length, unpacked: unpacked[name] + 1 }));
+		const counted = await run(more);
+		expect(counted.code).toBe(1);
+		expect(counted.stderr).toContain('ffmpeg');
+		expect(counted.stderr).toContain('unpacked');
+		expect(tree(join(root, 'tools'))).toEqual([]);
+
+		for (const bad of [
+			{ size: 0 },
+			{ size: 1.5 },
+			{ size: '12' },
+			{ unpacked: 0 },
+			{ unpacked: -1 },
+			{ unpacked: '16' },
+			{ licence: '' },
+			{ licence: 3 }
+		]) {
 			const { code, stderr } = await run(setUp(undefined, {}, () => bad));
 			expect(code, JSON.stringify(bad)).toBe(1);
 			expect(stderr).toContain('ffmpeg');

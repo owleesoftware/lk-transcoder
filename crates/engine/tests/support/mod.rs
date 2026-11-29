@@ -88,30 +88,39 @@ pub fn children(needles: &[&str]) -> Vec<String> {
 }
 
 /// A program of the test's own in `dir`, named `name` with the system's
-/// extension, that prints `says` and ends with 0 whatever it is given. It is
-/// built with `rustc`, which every machine that builds the tests has, so it
-/// is a real program on each system and no shell is involved.
+/// extension, that prints `says` and ends with 0 whatever it is given.
 pub fn stand_in(dir: &Path, name: &str, says: &str) -> PathBuf {
-    let source = dir.join(format!("{name}.rs"));
+    let program = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    stand_in_at(&program, says, "", 0);
+    program
+}
+
+/// A program of the test's own at `program` that prints `stdout`, then
+/// `stderr` on its error output, and ends with `code`, whatever it is given.
+/// It is built with `rustc`, which every machine that builds the tests has,
+/// so it is a real program on each system and no shell is involved.
+pub fn stand_in_at(program: &Path, stdout: &str, stderr: &str, code: i32) {
+    let source = tempfile::tempdir().expect("a temporary directory");
+    let main = source.path().join("main.rs");
     std::fs::write(
-        &source,
-        format!("fn main() {{\n    print!(\"{{}}\", {says:?});\n}}\n"),
+        &main,
+        format!(
+            "fn main() {{\n    print!(\"{{}}\", {stdout:?});\n    eprint!(\"{{}}\", {stderr:?});\n    std::process::exit({code});\n}}\n"
+        ),
     )
     .expect("written");
-    let program = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let out = Command::new("rustc")
         .arg("--edition=2024")
         .arg("-o")
-        .arg(&program)
-        .arg(&source)
+        .arg(program)
+        .arg(&main)
         .output()
         .expect("rustc, which builds the tests, on the path");
     assert!(
         out.status.success(),
-        "rustc {source:?}: {}",
+        "rustc {main:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    program
 }
 
 /// A temporary directory that the pictures are made in.

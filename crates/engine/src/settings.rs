@@ -2,8 +2,8 @@
 //! `{"forceSoftware": bool}` and the limits of this device beside it
 //! (`maxMegapixels`, `imageMinutes`, `videoHours`, `quietMinutes`,
 //! `gpuFailures`: each a whole number, or absent for no limit), and the
-//! folders of one's own copy of the tools (`ffmpegDir`, `vipsDir`: each a
-//! path, or absent for the app's own download). Nothing secret is ever kept
+//! folders of one's own copy of the tools (`ffmpegDir`, `vipsDir`: each an
+//! absolute path, or absent for the app's own download). Nothing secret is ever kept
 //! there: the key is in the system's credential store.
 
 use std::path::{Path, PathBuf};
@@ -125,7 +125,8 @@ impl From<&Limits> for JobLimits {
 /// own: a missing key, or one whose value is not what it should be, is the
 /// default for that key alone (for a limit, a value that is not a whole
 /// number from 1 to `MAX_LIMIT` is no limit; for a folder, a value that is not
-/// a string, or an empty one, is the app's own). The file is left as it is.
+/// a string, an empty one or a relative path is the app's own). The file is
+/// left as it is.
 pub fn load(data_dir: &Path) -> Settings {
     let Some(Value::Object(kept)) = std::fs::read(data_dir.join(FILE))
         .ok()
@@ -150,12 +151,13 @@ pub fn load(data_dir: &Path) -> Settings {
     }
 }
 
-/// The folder kept under `key`: a string that is not empty, else none.
+/// The folder kept under `key`: an absolute path, else none (a relative one
+/// would depend on where the app was started).
 fn folder(kept: &Map<String, Value>, key: &str) -> Option<PathBuf> {
     kept.get(key)
         .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
         .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 /// The limit kept under `key`: a whole number from 1 to `MAX_LIMIT`, else none.

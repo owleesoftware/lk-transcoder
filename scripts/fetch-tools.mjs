@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Fetches the tools the Windows app bundles: each archive of tools.lock.json is
 // downloaded to a temporary directory and its SHA-256 and size compared with
-// the lock's. The app reads the same lock (its `size` for the free space and
-// the progress, its `licence` for the words it shows), so the size must be
-// the archive's own.
+// the lock's. The app reads the same lock (its `size` and `unpacked` for the
+// free space and the progress, its `licence` for the words it shows), so the
+// size must be the archive's own and `unpacked` the bytes of the files the
+// lock names, which are counted as they are unpacked.
 // Only when every archive matches are the files the lock names unpacked, into
 // a directory beside the target that then takes its place. With every file in
 // place and a stamp of the lock's hash beside them, nothing is downloaded.
@@ -36,7 +37,7 @@ const STAMP = '.stamp.json';
 /** How long one archive's download may take, all of it. */
 const DOWNLOAD_LIMIT_MS = 10 * 60 * 1000;
 /** Names Windows reserves for devices, with any extension. */
-const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
 
 class Refusal extends Error {}
 
@@ -89,6 +90,9 @@ function readLock(file) {
 		}
 		if (archive.size !== undefined && !(Number.isSafeInteger(archive.size) && archive.size > 0)) {
 			throw new Refusal(`The archive ${archive.name} has a size in the lock that is not a whole number of bytes.`);
+		}
+		if (archive.unpacked !== undefined && !(Number.isSafeInteger(archive.unpacked) && archive.unpacked > 0)) {
+			throw new Refusal(`The archive ${archive.name} has an unpacked size in the lock that is not a whole number of bytes.`);
 		}
 		if (archive.licence !== undefined && !(typeof archive.licence === 'string' && archive.licence !== '')) {
 			throw new Refusal(`The archive ${archive.name} has a licence in the lock that is not words.`);
@@ -197,11 +201,12 @@ function put(dir, to, data) {
 	writeFileSync(target, data);
 }
 
-/** Unpacks the files the lock names from one archive into `dir`; answers the paths written. */
+/** Unpacks the files the lock names from one archive into `dir`; answers the paths written and their bytes. */
 function unpack(file, archive, dir) {
 	const zip = readFileSync(file);
 	const list = entries(zip, archive.name);
 	const written = [];
+	let bytes = 0;
 	for (const [from, to] of Object.entries(archive.files)) {
 		const chosen = from.endsWith('/')
 			? list.filter((entry) => entry.name.startsWith(from) && !entry.name.endsWith('/'))
@@ -212,11 +217,13 @@ function unpack(file, archive, dir) {
 		for (const entry of chosen) {
 			const path = from.endsWith('/') ? to + entry.name.slice(from.length) : to;
 			if (!isInside(path)) throw new Refusal(`${path} of ${archive.name} is not inside the tools.`);
-			put(dir, path, contents(zip, entry, archive.name));
+			const data = contents(zip, entry, archive.name);
+			put(dir, path, data);
 			written.push(path);
+			bytes += data.length;
 		}
 	}
-	return written;
+	return { written, bytes };
 }
 
 async function main() {
@@ -250,7 +257,15 @@ async function main() {
 			rmSync(next, { recursive: true, force: true });
 			mkdirSync(next, { recursive: true });
 			const files = [];
-			for (const [file, archive] of downloaded) files.push(...unpack(file, archive, next));
+			for (const [file, archive] of downloaded) {
+				const { written, bytes } = unpack(file, archive, next);
+				if (archive.unpacked !== undefined && bytes !== archive.unpacked) {
+					throw new Refusal(
+						`The files of ${archive.name} that the lock names are ${bytes} bytes unpacked, not ${archive.unpacked} as the lock says. Nothing was copied.`
+					);
+				}
+				files.push(...written);
+			}
 			writeFileSync(join(next, STAMP), `${JSON.stringify({ lock: hash, files }, null, '\t')}\n`);
 			rmSync(out, { recursive: true, force: true });
 			renameSync(next, out);

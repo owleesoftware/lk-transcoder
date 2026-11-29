@@ -113,6 +113,8 @@ fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     out
 }
 
+/// A pin of `archive` at `url`; its `unpacked` is 0, which the tests that
+/// count space set.
 fn pin(name: &'static str, url: String, archive: &[u8], files: &[(&str, &str)]) -> Pin {
     Pin {
         name,
@@ -120,6 +122,7 @@ fn pin(name: &'static str, url: String, archive: &[u8], files: &[(&str, &str)]) 
         url,
         sha256: sha256(archive),
         size: archive.len() as u64,
+        unpacked: 0,
         licence: "A licence".into(),
         files: files
             .iter()
@@ -214,22 +217,30 @@ async fn world() -> World {
             .mount(&server)
             .await;
     }
+    // The bytes of the files each pin names: ffmpeg, ffprobe and GPL; vips,
+    // the library, vipsheader and LGPL.
     let pins = vec![
-        pin(
-            "ffmpeg",
-            format!("{}/ffmpeg.zip", server.uri()),
-            &ffmpeg,
-            &ffmpeg_files(),
-        ),
-        pin(
-            "libvips",
-            format!("{}/vips.zip", server.uri()),
-            &vips,
-            &[
-                ("vips-dev/bin/", "vips/bin/"),
-                ("vips-dev/LICENSE", "licences/libvips/LICENSE"),
-            ],
-        ),
+        Pin {
+            unpacked: 6 + 7 + 3,
+            ..pin(
+                "ffmpeg",
+                format!("{}/ffmpeg.zip", server.uri()),
+                &ffmpeg,
+                &ffmpeg_files(),
+            )
+        },
+        Pin {
+            unpacked: 4 + 300_000 + 10 + 4,
+            ..pin(
+                "libvips",
+                format!("{}/vips.zip", server.uri()),
+                &vips,
+                &[
+                    ("vips-dev/bin/", "vips/bin/"),
+                    ("vips-dev/LICENSE", "licences/libvips/LICENSE"),
+                ],
+            )
+        },
     ];
     World {
         server,
@@ -274,6 +285,7 @@ fn the_lock_is_read_at_compile_time() {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         );
         assert!(pin.size > 0, "{}", pin.name);
+        assert!(pin.unpacked > 0, "{}", pin.name);
         assert!(!pin.licence.is_empty(), "{}", pin.name);
         assert!(!pin.version.is_empty(), "{}", pin.name);
         assert!(!pin.files.is_empty(), "{}", pin.name);
@@ -442,7 +454,7 @@ async fn unpacking_stays_in_its_folder() {
     // a pin whose own target leaves, each named by the pin (refused before
     // any request); then the same in a folder the pin takes whole (refused
     // by the archive's reading, once it has come).
-    let cases: [(&str, &str, &str); 9] = [
+    let cases: [(&str, &str, &str); 11] = [
         ("../x", "../x", "x"),
         ("/abs/x", "/abs/x", "x"),
         ("CON", "CON", "con.txt"),
@@ -452,6 +464,8 @@ async fn unpacking_stays_in_its_folder() {
         ("a/CON", "a/", "out/"),
         ("a/nul.txt", "a/", "out/"),
         ("a/b:c", "a/", "out/"),
+        ("a/CONIN$", "a/", "out/"),
+        ("a/clock$.txt", "a/", "out/"),
     ];
     for (entry, from, to) in cases {
         let archive = zip(&[("a/fine", b"fine"), (entry, b"evil")]);
@@ -491,7 +505,7 @@ async fn unpacking_stays_in_its_folder() {
 }
 
 /// A listener that answers each request with a 200 for `body`, sends the
-/// first `sent` bytes of it and then nothing more, keeping the connection
+/// first `sent` bytes of it (in two pieces) and then nothing more, keeping the connection
 /// open. The address of `/ffmpeg.zip` on it, and the count of requests.
 async fn stalling(body: Vec<u8>, sent: usize) -> (String, Arc<AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -519,13 +533,139 @@ async fn stalling(body: Vec<u8>, sent: usize) -> (String, Arc<AtomicUsize>) {
                     body.len()
                 );
                 let _ = socket.write_all(head.as_bytes()).await;
-                let _ = socket.write_all(&body[..sent]).await;
+                // In two pieces, so that each try shows more than one step.
+                let _ = socket.write_all(&body[..sent / 2]).await;
+                let _ = socket.flush().await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let _ = socket.write_all(&body[sent / 2..sent]).await;
                 let _ = socket.flush().await;
                 tokio::time::sleep(Duration::from_secs(3600)).await;
             });
         }
     });
     (address, asked)
+}
+
+#[tokio::test]
+async fn one_file_is_never_written_twice() {
+    // The same entry twice, and two names that differ only in case, which a
+    // disk of Windows or of a Mac takes for one file.
+    for entries in [
+        [("a/x", &b"one"[..]), ("a/x", &b"two"[..])],
+        [("a/X", &b"one"[..]), ("a/x", &b"two"[..])],
+    ] {
+        let archive = zip(&entries);
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/ffmpeg.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(archive.clone()))
+            .mount(&server)
+            .await;
+        let pins = [pin(
+            "ffmpeg",
+            format!("{}/ffmpeg.zip", server.uri()),
+            &archive,
+            &[("a/", "out/")],
+        )];
+        let data = tempfile::tempdir().unwrap();
+        let fetched = toolbox::fetch_from(
+            &pins,
+            data.path(),
+            &Own::default(),
+            &roomy(),
+            VERSION,
+            &|_, _| {},
+            &CancellationToken::new(),
+            &pacing(),
+        )
+        .await;
+        assert!(
+            matches!(&fetched, Err(FetchError::Unpack(why)) if why.contains("twice")),
+            "{entries:?}: {fetched:?}"
+        );
+        assert_eq!(tree(data.path()), Vec::<String>::new());
+    }
+}
+
+#[tokio::test]
+async fn plain_http_only_for_a_loopback_pin() {
+    let archive = ffmpeg_zip();
+    let fetch = |pins: Vec<Pin>| async move {
+        let data = tempfile::tempdir().unwrap();
+        toolbox::fetch_from(
+            &pins,
+            data.path(),
+            &Own::default(),
+            &roomy(),
+            VERSION,
+            &|_, _| {},
+            &CancellationToken::new(),
+            &pacing(),
+        )
+        .await
+    };
+    let target = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ffmpeg.zip"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(archive.clone()))
+        .mount(&target)
+        .await;
+    let port = target.address().port();
+
+    // A pin of plain http to the name `localhost` is refused before any request.
+    let named = pin(
+        "ffmpeg",
+        format!("http://localhost:{port}/ffmpeg.zip"),
+        &archive,
+        &ffmpeg_files(),
+    );
+    assert!(
+        matches!(fetch(vec![named]).await, Err(FetchError::Unreachable(_))),
+        "localhost"
+    );
+    assert_eq!(target.received_requests().await.unwrap().len(), 0);
+
+    // A loopback pin sent on to another loopback port is followed.
+    let start = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ffmpeg.zip"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("http://127.0.0.1:{port}/ffmpeg.zip")),
+        )
+        .mount(&start)
+        .await;
+    let sent_on = pin(
+        "ffmpeg",
+        format!("{}/ffmpeg.zip", start.uri()),
+        &archive,
+        &ffmpeg_files(),
+    );
+    assert_eq!(fetch(vec![sent_on]).await, Ok(()));
+    assert_eq!(target.received_requests().await.unwrap().len(), 1);
+
+    // Sent on to the name `localhost`: not followed, and each try fails.
+    let elsewhere = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ffmpeg.zip"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("http://localhost:{port}/ffmpeg.zip")),
+        )
+        .mount(&elsewhere)
+        .await;
+    let sent_to_a_name = pin(
+        "ffmpeg",
+        format!("{}/ffmpeg.zip", elsewhere.uri()),
+        &archive,
+        &ffmpeg_files(),
+    );
+    assert!(matches!(
+        fetch(vec![sent_to_a_name]).await,
+        Err(FetchError::Unreachable(_))
+    ));
+    assert_eq!(elsewhere.received_requests().await.unwrap().len(), 3);
+    assert_eq!(target.received_requests().await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -563,17 +703,19 @@ async fn a_cancelled_download_leaves_nothing() {
     );
     assert_eq!(tree(data.path()), Vec::<String>::new());
 
-    // A server that goes quiet part-way: given up after the idle limit, three times.
+    // A server that goes quiet part-way: given up after the idle limit,
+    // three times; the progress shown never goes back on a new try.
     let (address, asked) = stalling(archive.clone(), archive.len() / 2).await;
     let pins = [pin("ffmpeg", address, &archive, &ffmpeg_files())];
     let data = tempfile::tempdir().unwrap();
+    let seen = Mutex::new(Vec::new());
     let fetched = toolbox::fetch_from(
         &pins,
         data.path(),
         &Own::default(),
         &roomy(),
         VERSION,
-        &|_, _| {},
+        &|so_far, _| seen.lock().unwrap().push(so_far),
         &CancellationToken::new(),
         &pacing(),
     )
@@ -584,12 +726,17 @@ async fn a_cancelled_download_leaves_nothing() {
     );
     assert_eq!(asked.load(Ordering::SeqCst), 3);
     assert_eq!(tree(data.path()), Vec::<String>::new());
+    let seen = seen.into_inner().unwrap();
+    assert!(!seen.is_empty());
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
 }
 
 #[tokio::test]
 async fn no_space_before_any_request() {
     let w = world().await;
-    let needs: u64 = 2 * w.pins.iter().map(|p| p.size).sum::<u64>();
+    // Each archive twice (it, and room to spare while it is read) and the
+    // files it unpacks to.
+    let needs: u64 = w.pins.iter().map(|p| 2 * p.size + p.unpacked).sum();
     let short = FakeHost { free: needs - 1 };
     assert_eq!(
         w.fetch(&Own::default(), &short).await,
@@ -608,6 +755,8 @@ async fn no_space_before_any_request() {
 
 #[tokio::test]
 async fn a_tool_that_does_not_work_is_not_ready() {
+    // Before the first process is started.
+    let _encodes = support::heavy().await;
     let cancel = CancellationToken::new();
 
     // A file missing: named, and nothing is run.
@@ -636,14 +785,26 @@ async fn a_tool_that_does_not_work_is_not_ready() {
     match toolbox::probe(&tools, &cancel).await {
         Err(Missing::DoesNotRun { tool, detail }) => {
             assert_eq!(tool, "ffmpeg");
-            assert!(!detail.is_empty());
-            let folder = data.path().to_string_lossy().into_owned();
-            assert!(!detail.contains(&folder), "{detail}");
+            assert!(detail.starts_with("Cannot run ffmpeg: "), "{detail}");
         }
         other => panic!("{other:?}"),
     }
 
-    let _encodes = support::heavy().await;
+    // A tool that fails naming a file of the data folder: the detail names
+    // the folder only as `<data folder>`.
+    let folder = data.path().to_string_lossy().into_owned();
+    let said = format!("{folder}{}x.dll was not found\n", std::path::MAIN_SEPARATOR);
+    support::stand_in_at(&tools.ffmpeg, "", &said, 1);
+    match toolbox::probe(&tools, &cancel).await {
+        Err(Missing::DoesNotRun { tool, detail }) => {
+            assert_eq!(tool, "ffmpeg");
+            assert!(!detail.contains(&folder), "{detail}");
+            assert!(detail.starts_with("<data folder>"), "{detail}");
+            assert!(detail.ends_with("x.dll was not found"), "{detail}");
+        }
+        other => panic!("{other:?}"),
+    }
+
     // The tools of the tests' environment work.
     let real = support::tools();
     assert_eq!(toolbox::probe(&real, &cancel).await, Ok(()));
@@ -791,6 +952,8 @@ fn the_folders_of_ones_own_survive() {
         r#"{"forceSoftware": true, "ffmpegDir": "", "vipsDir": ""}"#,
         r#"{"forceSoftware": true, "ffmpegDir": 5, "vipsDir": ["a"]}"#,
         r#"{"forceSoftware": true, "ffmpegDir": null, "vipsDir": {"a": 1}}"#,
+        // A relative folder would depend on where the app was started.
+        r#"{"forceSoftware": true, "ffmpegDir": "ffmpeg", "vipsDir": "tools/vips"}"#,
     ] {
         std::fs::write(&file, text).unwrap();
         let read = settings::load(dir.path());

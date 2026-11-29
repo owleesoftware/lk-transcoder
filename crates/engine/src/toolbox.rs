@@ -7,7 +7,9 @@
 //! The tools live in `<data_dir>/tools/<lock id>/` as `ffmpeg/ffmpeg.exe`,
 //! `ffmpeg/ffprobe.exe`, `vips/bin/…` and `licences/…`, with `ready.json`
 //! written last. That folder is made under `<lock id>.part/` beside it and
-//! becomes visible by one rename once every file is in it. A tool may instead
+//! becomes visible by one rename once every file is in it (a folder of the
+//! same name already there is first moved into the part folder by another).
+//! A tool may instead
 //! be taken from a folder of one's own, which is never downloaded into.
 
 use std::collections::BTreeMap;
@@ -15,6 +17,8 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
@@ -37,6 +41,10 @@ const READY: &str = "ready.json";
 const TRIES: u32 = 3;
 /// The redirects a download follows (GitHub sends each release asset on).
 const REDIRECTS: usize = 10;
+/// Tries of a rename into place, and the wait between two: an antivirus may
+/// hold a new `.exe` for a moment, and an old folder may still be in use.
+const RENAME_TRIES: u32 = 20;
+const RENAME_WAIT: Duration = Duration::from_millis(250);
 /// The encoders `ffmpeg -encoders` must list.
 const ENCODERS: [&str; 2] = ["libx264", "libx265"];
 
@@ -52,6 +60,8 @@ pub struct Pin {
     pub sha256: String,
     /// The archive's size in bytes.
     pub size: u64,
+    /// The bytes of the files the pin names, once unpacked.
+    pub unpacked: u64,
     /// The words shown to the user for the build's licence.
     pub licence: String,
     /// A path inside the archive and where it goes under the tools' folder;
@@ -71,6 +81,7 @@ struct Archive {
     url: String,
     sha256: String,
     size: u64,
+    unpacked: u64,
     licence: String,
     files: BTreeMap<String, String>,
 }
@@ -90,6 +101,7 @@ pub fn pins() -> Vec<Pin> {
             url: archive.url,
             sha256: archive.sha256,
             size: archive.size,
+            unpacked: archive.unpacked,
             licence: archive.licence,
             files: archive.files.into_iter().collect(),
         })
@@ -278,7 +290,12 @@ pub enum FetchError {
 
 /// Downloads and unpacks the pins whose tool is not a folder of one's own,
 /// into `<data_dir>/tools/<lock_id>`; `progress` gets bytes so far and bytes
-/// in all. Removes other folders under `<data_dir>/tools` once ready.
+/// in all, never fewer than it was last given. Removes other folders under
+/// `<data_dir>/tools` once ready.
+///
+/// The caller must hold the data folder's lock (the one `Engine::start`
+/// takes): two fetches into one folder would write each other's part folder,
+/// and the files unpacked would no longer be the bytes that were hashed.
 pub async fn fetch(
     data_dir: &Path,
     own: &Own,
@@ -305,9 +322,9 @@ pub async fn fetch(
 /// When every pin wanted is ready (listed in `ready.json` with the same
 /// SHA-256, each of its files there with its size), nothing is asked.
 /// Otherwise every pin wanted is fetched again: the volume must first have
-/// twice the archives' sizes free (an archive and its files), else `NoSpace`
+/// twice each archive's size and its `unpacked` bytes free, else `NoSpace`
 /// before any request; then, with the archives downloaded, the size of the
-/// files to unpack, read from the archives.
+/// files to unpack as the archives themselves give it, as a net.
 #[allow(clippy::too_many_arguments)]
 pub async fn fetch_from(
     pins: &[Pin],
@@ -336,9 +353,8 @@ pub async fn fetch_from(
 
     let needs = wanted
         .iter()
-        .map(|pin| pin.size)
-        .fold(0u64, u64::saturating_add)
-        .saturating_mul(2);
+        .map(|pin| pin.size.saturating_mul(2).saturating_add(pin.unpacked))
+        .fold(0u64, u64::saturating_add);
     std::fs::create_dir_all(&tools_dir)
         .map_err(|_| FetchError::Unpack("The tools' folder cannot be made".into()))?;
     // A volume whose free space cannot be read is taken as full.
@@ -359,6 +375,7 @@ pub async fn fetch_from(
                 id: &id,
                 host,
                 progress,
+                shown: AtomicU64::new(0),
                 cancel,
                 pacing,
             };
@@ -384,7 +401,7 @@ pub async fn fetch_from(
 
 /// A pin's address and paths, checked before anything is asked.
 fn check_pin(pin: &Pin) -> Result<(), FetchError> {
-    let secure = url::Url::parse(&pin.url).is_ok_and(|url| allowed(&url));
+    let secure = url::Url::parse(&pin.url).is_ok_and(|url| pin_allowed(&url));
     if !secure {
         return Err(FetchError::Unreachable(format!(
             "The address of {} is not https",
@@ -402,20 +419,58 @@ fn check_pin(pin: &Pin) -> Result<(), FetchError> {
     Ok(())
 }
 
-/// `https`, or plain `http` to the machine itself (the tests' servers), as
-/// the build script takes it.
-fn allowed(url: &url::Url) -> bool {
+/// A pin's address: `https`, or plain `http` to a loopback IP (the tests'
+/// servers; never the name `localhost`, which a system can point elsewhere),
+/// as `code::signed_address_allowed` takes the server's.
+fn pin_allowed(url: &url::Url) -> bool {
     match url.scheme() {
         "https" => true,
-        "http" => matches!(url.host_str(), Some("127.0.0.1" | "localhost")),
+        "http" => loopback(url),
         _ => false,
+    }
+}
+
+/// Whether a download pinned at `pin` may be sent on to `to`: `https`
+/// always; plain `http` only from a plain `http` loopback pin to a loopback
+/// IP. An `https` pin is never sent to plain `http`.
+fn follows(pin: &url::Url, to: &url::Url) -> bool {
+    match to.scheme() {
+        "https" => true,
+        "http" => pin.scheme() == "http" && loopback(pin) && loopback(to),
+        _ => false,
+    }
+}
+
+/// Whether the host of `url` is a loopback IP address.
+fn loopback(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    }
+}
+
+/// `std::fs::rename`, tried again for up to `RENAME_TRIES` times
+/// `RENAME_WAIT` (about five seconds) while it fails; the last error then.
+async fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 1;
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) if tries >= RENAME_TRIES => return Err(error),
+            Err(_) => {
+                tries += 1;
+                tokio::time::sleep(RENAME_WAIT).await;
+            }
+        }
     }
 }
 
 /// A relative path with `/` that stays inside the folder it is relative to
 /// and names a file Windows can make: no part is empty, `.` or `..`, holds a
 /// `:`, ends in a dot or a space, or is a name Windows reserves (`CON`,
-/// `NUL`, `COM1`…, with any extension). A folder's path may end in `/`.
+/// `NUL`, `COM1`, `CONIN$`…, with any extension). A folder's path may end
+/// in `/`.
 fn inside(path: &str) -> bool {
     if path.is_empty() || path.contains('\\') || path.contains('\0') || path.starts_with('/') {
         return false;
@@ -440,6 +495,8 @@ fn reserved(part: &str) -> bool {
     let rest: Vec<char> = chars.collect();
     match (head.as_str(), rest.as_slice()) {
         ("con" | "prn" | "aux" | "nul", []) => true,
+        ("con", ['i', 'n', '$'] | ['o', 'u', 't', '$']) => true,
+        ("clo", ['c', 'k', '$']) => true,
         ("com" | "lpt", [c]) => c.is_ascii_digit() || matches!(c, '¹' | '²' | '³'),
         _ => false,
     }
@@ -520,6 +577,9 @@ struct Fetching<'a> {
     id: &'a str,
     host: &'a dyn Host,
     progress: &'a (dyn Fn(u64, u64) + Sync),
+    /// The most bytes `progress` was given: a new try starts its archive
+    /// again, and the progress shown holds until it passes that.
+    shown: AtomicU64,
     cancel: &'a CancellationToken,
     pacing: &'a Pacing,
 }
@@ -552,6 +612,18 @@ impl Fetching<'_> {
                 .collect::<Result<Vec<_>, _>>()
         })
         .await?;
+        // Two entries to one file (twice in the archive, or names that differ
+        // only in case, which Windows and a Mac take for one) are refused
+        // before anything is written.
+        let mut targets = std::collections::HashSet::new();
+        for chosen in plans.iter().flatten() {
+            if !targets.insert(chosen.path.to_lowercase()) {
+                return Err(FetchError::Unpack(format!(
+                    "{} would be written twice",
+                    chosen.path
+                )));
+            }
+        }
         let needs = plans
             .iter()
             .flatten()
@@ -585,14 +657,40 @@ impl Fetching<'_> {
         })
         .await?;
 
-        // One rename makes the finished folder visible; the one it replaces
-        // goes with the part folder.
-        if self.home.exists() {
-            std::fs::rename(self.home, self.part.join("earlier"))
+        // One rename makes the finished folder visible; a folder of the same
+        // name already there (its `ready.json` did not match) is first moved
+        // into the part folder, and goes with it. Each rename is tried for
+        // some seconds. When one still fails, the error is the answer and the
+        // part folder, with the archives downloaded and the files unpacked, is
+        // removed by the caller: the next fetch downloads them again, as no
+        // download is resumed. That is accepted because it is rare (a folder
+        // held for longer than the tries) and leaves no half-trusted state
+        // behind; the earlier folder is put back when it was moved.
+        let earlier = self.part.join("earlier");
+        let moved = if self.home.exists() {
+            rename_patiently(self.home, &earlier)
+                .await
                 .map_err(|_| FetchError::Unpack("The earlier tools cannot be moved".into()))?;
+            true
+        } else {
+            false
+        };
+        if rename_patiently(&tree, self.home).await.is_err() {
+            if moved {
+                let _ = rename_patiently(&earlier, self.home).await;
+            }
+            return Err(FetchError::Unpack(
+                "The tools cannot be put in place".into(),
+            ));
         }
-        std::fs::rename(&tree, self.home)
-            .map_err(|_| FetchError::Unpack("The tools cannot be put in place".into()))
+        Ok(())
+    }
+
+    /// Hands `so_far` to `progress`, or what it was given before when that
+    /// was more.
+    fn show(&self, so_far: u64, all: u64) {
+        let before = self.shown.fetch_max(so_far, Ordering::Relaxed);
+        (self.progress)(before.max(so_far), all);
     }
 
     /// Up to three tries of `pin`'s archive into `file`; each failed try
@@ -645,6 +743,11 @@ impl Fetching<'_> {
             Ok(Err(error)) => return Err(FetchError::Unreachable(transport(error))),
             Ok(Ok(response)) => response,
         };
+        if response.status().is_redirection() {
+            return Err(FetchError::Unreachable(
+                "The server sent the download to an address that is not allowed".into(),
+            ));
+        }
         if !response.status().is_success() {
             return Err(FetchError::Unreachable(format!(
                 "The server answered {}",
@@ -678,7 +781,7 @@ impl Fetching<'_> {
                     }
                     hash.update(&chunk);
                     out.write_all(&chunk).await.map_err(|_| cannot_write())?;
-                    (self.progress)(done + received, all);
+                    self.show(done + received, all);
                 }
             }
         }
@@ -692,13 +795,18 @@ impl Fetching<'_> {
 }
 
 /// The client of the downloads: no key, no cookie, no referrer, the app's
-/// `User-Agent`, and redirects followed only to an address `allowed` takes.
+/// `User-Agent`, and redirects followed only where `follows` takes them from
+/// the pin's own address (the first of the chain).
 fn client(version: &str) -> Result<reqwest::Client, FetchError> {
     reqwest::Client::builder()
         .redirect(Policy::custom(|attempt| {
+            let allowed = attempt
+                .previous()
+                .first()
+                .is_some_and(|pin| follows(pin, attempt.url()));
             if attempt.previous().len() >= REDIRECTS {
                 attempt.error("too many redirects")
-            } else if allowed(attempt.url()) {
+            } else if allowed {
                 attempt.follow()
             } else {
                 attempt.stop()
@@ -1021,9 +1129,66 @@ mod tests {
             "lpt9.log",
             "com¹",
             "a\0b",
+            "CONIN$",
+            "a/conout$.txt",
+            "Clock$",
         ] {
             assert!(!inside(refused), "{refused}");
         }
+    }
+
+    #[test]
+    fn plain_http_only_beside_a_loopback_pin() {
+        let url = |text: &str| url::Url::parse(text).unwrap();
+        let https = url("https://github.com/a/b.zip");
+        let loopback = url("http://127.0.0.1:9/b.zip");
+        for fine in [&https, &loopback, &url("http://[::1]:9/b.zip")] {
+            assert!(pin_allowed(fine), "{fine}");
+        }
+        for refused in [
+            "http://localhost:9/b.zip",
+            "http://github.com/b.zip",
+            "http://127.0.0.1.example.com/b.zip",
+            "ftp://127.0.0.1/b.zip",
+            "file:///b.zip",
+        ] {
+            assert!(!pin_allowed(&url(refused)), "{refused}");
+        }
+
+        // An https pin is sent on only to https.
+        assert!(follows(&https, &url("https://objects.example.com/b")));
+        assert!(!follows(&https, &url("http://127.0.0.1:9/b")));
+        assert!(!follows(&https, &url("http://[::1]:9/b")));
+        assert!(!follows(&https, &url("http://example.com/b")));
+        // A loopback pin, to https or to another loopback address.
+        assert!(follows(&loopback, &url("http://127.0.0.1:10/b")));
+        assert!(follows(&loopback, &url("https://example.com/b")));
+        assert!(!follows(&loopback, &url("http://localhost:10/b")));
+        assert!(!follows(&loopback, &url("http://example.com/b")));
+    }
+
+    #[tokio::test]
+    async fn a_rename_is_tried_again_for_a_while() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from");
+        std::fs::create_dir(&from).unwrap();
+        // The folder it goes into comes only after a while, as a file an
+        // antivirus held is let go.
+        let later = dir.path().join("later");
+        let to = later.join("to");
+        let made = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            std::fs::create_dir(&later).unwrap();
+        });
+        assert!(rename_patiently(&from, &to).await.is_ok());
+        made.await.unwrap();
+        assert!(to.is_dir());
+
+        // One that never can fails once its tries are spent.
+        let started = std::time::Instant::now();
+        let never = rename_patiently(&dir.path().join("none"), &dir.path().join("x")).await;
+        assert!(never.is_err());
+        assert!(started.elapsed() >= RENAME_WAIT * (RENAME_TRIES - 1));
     }
 
     #[test]
