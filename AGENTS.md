@@ -163,7 +163,12 @@ Tests that run no encode take nothing.
   `folder`, which the page says as "Enter the whole path of a folder, or
   leave it empty." While a job is in hand, `fetch_tools` and
   `set_tools_dirs` answer `job` and change nothing, and Settings disables
-  them.
+  them. Neither stops the engine while a check-in is out: the engine's
+  `stop_if_idle` waits for its answer (sending none meanwhile), and when it
+  brings a job, the job goes on and the command answers `job` too.
+  `downloadFailed` is cleared by any look that finds the tools passing
+  (the fallback after a failed download sets it again) and by a change of
+  folders.
 - Settings ends with the version and the app's notices: the copyright line
   ("Copyright (C) 2026 Owlee Software Ltd"), that it is free software under
   the GPL, version 3 or later, with no warranty, and where the licences are,

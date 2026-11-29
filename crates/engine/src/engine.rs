@@ -395,6 +395,10 @@ enum Command {
     ForceSoftware(bool),
     Limits(Limits),
     ClearCache(oneshot::Sender<u64>),
+    /// Ends the loop if it holds no job: `true` once it has ended, `false`
+    /// when a job is in hand (or a check-in out brought one), and the loop
+    /// goes on.
+    StopIfIdle(oneshot::Sender<bool>),
 }
 
 /// The screens' side of the loop. Dropped without `stop`, it still ends the
@@ -437,6 +441,20 @@ impl Handle {
             return 0;
         }
         freed.await.unwrap_or(0)
+    }
+
+    /// Ends the loop only when it holds no job, and answers whether it ended.
+    /// A check-in that is out is waited for first, and none is sent
+    /// meanwhile: when its answer brings a job, the job is started as usual
+    /// and the loop goes on (`false`). Nothing is cancelled either way. Once
+    /// this answers `true`, `stop` ends nothing but the finished loop.
+    pub async fn stop_if_idle(&self) -> bool {
+        let (reply, ended) = oneshot::channel();
+        if self.commands.send(Command::StopIfIdle(reply)).is_err() {
+            return true;
+        }
+        // A loop that ended without answering (refused its key) holds no job.
+        ended.await.unwrap_or(true)
     }
 
     /// Cancels the job in hand, which then reports nothing, and waits for the
@@ -574,7 +592,13 @@ impl Loop {
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => return,
-                Some(command) = commands.recv() => self.command(command, None),
+                Some(command) = commands.recv() => {
+                    if let Command::StopIfIdle(reply) = command {
+                        let _ = reply.send(true);
+                        return;
+                    }
+                    self.command(command, None);
+                }
                 found = &mut search => break found,
             }
         };
@@ -596,6 +620,8 @@ impl Loop {
         // check-in follows its next end, set when it is offered again.
         let mut unreported: Option<Unreported> = None;
         let mut held: Option<Instant> = None;
+        // A stop asked for while a check-in was out: answered with its answer.
+        let mut idle_stop: Option<oneshot::Sender<bool>> = None;
         let mut sweeps = interval_at(Instant::now() + SWEEP_EVERY, SWEEP_EVERY);
         sweeps.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut refresh = interval(PROGRESS_EVERY);
@@ -607,7 +633,17 @@ impl Loop {
                     self.end_job(&mut in_hand).await;
                     return;
                 }
-                Some(command) = commands.recv() => self.command(command, in_hand.as_ref()),
+                Some(command) = commands.recv() => match command {
+                    Command::StopIfIdle(reply) if in_hand.is_some() => {
+                        let _ = reply.send(false);
+                    }
+                    Command::StopIfIdle(reply) if in_flight.is_some() => idle_stop = Some(reply),
+                    Command::StopIfIdle(reply) => {
+                        let _ = reply.send(true);
+                        return;
+                    }
+                    command => self.command(command, in_hand.as_ref()),
+                },
                 outcome = job_end(&mut in_hand) => {
                     let ended = in_hand.take().expect("the job that ended is in hand");
                     let unauthorized = outcome == Outcome::Unauthorized;
@@ -679,8 +715,16 @@ impl Loop {
                         }
                     }
                     after_end = None;
+                    if let Some(reply) = idle_stop.take() {
+                        if in_hand.is_some() {
+                            let _ = reply.send(false);
+                        } else {
+                            let _ = reply.send(true);
+                            return;
+                        }
+                    }
                 }
-                () = sleep_until(next_at), if in_flight.is_none() => {
+                () = sleep_until(next_at), if in_flight.is_none() && idle_stop.is_none() => {
                     // Tools that are gone stop the asking for work; the job
                     // in hand ends as it would have.
                     if self.tools_present.ask() {
@@ -704,7 +748,13 @@ impl Loop {
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => return,
-                Some(command) = commands.recv() => self.command(command, None),
+                Some(command) = commands.recv() => {
+                    if let Command::StopIfIdle(reply) = command {
+                        let _ = reply.send(true);
+                        return;
+                    }
+                    self.command(command, None);
+                }
             }
         }
     }
@@ -895,6 +945,11 @@ impl Loop {
                     s.limits = limits;
                     s.gpu_given_up = given_up;
                 });
+            }
+            // Never reached: each loop answers it itself, knowing whether a
+            // check-in is out. `false` would change nothing.
+            Command::StopIfIdle(reply) => {
+                let _ = reply.send(false);
             }
             Command::ClearCache(reply) => {
                 // The original of the job in hand stays, and its download's part

@@ -450,7 +450,8 @@ impl App {
     /// and returns when that one ends. Asked for while the files are there
     /// (from Work, or when the app's own copy did not run), it downloads
     /// them afresh; when that fails, the copy in place is used again. The
-    /// error is the word `job`: a job is in hand, and nothing changed.
+    /// error is the word `job`: a job is in hand, or the check-in that was
+    /// out when this was asked brought one, and nothing changed.
     pub async fn fetch_tools(&self) -> Result<(), String> {
         let ToolSource::Toolbox(toolbox) = &self.inner.source else {
             return Ok(());
@@ -493,9 +494,12 @@ impl App {
         let own = self.inner.own();
         let in_place = state == ToolsState::Ready;
         let fresh = in_place || download_broken(&state, &own);
+        // A check-in out may still bring a job: then nothing changes.
+        if !self.inner.leave_work().await {
+            return Err("job".to_owned());
+        }
         self.inner
             .publish(|view| view.tools.download_failed = false);
-        self.inner.leave_work().await;
         match self
             .inner
             .fetch(toolbox.as_ref(), &own, fresh, &cancel)
@@ -554,7 +558,9 @@ impl App {
         self.inner.probing().cancel();
         self.cancel_fetch_tools();
         let _turn = self.inner.lifecycle.lock().await;
-        if self.inner.job_in_hand() {
+        // The engine stops before anything is saved; a check-in out may
+        // still bring a job, and then nothing changes.
+        if !self.inner.leave_work().await {
             return Err("job".to_owned());
         }
         let saved = {
@@ -567,18 +573,18 @@ impl App {
             settings::save(&self.inner.data_dir, &kept).map(|()| kept)
         };
         let Ok(kept) = saved else {
-            // A look cancelled above answered nothing: the gate looks again,
-            // so that it is never left on what it showed then.
-            if !self.inner.is_running() {
-                self.inner.look_and_go_on().await;
-            }
+            // The engine stopped and a look cancelled above answered nothing:
+            // the gate looks again, so that it is never left on what it
+            // showed then.
+            self.inner.look_and_go_on().await;
             return Err("settings".to_owned());
         };
         self.inner.publish(|view| {
             view.tools.ffmpeg_dir = shown(&kept.ffmpeg_dir);
             view.tools.vips_dir = shown(&kept.vips_dir);
+            // The failed download is no longer what the tools are.
+            view.tools.download_failed = false;
         });
-        self.inner.leave_work().await;
         self.inner.look_and_go_on().await;
         Ok(())
     }
@@ -834,6 +840,9 @@ impl Inner {
             Ok(()) => {
                 *self.ready() = Some(tools.clone());
                 self.set_state(ToolsState::Ready);
+                // Whatever failed before, these pass. The fallback after a
+                // failed download says so again once it has looked.
+                self.publish(|view| view.tools.download_failed = false);
                 Some(tools)
             }
             Err(missing) => {
@@ -868,10 +877,18 @@ impl Inner {
     }
 
     /// Under `lifecycle`: stops the engine, if one runs, for the gate to look
-    /// again; the gate says "checking" meanwhile.
-    async fn leave_work(&self) {
-        if !self.is_running() {
-            return;
+    /// again; the gate says "checking" meanwhile. Only an engine with no job
+    /// is stopped: a check-in that is out is waited for, and when it brings
+    /// a job the engine goes on, nothing is cancelled, and this answers
+    /// `false`.
+    async fn leave_work(&self) -> bool {
+        let Some(handle) = self.running().as_ref().map(|r| r.handle.clone()) else {
+            return true;
+        };
+        let idle = handle.stop_if_idle().await;
+        drop(handle);
+        if !idle {
+            return false;
         }
         self.stop_engine().await;
         self.publish(|view| {
@@ -880,6 +897,7 @@ impl Inner {
             view.notice = None;
             view.tools.state = ToolsState::Checking;
         });
+        true
     }
 
     /// Under `lifecycle`, no engine running: downloads the tools, holding the
@@ -1036,15 +1054,29 @@ impl Inner {
 
     /// The tools of the engine `run` are gone and it has no job in hand: it
     /// is stopped and the gate looks again.
-    async fn tools_gone(self: Arc<Self>, run: u64) {
-        let _turn = self.lifecycle.lock().await;
-        if self.running().as_ref().map(|r| r.run) != Some(run) {
-            return;
-        }
-        self.leave_work().await;
-        if let Some(tools) = self.look().await {
-            self.go_on(tools);
-        }
+    ///
+    /// Boxed, so that its type is named: `forward` spawns it, and it may
+    /// spawn `forward` again.
+    fn tools_gone(self: Arc<Self>, run: u64) -> BoxFuture<'static, ()> {
+        Box::pin(async move {
+            let _turn = self.lifecycle.lock().await;
+            if self.running().as_ref().map(|r| r.run) != Some(run) {
+                return;
+            }
+            if !self.leave_work().await {
+                // A job came after all: the engine goes on, and its statuses
+                // are forwarded again; the tools are looked at once it ends.
+                let mut running = self.running();
+                if let Some(r) = running.as_mut().filter(|r| r.run == run) {
+                    let status = r.handle.status();
+                    r.forward = tokio::spawn(forward(Arc::downgrade(&self), run, status));
+                }
+                return;
+            }
+            if let Some(tools) = self.look().await {
+                self.go_on(tools);
+            }
+        })
     }
 }
 

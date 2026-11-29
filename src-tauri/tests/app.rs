@@ -1591,3 +1591,94 @@ async fn the_tools_are_left_alone_while_a_job_is_in_hand() {
     assert_eq!(app.view().borrow().screen, Screen::Work);
     app.quit().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_arriving_while_the_tools_are_changed_is_left_alone() {
+    for action in ["download", "folders"] {
+        let w = world().await;
+        let pics = Pictures::new();
+        let job = w.long_job(&pics).await;
+        w.store
+            .save(&Credentials {
+                server: Url::parse(&w.server.uri()).unwrap(),
+                key: KEY.into(),
+                account: ACCOUNT.into(),
+            })
+            .unwrap();
+        // The first check-in is held open by the server, and brings the job.
+        w.check_ins(move |n| {
+            let reply = answer((n == 0).then(|| job.clone()));
+            if n == 0 {
+                reply.set_delay(Duration::from_millis(1500))
+            } else {
+                reply
+            }
+        })
+        .await;
+        let toolbox = Arc::new(FakeToolbox::with(Ends::Fetched, true));
+        let app = w.gated(toolbox.clone());
+        app.start().await;
+        let out = tokio::time::timeout(Duration::from_secs(30), async {
+            while w.requests_to(CHECK_IN).await == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(out.is_ok(), "{action}: the check-in is out");
+        assert!(!app.busy(), "{action}: no job yet");
+
+        // The command arrives while the check-in is out: it waits for the
+        // answer, which brings a job, and is refused as with a job in hand.
+        let mine = w.dir.path().to_string_lossy().into_owned();
+        let refused = match action {
+            "download" => app.fetch_tools().await,
+            _ => app.set_tools_dirs(Some(mine), None).await,
+        };
+        assert_eq!(refused, Err("job".to_owned()), "{action}");
+        assert_eq!(toolbox.fetches(), 0, "{action}: nothing downloaded");
+        assert!(
+            !w.dir.path().join("settings.json").exists(),
+            "{action}: nothing saved"
+        );
+        // Nothing was cancelled: the job goes on.
+        until(&app, "the encode", encoding).await;
+        assert!(app.busy(), "{action}: the job goes on");
+        assert_eq!(app.view().borrow().screen, Screen::Work);
+        app.quit().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_folders_clears_a_failed_download() {
+    let w = world().await;
+    w.paired().await;
+    let toolbox = FakeToolbox::new(Ends::Fetched);
+    let app = w.gated(toolbox.clone());
+    app.start().await;
+    app.fetch_tools().await.unwrap();
+    toolbox.ends(Ends::Fails(FetchError::Unreachable("no".into())));
+    app.fetch_tools().await.unwrap();
+    assert_eq!(tools_of(&app.view().borrow())["downloadFailed"], true);
+
+    // A folder of one's own for FFmpeg, which passes: the failed download
+    // is no longer what the tools are.
+    let mine = tempfile::tempdir().unwrap();
+    let own = Own {
+        ffmpeg_dir: Some(mine.path().to_owned()),
+        vips_dir: None,
+    };
+    write_tools(&toolbox::locate(w.dir.path(), &own));
+    assert_eq!(
+        app.set_tools_dirs(Some(mine.path().to_string_lossy().into_owned()), None)
+            .await,
+        Ok(())
+    );
+    let view = until(&app, "the engine again", |v| {
+        v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
+    })
+    .await;
+    let tools = tools_of(&view);
+    assert_eq!(tools["state"], "ready");
+    assert_eq!(tools["downloadFailed"], false);
+    app.quit().await;
+}
