@@ -132,6 +132,7 @@ fn fit_table() {
 
 #[tokio::test]
 async fn image_fits_every_limit() {
+    let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let flat = pics.flat(3000, 2000);
     let photo = pics.photo(3000, 2000);
@@ -188,6 +189,7 @@ async fn image_fits_every_limit() {
 
 #[tokio::test]
 async fn image_that_cannot_fit() {
+    let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let photo = pics.photo(64, 64);
     let work = pics.subdir("work");
@@ -207,6 +209,7 @@ async fn image_that_cannot_fit() {
 
 #[tokio::test]
 async fn image_keeps_what_it_had() {
+    let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let source = pics.with_orientation(&pics.with_p3(&pics.photo(4000, 3000)), 6);
     let before = header(&source);
@@ -245,6 +248,7 @@ async fn image_keeps_what_it_had() {
 
 #[tokio::test]
 async fn odd_images() {
+    let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let work = pics.subdir("work");
     let jpeg = settings(1000, 1000, 5_000_000, ImageFormat::Jpeg);
@@ -347,6 +351,7 @@ async fn odd_images() {
 
 #[tokio::test]
 async fn forged_header_lines_are_not_read() {
+    let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let forged = pics.forged(4000, 3000);
     let work = pics.subdir("work");
@@ -376,6 +381,7 @@ async fn forged_header_lines_are_not_read() {
 
 #[tokio::test]
 async fn awkward_paths() {
+    let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let photo = pics.photo(300, 200);
     let dir = pics.subdir("a dir, with [brackets] é");
@@ -410,6 +416,7 @@ async fn awkward_paths() {
 
 #[tokio::test]
 async fn cancel_kills_the_tool() {
+    let _encodes = support::alone().await;
     let pics = Pictures::new();
     let photo = pics.photo(6000, 4000);
     let work = pics.subdir("work");
@@ -498,6 +505,7 @@ async fn run_keeps_a_bounded_part_of_large_output() {
 
 #[tokio::test]
 async fn a_picture_too_large_is_refused_before_it_is_decoded() {
+    let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let work = pics.subdir("work");
     // 65535 by 65535: more than 300,000,000 pixels in 69 bytes.
@@ -545,6 +553,7 @@ async fn a_picture_too_large_is_refused_before_it_is_decoded() {
 
 #[tokio::test]
 async fn the_shrink_stops_after_twelve_tries() {
+    let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let work = pics.subdir("work");
     // Wide enough that twelve halvings leave more than a pixel, under a size
@@ -616,6 +625,7 @@ async fn a_tool_that_takes_too_long_is_ended() {
 
 #[tokio::test]
 async fn a_file_in_the_vips_format_is_refused_before_any_tool_runs() {
+    let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let work = pics.subdir("work");
     let saved = pics.saved_as_vips(&pics.photo(64, 48));

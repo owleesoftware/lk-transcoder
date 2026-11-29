@@ -377,6 +377,7 @@ fn last_result(s: &Status) -> Option<&str> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn check_in_says_what_the_app_is_doing() {
+    let _encodes = support::alone().await;
     let w = world().await;
     let size = w.serve(&w.pics.photo(3000, 2000)).await;
     w.check_ins(move |n, _| {
@@ -481,6 +482,7 @@ async fn check_in_says_what_the_app_is_doing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn one_job_at_a_time() {
+    let _encodes = support::alone().await;
     let w = world().await;
     let size = w.serve(&w.pics.flat(64, 48)).await;
     // Every answer offers a new job.
@@ -541,6 +543,7 @@ async fn one_job_at_a_time() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelled_job_stops_and_reports_nothing() {
+    let _encodes = support::alone().await;
     let w = world().await;
     let size = w.serve(&w.pics.photo(6000, 4000)).await;
     let cancel = Arc::new(AtomicBool::new(false));
@@ -601,6 +604,7 @@ async fn cancelled_job_stops_and_reports_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn server_away_job_carries_on() {
+    let _encodes = support::alone().await;
     let w = world().await;
     let size = w.serve(&w.pics.photo(3000, 2000)).await;
     let away = w.away.clone();
@@ -750,6 +754,7 @@ async fn server_away_waits_double_to_a_minute() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unauthorized_ends_the_work() {
+    let _encodes = support::alone().await;
     let w = world().await;
     let size = w.serve(&w.pics.photo(6000, 4000)).await;
     let cut = Arc::new(AtomicBool::new(false));
@@ -827,6 +832,7 @@ async fn unauthorized_ends_the_work() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_reports_nothing() {
+    let _encodes = support::alone().await;
     let w = world().await;
     let size = w.serve(&w.pics.photo(6000, 4000)).await;
     w.check_ins(move |n, _| {
@@ -839,6 +845,8 @@ async fn stop_reports_nothing() {
     .await;
     let h = w.start();
     w.until_encoding(&h, Duration::from_secs(20)).await;
+    // From the call of `stop`, the encode under way, to its return: the
+    // encode killed, `work/` emptied and the loop ended.
     tokio::time::timeout(Duration::from_secs(2), h.stop())
         .await
         .expect("stop ends the job at once");
@@ -990,6 +998,7 @@ impl CheckInCall for LateCancel {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_late_cancel_spares_the_next_job() {
+    let _encodes = support::alone().await;
     let w = world().await;
     let size = w.serve(&w.pics.photo(600, 400)).await;
     let fake = Arc::new(LateCancel {
@@ -1013,6 +1022,7 @@ async fn a_late_cancel_spares_the_next_job() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_handle_ends_the_job() {
+    let _encodes = support::alone().await;
     let w = world().await;
     let size = w.serve(&w.pics.photo(6000, 4000)).await;
     w.check_ins(move |n, _| {
@@ -1026,6 +1036,7 @@ async fn a_dropped_handle_ends_the_job() {
     let h = w.start();
     w.until_encoding(&h, Duration::from_secs(20)).await;
     drop(h);
+    // From the drop, the encode under way, to `work/` emptied and the job's end said.
     let started = Instant::now();
     while !w.work_files().is_empty() || w.host.awake().len() < 2 {
         assert!(
