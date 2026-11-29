@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
+  },
+  "enabledPlugins": {
+    "owlee-factory@owlee-software-factory": true,
+    "superpowers@claude-plugins-official": true,
+    "context7@claude-plugins-official": true,
+    "code-review@claude-plugins-official": true
+  },
+  "extraKnownMarketplaces": {
+    "owlee-software-factory": {
+      "source": {
+        "source": "github",
+        "repo": "owleesoftware/owlee-software-factory"
+      }
+    }
+  },
+  "sandbox": {
+    "enabled": true
+  }
+}
