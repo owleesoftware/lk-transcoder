@@ -1,9 +1,10 @@
-// The one module that talks to Tauri: the six commands and the two events,
+// The one module that talks to Tauri: the seven commands and the two events,
 // as plain functions.
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Backend, View } from './app.svelte';
+import { isConnectWord } from './text';
 
 export const backend: Backend = {
 	view: () => invoke<View>('view'),
@@ -12,13 +13,15 @@ export const backend: Backend = {
 			await invoke('connect', { code });
 			return null;
 		} catch (word) {
-			return typeof word === 'string' ? word : 'unreachable';
+			// A refused permission or a broken bridge is not the app's word.
+			return isConnectWord(word) ? word : 'unreachable';
 		}
 	},
 	setPaused: (paused) => invoke('set_paused', { paused }),
 	clearCache: () => invoke<number>('clear_cache'),
 	disconnect: () => invoke('disconnect'),
 	quit: () => invoke('quit'),
+	keepWorking: () => invoke('keep_working'),
 	onView: (handler) => listen<View>('view', (event) => handler(event.payload)),
 	onCloseAsked: (handler) => listen('close-asked', () => handler())
 };

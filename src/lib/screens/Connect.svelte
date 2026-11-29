@@ -7,9 +7,12 @@
 
 	let { app }: { app: AppState } = $props();
 
-	function submit(event: SubmitEvent) {
+	// After a failed connect the field takes the focus, so a screen reader
+	// reads it with the message tied to it by `aria-describedby`.
+	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		void app.connect();
+		await app.connect();
+		if (app.message) document.getElementById('code')?.focus();
 	}
 </script>
 

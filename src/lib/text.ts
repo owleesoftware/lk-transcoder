@@ -2,6 +2,7 @@
 // never writes its own text.
 
 export const text = {
+	busy: 'Working…',
 	connect: {
 		heading: 'Connect this transcoder',
 		label: 'Code',
@@ -50,10 +51,12 @@ const connectSentences: Record<string, string> = {
 	not_secure: "The server's address in the code must start with https.",
 	invalid_code: 'This code is not valid or has been used. Get a new code under Queue in Lightkeeper.',
 	unreachable: 'The server cannot be reached. Check the connection and try again.',
-	store: "The key cannot be kept in this PC's credential store. Try again.",
+	store: "The key could not be kept on this PC. Ask for a new code on the transcoder's page under Queue, and try again.",
 	data_dir:
-		'The app cannot use its data folder. Check that the disk has room and that the folder can be written to.',
-	unauthorized: 'This transcoder is no longer connected. Get a new code under Queue in Lightkeeper.'
+		'The app cannot use its data folder. Check that the disk has room and that the folder can be written to, then start the app again.',
+	connected: 'This transcoder is already connected.',
+	unauthorized: 'This transcoder is no longer connected. Get a new code under Queue in Lightkeeper.',
+	unreadable: "The saved key cannot be read. Ask for a new code on the transcoder's page under Queue."
 };
 
 /** The words `connect` answers. */
@@ -65,11 +68,18 @@ export const CONNECT_WORDS = [
 	'invalid_code',
 	'unreachable',
 	'store',
-	'data_dir'
+	'data_dir',
+	'connected'
 ] as const;
 
+/** The sentence of a word; anything else (a bridge's own error, say) is never shown as it is. */
 export function connectMessage(word: string): string {
-	return connectSentences[word] ?? word;
+	return connectSentences[word] ?? connectSentences.unreachable;
+}
+
+/** Whether the back end answered one of the app's words. */
+export function isConnectWord(word: unknown): word is string {
+	return typeof word === 'string' && Object.hasOwn(connectSentences, word);
 }
 
 /** Why a job failed: the app's five reasons, then the server's four. */

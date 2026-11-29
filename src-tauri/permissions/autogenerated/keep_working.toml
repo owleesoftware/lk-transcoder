@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keep-working"
+description = "Enables the keep_working command without any pre-configured scope."
+commands.allow = ["keep_working"]
+
+[[permission]]
+identifier = "deny-keep-working"
+description = "Denies the keep_working command without any pre-configured scope."
+commands.deny = ["keep_working"]

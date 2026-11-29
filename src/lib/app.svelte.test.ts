@@ -39,6 +39,9 @@ function fake(first: View, connectAnswer: string | null = null) {
 		quit: async () => {
 			calls.push('quit');
 		},
+		keepWorking: async () => {
+			calls.push('keepWorking');
+		},
 		onView: async (handler) => {
 			sendView = handler;
 			return () => {};
@@ -83,7 +86,7 @@ describe('app_state', () => {
 		f.askClose();
 		expect(app.closeAsked).toBe(true);
 		await app.quit();
-		expect(f.calls).toEqual(['quit']);
+		expect(f.calls).toEqual(['keepWorking', 'quit']);
 	});
 
 	test('a failed connect keeps the typed code and shows its sentence', async () => {

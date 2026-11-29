@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may ask of the back end: the app's six commands, and listening to the events `view` and `close-asked`. The close of the window is handled in Rust and needs nothing here.",
+  "description": "What the main window may ask of the back end: the app's seven commands, and listening to the events `view` and `close-asked`. The close of the window is handled in Rust and needs nothing here.",
   "windows": ["main"],
   "permissions": [
     "allow-view",
@@ -10,6 +10,7 @@
     "allow-clear-cache",
     "allow-disconnect",
     "allow-quit",
+    "allow-keep-working",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

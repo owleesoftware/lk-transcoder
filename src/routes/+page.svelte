@@ -62,7 +62,7 @@
 						role="tab"
 						id="tab-{tab}"
 						aria-selected={app.tab === tab}
-						aria-controls="panel-{tab}"
+						aria-controls={app.tab === tab ? `panel-${tab}` : undefined}
 						tabindex={app.tab === tab ? 0 : -1}
 						class={tabClass(tab)}
 						onclick={() => (app.tab = tab)}>{text.tabs[tab]}</button

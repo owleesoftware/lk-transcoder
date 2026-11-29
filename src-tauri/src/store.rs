@@ -36,17 +36,38 @@ struct Secret {
 }
 
 /// The system's store: the Credential Manager on Windows, the Keychain on a Mac.
-pub struct Keyring;
+pub struct Keyring {
+    service: String,
+}
 
 impl Keyring {
-    fn entry() -> Result<keyring::Entry, StoreError> {
-        keyring::Entry::new(SERVICE, ACCOUNT).map_err(|_| StoreError::Unavailable)
+    /// The app's entry: service `SERVICE`, account `ACCOUNT`.
+    pub fn new() -> Keyring {
+        Keyring::with_service(SERVICE)
+    }
+
+    /// An entry under another service, for the tests that use the real store.
+    #[doc(hidden)]
+    pub fn with_service(service: &str) -> Keyring {
+        Keyring {
+            service: service.to_owned(),
+        }
+    }
+
+    fn entry(&self) -> Result<keyring::Entry, StoreError> {
+        keyring::Entry::new(&self.service, ACCOUNT).map_err(|_| StoreError::Unavailable)
+    }
+}
+
+impl Default for Keyring {
+    fn default() -> Self {
+        Keyring::new()
     }
 }
 
 impl CredentialStore for Keyring {
     fn load(&self) -> Result<Option<Credentials>, StoreError> {
-        let text = match Keyring::entry()?.get_password() {
+        let text = match self.entry()?.get_password() {
             Ok(text) => text,
             Err(keyring::Error::NoEntry) => return Ok(None),
             Err(keyring::Error::BadEncoding(_)) => return Err(StoreError::Unreadable),
@@ -68,13 +89,13 @@ impl CredentialStore for Keyring {
             account: credentials.account.clone(),
         };
         let text = serde_json::to_string(&secret).map_err(|_| StoreError::Unavailable)?;
-        Keyring::entry()?
+        self.entry()?
             .set_password(&text)
             .map_err(|_| StoreError::Unavailable)
     }
 
     fn clear(&self) -> Result<(), StoreError> {
-        match Keyring::entry()?.delete_credential() {
+        match self.entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(StoreError::Unavailable),
         }
@@ -128,13 +149,24 @@ mod tests {
         assert!(store.load().unwrap().is_none());
     }
 
-    /// Touches the real store of the machine it runs on: run it by hand with
-    /// `cargo test -p lk-transcoder keyring_round_trip -- --ignored`. It
-    /// removes what it wrote, and any key a paired app had kept with it.
+    /// Touches the real store of the machine it runs on, under a service of
+    /// its own: run it by hand with
+    /// `cargo test -p lk-transcoder --lib keyring_round_trip -- --ignored`.
     #[test]
     #[ignore = "uses the system's credential store"]
     fn keyring_round_trip() {
-        let store = Keyring;
+        /// Removes the test's entry however the test ends.
+        struct Removes(Keyring);
+        impl Drop for Removes {
+            fn drop(&mut self) {
+                let _ = self.0.clear();
+            }
+        }
+        let store = Removes(Keyring::with_service(
+            "Lightkeeper Transcoder round trip test",
+        ));
+        let store = &store.0;
+        store.clear().unwrap();
         store.save(&credentials()).unwrap();
         let held = store.load().unwrap().expect("the credentials");
         assert_eq!(held.key, "lk_test_key");

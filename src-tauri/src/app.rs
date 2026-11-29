@@ -39,7 +39,7 @@ pub struct View {
     /// The engine's status while it runs; `None` on Connect.
     pub status: Option<Status>,
     pub version: String,
-    /// Why Connect is shown, as a word (`unauthorized`, `data_dir`, `store`), or `None`.
+    /// Why Connect is shown, as a word (`unauthorized`, `data_dir`, `unreadable`), or `None`.
     pub notice: Option<String>,
 }
 
@@ -115,7 +115,8 @@ impl App {
                 }
             }
             Ok(None) => self.inner.show_connect(None),
-            Err(_) => self.inner.show_connect(Some("store")),
+            // The entry is there but cannot be read: a new code replaces it.
+            Err(_) => self.inner.show_connect(Some("unreadable")),
         }
     }
 
@@ -124,13 +125,18 @@ impl App {
     }
 
     /// Parses the code, pairs, keeps the key, starts the engine. The error is
-    /// a word: `empty`, `no_token`, `bad_address`, `not_secure`,
-    /// `invalid_code`, `unreachable`, `store` or `data_dir`.
+    /// a word: `connected` (an engine already runs, and is left alone),
+    /// `empty`, `no_token`, `bad_address`, `not_secure`, `invalid_code`,
+    /// `unreachable`, `store` or `data_dir`.
     pub async fn connect(&self, code: &str) -> Result<(), String> {
         let _turn = self.inner.lifecycle.lock().await;
-        self.inner.stop_engine().await;
+        if self.inner.is_running() {
+            return Err("connected".to_owned());
+        }
         let code = parse_code(code).map_err(|e| code_word(&e).to_owned())?;
         let (credentials, _) = pair(&code).await.map_err(|e| pair_word(&e).to_owned())?;
+        // Whatever was kept before, readable or not, gives way to the new key.
+        let _ = self.inner.store.clear();
         self.inner
             .store
             .save(&credentials)

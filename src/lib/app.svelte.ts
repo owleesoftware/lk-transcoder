@@ -45,7 +45,7 @@ export interface View {
 	notice: string | null;
 }
 
-/** The back end's six commands and two events. */
+/** The back end's seven commands and two events. */
 export interface Backend {
 	view(): Promise<View>;
 	/** `null` once connected, else the word that says why not. */
@@ -54,6 +54,8 @@ export interface Backend {
 	clearCache(): Promise<number>;
 	disconnect(): Promise<void>;
 	quit(): Promise<void>;
+	/** The question on close was answered "Keep working". */
+	keepWorking(): Promise<void>;
 	onView(handler: (view: View) => void): Promise<() => void>;
 	onCloseAsked(handler: () => void): Promise<() => void>;
 }
@@ -163,6 +165,7 @@ export class AppState {
 
 	keepWorking() {
 		this.closeAsked = false;
+		void this.#backend.keepWorking();
 	}
 
 	async quit() {

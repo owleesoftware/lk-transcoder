@@ -11,7 +11,8 @@ describe('text_table', () => {
 			'invalid_code',
 			'unreachable',
 			'store',
-			'data_dir'
+			'data_dir',
+			'connected'
 		]);
 		for (const word of CONNECT_WORDS) {
 			const sentence = connectMessage(word);
@@ -19,8 +20,15 @@ describe('text_table', () => {
 			expect(sentence).not.toContain('_');
 		}
 		expect(connectMessage('data_dir')).toBe(
-			'The app cannot use its data folder. Check that the disk has room and that the folder can be written to.'
+			'The app cannot use its data folder. Check that the disk has room and that the folder can be written to, then start the app again.'
 		);
+		expect(connectMessage('store')).toBe(
+			"The key could not be kept on this PC. Ask for a new code on the transcoder's page under Queue, and try again."
+		);
+		expect(connectMessage('unreadable')).toBe(
+			"The saved key cannot be read. Ask for a new code on the transcoder's page under Queue."
+		);
+		expect(connectMessage('connected')).toBe('This transcoder is already connected.');
 		expect(connectMessage('unauthorized')).toBe(
 			'This transcoder is no longer connected. Get a new code under Queue in Lightkeeper.'
 		);
@@ -44,6 +52,10 @@ describe('text_table', () => {
 		expect(reasonText('quota_exceeded')).toBe(
 			"The owner of the directory has no room left at the variant's location."
 		);
+	});
+
+	test('a word that is not one of the app\'s is never shown as it is', () => {
+		expect(connectMessage('permission denied: allow-connect')).toBe(connectMessage('unreachable'));
 	});
 
 	test('an unknown reason comes back unchanged', () => {

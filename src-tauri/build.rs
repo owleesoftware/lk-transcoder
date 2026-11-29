@@ -12,6 +12,7 @@ fn main() {
         "clear_cache",
         "disconnect",
         "quit",
+        "keep_working",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("the Tauri build step");

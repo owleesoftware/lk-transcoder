@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { HTMLButtonAttributes } from 'svelte/elements';
+	import { text } from '$lib/text';
 
 	// A button with a body: something pressed to make a thing happen.
 	interface Props extends HTMLButtonAttributes {
@@ -15,7 +16,7 @@
 
 	let {
 		busy = false,
-		busyLabel = 'Working…',
+		busyLabel = text.busy,
 		variant = 'primary',
 		size = 'full',
 		type = 'button',

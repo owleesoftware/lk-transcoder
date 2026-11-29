@@ -47,15 +47,26 @@ network.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: six commands (`view`, `connect`, `set_paused`,
-  `clear_cache`, `disconnect`, `quit`), the events `view` and `close-asked`,
-  and the window's close. Each command has its own permission
-  (`src-tauri/build.rs`); `capabilities/default.json` grants those and the
-  listening to events, nothing else.
-- No test touches the real credential store but one, ignored, that a person
-  runs by hand: `cargo test -p lk-transcoder keyring_round_trip -- --ignored`.
-  It removes what it wrote, and with it any key a paired app kept on that
-  machine.
+  the thin layer: seven commands (`view`, `connect`, `set_paused`,
+  `clear_cache`, `disconnect`, `quit`, `keep_working`), the events `view`
+  and `close-asked`, and the window's close. Each command has its own
+  permission (`src-tauri/build.rs`); `capabilities/default.json` grants
+  those and the listening to events, nothing else.
+- Closing with a job in hand raises a question; a second close within 3
+  seconds of an unanswered question does nothing, a later one quits
+  (`on_close` in `lib.rs`), so a broken page never traps the user.
+- Two tests use the real credential store, each under a service name of its
+  own (never the app's), and remove their entry however they end. They are
+  ignored; a person runs them by hand:
+  `cargo test -p lk-transcoder --lib keyring_round_trip -- --ignored` and
+  `cargo test -p lk-transcoder --test app keyring_through_the_app -- --ignored`
+  (the second connects, starts again without a code and disconnects through
+  `App`). They pass on a Mac; the Windows Credential Manager is proven only by
+  running them on Windows.
+- On a Mac, an entry made by another program (the `security` tool, say)
+  makes the Keychain ask the person before the app may read it, even with
+  `-A`, and the app waits for the answer. Entries the app wrote itself are
+  read without a question.
 - The real `Host` (`src-tauri/src/host.rs`) keeps the system from idle sleep
   while a job runs (never the display) with a `keepawake` guard made and
   dropped on a thread of its own: on Windows the guard belongs to the thread
@@ -96,6 +107,9 @@ print it. Plain `cargo test` skips the test.
 
 `bun run tauri dev` opens the window on the Vite server at
 `http://localhost:1420`. The port is fixed: the run fails if it is taken.
+Vite and SvelteKit read env files only from `env/` (absent), never from the
+root: this repository is public and its build must never read a workspace's
+`.env`.
 
 ## Local gotchas
 
