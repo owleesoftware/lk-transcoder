@@ -110,7 +110,7 @@ fn encode_args_table() {
         source,
         out,
     ));
-    let expected = "-hide_banner -nostdin -y -noautorotate -i /data/cache/3f2a9c \
+    let expected = "-hide_banner -nostdin -v error -y -noautorotate -i /data/cache/3f2a9c \
         -map 0:V:0 -map 0:a:0? -dn -sn -map_chapters -1 -map_metadata 0 \
         -c:v libx264 -preset medium -crf 27 -pix_fmt yuv420p \
         -fps_mode passthrough -enc_time_base demux -c:a copy \
@@ -661,7 +661,7 @@ async fn a_cut_source_leaves_nothing() {
 }
 
 #[tokio::test]
-async fn a_failing_tool_names_its_last_line() {
+async fn a_failing_tool_names_its_first_line() {
     let _encodes = support::heavy().await;
     // ffprobe in the place of ffmpeg reads the source, then refuses the
     // encode's arguments.
@@ -694,6 +694,31 @@ async fn a_failing_tool_names_its_last_line() {
         files_in(&work).is_empty(),
         "left behind: {:?}",
         files_in(&work)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_encode_says_why() {
+    let _encodes = support::heavy().await;
+    // HEVC inside 2 by 2: x265 refuses a picture that small. FFmpeg's last
+    // line is always "Conversion failed!"; its first error line is the cause.
+    let clips = Clips::new();
+    let outcome = make(&clips, &clips.base(), &settings(2, 2, Codec::Hevc)).await;
+    match &outcome.result {
+        Err(JobError::Encoder(detail)) => {
+            assert!(detail.contains("Image size is too small"), "{detail}");
+            assert!(!detail.contains("Conversion failed"), "{detail}");
+            assert!(
+                !detail.contains('\n') && detail.chars().count() <= 200,
+                "{detail}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        files_in(&outcome.work).is_empty(),
+        "{:?}",
+        files_in(&outcome.work)
     );
 }
 

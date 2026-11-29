@@ -289,7 +289,8 @@ async fn gpu_failure_retries_in_software() {
     assert!(each.iter().all(|run| rises(run)), "{progress:?}");
     assert_eq!(each[1].last(), Some(&1.0), "{progress:?}");
 
-    // A tool that always fails: two runs, and the software run's last line.
+    // A tool that always fails: two runs, and the software run's first
+    // error line.
     let refusing = Tools {
         ffmpeg: tools.ffprobe.clone(),
         ..tools.clone()
@@ -312,16 +313,16 @@ async fn gpu_failure_retries_in_software() {
         .output()
         .expect("ffprobe");
     assert!(!said.status.success());
-    let last: String = String::from_utf8_lossy(&said.stderr)
+    let first: String = String::from_utf8_lossy(&said.stderr)
         .lines()
         .map(str::trim)
-        .rfind(|l| !l.is_empty())
-        .expect("a last line")
+        .find(|l| !l.is_empty())
+        .expect("a first line")
         .chars()
         .take(200)
         .collect();
     match &outcome.result {
-        Err(JobError::Encoder(detail)) => assert_eq!(detail, &last),
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, &first),
         other => panic!("{other:?}"),
     }
     assert_eq!(outcome.progress, [0.0, 0.0], "two runs");

@@ -313,6 +313,7 @@ async fn produce(
             make_image(&ctx.tools, &source, settings, work, &encoding, cancel).await?
         }
         Recipe::Video(settings) => {
+            room_to_encode(ctx.host.as_ref(), work, job.asset.size)?;
             make_video(&ctx.tools, &source, settings, gpu, work, &encoding, cancel).await?
         }
     };
@@ -325,6 +326,21 @@ async fn produce(
         waits,
     )
     .await
+}
+
+/// A video's encode needs at least its original's size free on the volume of
+/// the work directory. The download's check leaves that much only when it
+/// ran: an original found in the cache skips it.
+fn room_to_encode(host: &dyn Host, work: &Path, needed: u64) -> Result<(), JobError> {
+    let free = host
+        .free_space(work)
+        .map_err(|_| JobError::NoSpace("The free space cannot be read".into()))?;
+    if free < needed {
+        return Err(JobError::NoSpace(format!(
+            "Needs {needed} bytes free, has {free}"
+        )));
+    }
+    Ok(())
 }
 
 /// What a job makes, with the recipe's settings.

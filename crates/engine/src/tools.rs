@@ -252,16 +252,34 @@ async fn keep(mut stream: impl AsyncRead + Unpin, which: Keep) -> Vec<u8> {
     kept
 }
 
+/// The most characters of a tool's line that a detail keeps.
+const LINE_CHARS: usize = 200;
+
+/// A line cut to 200 characters.
+pub(crate) fn cut_line(line: &str) -> String {
+    line.chars().take(LINE_CHARS).collect()
+}
+
 /// The last line a tool wrote to its error output, cut to 200 characters.
 pub(crate) fn last_line(stderr: &str) -> String {
-    stderr
-        .lines()
-        .map(str::trim)
-        .rfind(|line| !line.is_empty())
-        .unwrap_or("")
-        .chars()
-        .take(200)
-        .collect()
+    cut_line(
+        stderr
+            .lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty())
+            .unwrap_or(""),
+    )
+}
+
+/// The first line a tool wrote to its error output, cut to 200 characters.
+pub(crate) fn first_line(stderr: &str) -> String {
+    cut_line(
+        stderr
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or(""),
+    )
 }
 
 #[cfg(test)]

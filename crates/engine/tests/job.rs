@@ -327,6 +327,43 @@ async fn video_job_from_source_to_done() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_video_without_room_for_its_encode_is_no_space() {
+    let _encodes = support::heavy().await;
+    // The original is in the cache, so the download's check of the space
+    // never ran: the encode's own check finds less free than the original's
+    // size, and no tool runs.
+    let clips = clips::Clips::new();
+    let w = world_with(0, Duration::from_secs(2)).await;
+    let clip = clips.base();
+    let size = std::fs::metadata(&clip).unwrap().len();
+    let mut the_job = as_video(job(Kind::Video, size, h264(320, 60)));
+    the_job.asset.object_id = Uuid::from_u128(300);
+    std::fs::copy(&clip, w.ctx.cache.part_path(the_job.asset.object_id)).unwrap();
+    w.ctx
+        .cache
+        .keep(the_job.asset.object_id, size, std::time::SystemTime::now())
+        .unwrap();
+    w.answer("fail", 204, json!({})).await;
+    let detail = format!("Needs {size} bytes free, has 0");
+    assert_eq!(
+        w.run(&the_job).await,
+        Outcome::Failed {
+            reason: "no_space".into(),
+            detail: detail.clone(),
+            reported: true,
+        }
+    );
+    let fails = w.requests("POST", &route("fail")).await;
+    assert_eq!(
+        body_of(&fails[0]),
+        json!({ "reason": "no_space", "detail": detail })
+    );
+    assert!(w.requests("POST", &route("source")).await.is_empty());
+    assert!(w.requests("POST", &route("output")).await.is_empty());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn job_failures_are_reported() {
     let failed = |reason: &str, detail: &str| Outcome::Failed {
         reason: reason.into(),

@@ -197,7 +197,8 @@ goes however the job ends. A job of a kind the app does not know is still
   +faststart+use_metadata_tags` put the index first, so the variant plays
   before it has fully arrived, and keep the container's tags;
   `-map_metadata 0` copies them; `-progress pipe:1 -nostats` give the
-  percent. HEVC is tagged `hvc1`, as Apple's players want it. Only numbers
+  percent; `-v error` leaves only errors on the error output (FFmpeg 9.1
+  still writes `-progress` to its pipe at `-v error`, tried). HEVC is tagged `hvc1`, as Apple's players want it. Only numbers
   and fixed words of the recipe are used, never its text.
 - **What a variant keeps.** The phone's own tags, as the original has them
   (`com.apple.quicktime.make`, and the place of filming,
@@ -239,12 +240,28 @@ goes however the job ends. A job of a kind the app does not know is still
   -qp_i <n> -qp_p <n>`, plus `-qp_b <n>` for H.264 only (FFmpeg 9.1's
   `hevc_amf` has no `qp_b`), with `nv12`. A full-range source (`yuvj420p`)
   is always encoded in software, which keeps its range.
+- **A failed encode.** FFmpeg 9.1's last line of a failed encode is always
+  "Conversion failed!", so the detail is the tool's first error line (cut to
+  200 characters), at `-v error` the cause: x265 refusing a 2 by 2 HEVC
+  target prints first `[libx265 @ 0x...] Image size is too small (2x2).`; a
+  full disk, `[vost#0:0/libx264 @ 0x...] Error submitting a packet to the
+  muxer: No space left on device`. A line that says "No space left on
+  device" (or "Error number -28 occurred", FFmpeg's fallback for `ENOSPC`)
+  makes the failure `no_space` with that line, never tried again in
+  software. The sentence is the same on Windows: FFmpeg's `av_strerror`
+  (`libavutil/error.c`) has its own table, `ENOSPC` "No space left on
+  device" among it, for a build without `strerror_r`, as the MinGW-built
+  Windows packages are; on a Mac it comes from the C library's `strerror`.
+  Before a video's encode the volume of the work directory must have the
+  original's size free, else `no_space` "Needs <n> bytes free, has <m>"
+  and no tool runs (`room_to_encode` in `job.rs`: the download's check
+  leaves that much only when it ran, and a cached original skips it).
 - **The retry.** A GPU encode whose tool fails, whose result fails the check,
   or that runs past the 12-hour `ENCODE_LIMIT` (a driver that hangs) has its
   file removed and is made once more in software, with 12 hours of its
   own; its progress starts from 0 again (the job's percent, which only
   rises, holds until the second run passes it). A second failure is the
-  software run's: the tool's last line, or what the check found. A cancel is
+  software run's: the tool's first error line, or what the check found. A cancel is
   never tried again. Only `work/out.mp4` is written, and left only on success.
 - The GPU arguments were checked against FFmpeg's source and as lists in the
   tests; no machine of the tests has such a GPU (the Mac's FFmpeg has none
@@ -423,7 +440,7 @@ root: this repository is public and its build must never read a workspace's
   keeps to `work/out.<ext>`, so the quality search keeps its best file while it
   tries others; only `out.<ext>` is left.
 - A failure's detail is sent to the server and shown in the app with the
-  data directory's path replaced by `<data folder>`: a tool's last line
+  data directory's path replaced by `<data folder>`: a tool's line
   often quotes a file, and the path holds the name of the system's account.
 - A signed address of the storage must be `https`; plain `http` to
   `localhost` or `127.0.0.1` is taken only when the paired server's own

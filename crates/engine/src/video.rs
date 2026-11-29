@@ -15,7 +15,7 @@ use crate::api::{Codec, VideoSettings};
 use crate::error::JobError;
 use crate::image::{Leftovers, Made};
 use crate::size::fit;
-use crate::tools::{Tools, last_line, run, run_lines};
+use crate::tools::{Tools, cut_line, first_line, run, run_lines};
 
 const UNREADABLE: &str = "Not a video the app can read";
 /// How long one run of ffprobe may take.
@@ -481,6 +481,8 @@ fn trial_args(encoder: Encoder) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "-hide_banner",
         "-nostdin",
+        "-v",
+        "error",
         "-f",
         "lavfi",
         "-i",
@@ -565,7 +567,15 @@ pub fn encode_args(
     let mut args = Vec::new();
     push(
         &mut args,
-        &["-hide_banner", "-nostdin", "-y", "-noautorotate", "-i"],
+        &[
+            "-hide_banner",
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-noautorotate",
+            "-i",
+        ],
     );
     args.push(input_arg(source));
     push(
@@ -814,14 +824,33 @@ async fn encode(
     };
     let ran = run_lines(&tools.ffmpeg, &args, cancel, limit, &on_line).await?;
     if !ran.ok {
-        let line = last_line(&ran.stderr);
-        return Err(JobError::Encoder(if line.is_empty() {
-            "ffmpeg failed and said nothing".to_owned()
-        } else {
-            line
-        }));
+        return Err(encode_failure(&ran.stderr));
     }
     check_result(tools, out, facts, settings, target, cancel).await
+}
+
+/// How FFmpeg says that the disk is full: `ENOSPC`'s sentence, the same on a
+/// Mac (the C library's `strerror`) and on Windows (FFmpeg's own table of
+/// `libavutil/error.c`, used by a build without `strerror_r`, as the MinGW
+/// builds are), and FFmpeg's fallback for an error it has no words for,
+/// with `ENOSPC`'s number, 28 on both systems.
+const DISK_FULL: [&str; 2] = ["No space left on device", "Error number -28 occurred"];
+
+/// What a failed encode ends with, from the tool's error output at `-v error`:
+/// its first line names the cause (the last is always "Conversion failed!").
+/// A line that says the disk is full makes it `NoSpace`, with that line,
+/// which is never tried again in software.
+fn encode_failure(stderr: &str) -> JobError {
+    let lines = || stderr.lines().map(str::trim);
+    if let Some(full) = lines().find(|line| DISK_FULL.iter().any(|s| line.contains(s))) {
+        return JobError::NoSpace(cut_line(full));
+    }
+    let line = first_line(stderr);
+    JobError::Encoder(if line.is_empty() {
+        "ffmpeg failed and said nothing".to_owned()
+    } else {
+        line
+    })
 }
 
 /// One video job: the probe, the target, the encode to `work/out.mp4`, and
@@ -946,7 +975,8 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let start = "-hide_banner -nostdin -f lavfi -i testsrc2=size=256x256:rate=30 -frames:v 10";
+        let start =
+            "-hide_banner -nostdin -v error -f lavfi -i testsrc2=size=256x256:rate=30 -frames:v 10";
         assert_eq!(
             words(Encoder::Nvenc),
             format!(
@@ -965,6 +995,49 @@ mod tests {
                 "{start} -c:v h264_amf -quality quality -rc cqp -qp_i 30 -qp_p 30 -qp_b 30 -pix_fmt nv12 -f null -"
             )
         );
+    }
+
+    #[test]
+    fn a_failed_encode_is_named_by_its_first_error_line() {
+        let detail = |error: JobError| match error {
+            JobError::Encoder(d) => ("encoder", d),
+            JobError::NoSpace(d) => ("no space", d),
+            other => panic!("{other:?}"),
+        };
+        // What FFmpeg 9.1 prints at `-v error` when x265 refuses the size.
+        let refused = "[libx265 @ 0x144e07b80] Image size is too small (2x2).\n\
+            [vost#0:0/libx265 @ 0x144e078c0] [enc:libx265 @ 0x6000003a4d20] Error while opening encoder\n\
+            Conversion failed!\n";
+        assert_eq!(
+            detail(encode_failure(refused)),
+            (
+                "encoder",
+                "[libx265 @ 0x144e07b80] Image size is too small (2x2).".to_owned()
+            )
+        );
+        assert_eq!(
+            detail(encode_failure("\n  \n")),
+            ("encoder", "ffmpeg failed and said nothing".to_owned())
+        );
+        let long = format!("{}\nConversion failed!", "x".repeat(300));
+        assert_eq!(detail(encode_failure(&long)).1, "x".repeat(200));
+
+        // A full disk, as FFmpeg says it on a Mac and on Windows: the same
+        // sentence, from the C library's strerror on a Mac and from FFmpeg's
+        // own table in a build without strerror_r (the Windows builds);
+        // "Error number -28 occurred" is FFmpeg's fallback for ENOSPC.
+        let full = [
+            "[vost#0:0/libx264 @ 0x10fe04d70] Error submitting a packet to the muxer: No space left on device",
+            "[out#0/mp4 @ 000001d2c3e4f5a0] Error writing trailer: No space left on device",
+            "[out#0/mp4 @ 000001d2c3e4f5a0] Error muxing a packet: Error number -28 occurred",
+        ];
+        for line in full {
+            let stderr = format!("[libx264 @ 0x1] something first\n{line}\nConversion failed!\n");
+            assert_eq!(
+                detail(encode_failure(&stderr)),
+                ("no space", line.to_owned())
+            );
+        }
     }
 
     #[test]
