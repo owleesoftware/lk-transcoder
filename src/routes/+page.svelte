@@ -5,6 +5,7 @@
 	import Button from '$lib/components/Button.svelte';
 	import Connect from '$lib/screens/Connect.svelte';
 	import Settings from '$lib/screens/Settings.svelte';
+	import Tools from '$lib/screens/Tools.svelte';
 	import UpdateRequired from '$lib/screens/UpdateRequired.svelte';
 	import Work from '$lib/screens/Work.svelte';
 	import { text } from '$lib/text';
@@ -52,13 +53,15 @@
 </script>
 
 <main class="min-h-dvh bg-page font-sans text-ink">
-	{#if app.checking}
+	{#if app.page === 'checking'}
 		<p class="mx-auto w-full max-w-md px-4 py-10 text-muted" role="status">{text.update.checking}</p>
-	{:else if app.required}
+	{:else if app.page === 'update' && app.required}
 		<UpdateRequired {app} version={app.required} />
-	{:else if app.screen === 'connect'}
+	{:else if app.page === 'tools'}
+		<Tools {app} />
+	{:else if app.page === 'connect'}
 		<Connect {app} />
-	{:else if app.screen === 'work' && app.status && app.view}
+	{:else if app.page === 'work' && app.status && app.view}
 		<div class="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-6">
 			<div role="tablist" class="flex gap-2" tabindex="-1" onkeydown={onTabKey}>
 				{#each app.tabs as tab (tab)}

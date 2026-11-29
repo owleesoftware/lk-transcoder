@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { LIMIT_KEYS, type AppState, type LimitKey, type Status } from '$lib/app.svelte';
+	import { LIMIT_KEYS, dirOf, type AppState, type LimitKey, type Status } from '$lib/app.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import Field from '$lib/components/Field.svelte';
 	import Toggle from '$lib/components/Toggle.svelte';
+	import ToolFolders from '$lib/components/ToolFolders.svelte';
 	import { bytes, text } from '$lib/text';
 
 	let { app, status, version }: { app: AppState; status: Status; version: string } = $props();
@@ -10,9 +11,44 @@
 	function onkeydown(key: LimitKey, event: KeyboardEvent) {
 		if (event.key === 'Enter') void app.commitLimit(key);
 	}
+
+	const pins = $derived(app.tools?.pins ?? []);
+	/** Some tool is the app's download, which can be fetched again. */
+	const downloads = $derived(pins.some((pin) => !app.tools?.[dirOf(pin)]));
 </script>
 
 <div class="flex flex-col gap-8">
+	{#if pins.length > 0}
+		<section class="flex flex-col gap-4" aria-labelledby="tools-part-heading">
+			<div class="flex flex-col gap-2">
+				<h2 id="tools-part-heading" class="text-lg font-extrabold">{text.settings.tools}</h2>
+				{#each pins as pin (pin.name)}
+					{@const name = text.tools.names[pin.name] ?? pin.name}
+					{@const folder = app.tools?.[dirOf(pin)]}
+					<p class="[overflow-wrap:anywhere]">
+						{folder ? text.settings.fromFolder(name, folder) : text.settings.downloaded(name, pin.version)}
+					</p>
+				{/each}
+			</div>
+			<ToolFolders {app} disabled={app.toolsHeld} />
+			{#if downloads}
+				<div>
+					<Button
+						variant="secondary"
+						size="compact"
+						disabled={app.toolsBusy || app.toolsHeld}
+						onclick={() => app.fetchTools()}>{text.settings.downloadAgain}</Button
+					>
+				</div>
+			{/if}
+			<!-- Always in the page, read out politely when their sentence comes. -->
+			<p id="tools-held" role="status" class="text-sm text-muted">{app.toolsHeldMessage}</p>
+			<p id="tools-download-failed" role="status" class="text-sm font-bold text-warning-ink">
+				{app.toolsDownloadFailed ? text.settings.downloadFailed : ''}
+			</p>
+		</section>
+	{/if}
+
 	<section class="flex flex-col gap-2">
 		<h2 class="text-lg font-extrabold">{text.settings.encoder}</h2>
 		<p>

@@ -1,10 +1,12 @@
 import { render } from 'svelte/server';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { AppState, type Backend, type Limits, type Status, type View } from '$lib/app.svelte';
+import { AppState, type Backend, type Limits, type Status, type ToolsView, type View } from '$lib/app.svelte';
 import Settings from './Settings.svelte';
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
+
+const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null, downloadFailed: false };
 
 const status: Status = {
 	name: 'Studio PC',
@@ -19,7 +21,8 @@ const status: Status = {
 	lookingForGpu: false,
 	gpuGivenUp: false,
 	forceSoftware: false,
-	limits: {}
+	limits: {},
+	toolsMissing: false
 };
 
 /** A back end whose saves answer `saved`, and records each call. */
@@ -56,7 +59,7 @@ function limitFields(body: string) {
 /** The app showing a view of work with this status. */
 function appWith(backend: Backend, shown: Status): AppState {
 	const app = new AppState(backend);
-	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null };
+	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY };
 	app.view = view;
 	return app;
 }
@@ -280,7 +283,7 @@ describe('settings_screen_licences', () => {
 	test('the copyright, the licence and no warranty are said, with a button to the licences', () => {
 		const body = page(appWith(opener(true).backend, status));
 		expect(body).toContain(
-			'Copyright (C) 2026 Owlee Software Ltd. This app is free software: you may share and change it under the GNU General Public License, version 3 or later. It comes with no warranty. The licence, and those of FFmpeg, libvips and the other parts it includes, are in the licences folder.'
+			'Copyright (C) 2026 Owlee Software Ltd. This app is free software: you may share and change it under the GNU General Public License, version 3 or later. It comes with no warranty. The licence, and those of the parts it includes, are in the licences folder. FFmpeg and libvips are separate programs that this app downloads from their makers; their licences come with them.'
 		);
 		const button = body.match(/<button[^>]*>[^<]*Show licences[^<]*<\/button>/);
 		expect(button, 'the button is rendered').not.toBeNull();
@@ -312,5 +315,145 @@ describe('settings_screen_licences', () => {
 		expect(invoke).toHaveBeenLastCalledWith('show_licences');
 		invoke.mockRejectedValueOnce('licences');
 		expect(await backend.showLicences()).toBe(false);
+	});
+});
+
+/** The attribute `disabled`, not a class that names it. */
+const DISABLED = /\sdisabled(=""|\s|>|\/)/;
+
+describe('settings_screen_tools', () => {
+	const PINS = [
+		{ name: 'ffmpeg', version: '9.1', licence: 'GNU GPL, version 3 or later', from: 'github.com/a/ffmpeg.zip' },
+		{ name: 'libvips', version: '8.18.8', licence: 'GNU LGPL, version 2.1 or later', from: 'github.com/b/vips.zip' }
+	];
+
+	function withTools(backend: Backend, tools: Partial<ToolsView>): AppState {
+		const app = appWith(backend, status);
+		app.view = { ...app.view!, tools: { ...READY, pins: PINS, ...tools } as ToolsView };
+		return app;
+	}
+
+	test('each tool, downloaded, above the encoder, with the fields and Download again', () => {
+		const body = page(withTools(fake(true).backend, {}));
+		expect(body).toMatch(/<h2[^>]*>Tools<\/h2>/);
+		expect(body).toContain('FFmpeg 9.1, downloaded');
+		expect(body).toContain('libvips 8.18.8, downloaded');
+		expect(body).toContain('Folder with ffmpeg.exe and ffprobe.exe');
+		expect(body).toContain('Folder with vips.exe and vipsheader.exe');
+		expect(body.match(/Choose folder…/g)).toHaveLength(2);
+		expect(body).toContain('Leave empty to use the copies this app downloads.');
+		expect(body).toMatch(/<button[^>]*>\s*Download again\s*<\/button>/);
+		expect(body.indexOf('>Tools<')).toBeLessThan(body.indexOf('Video encoder'));
+	});
+
+	test('a tool from a folder of one\'s own names the folder as given', () => {
+		const body = page(withTools(fake(true).backend, { ffmpegDir: 'C:\\Tools\\ffmpeg' }));
+		expect(body).toContain('FFmpeg from C:\\Tools\\ffmpeg');
+		expect(body).not.toContain('FFmpeg 9.1, downloaded');
+		expect(body).toContain('libvips 8.18.8, downloaded');
+		expect(body).toContain('value="C:\\Tools\\ffmpeg"');
+		expect(body).toContain('Download again');
+	});
+
+	test('both from folders of one\'s own: nothing to download again', () => {
+		const body = page(withTools(fake(true).backend, { ffmpegDir: 'C:\\f', vipsDir: 'C:\\v' }));
+		expect(body).toContain('libvips from C:\\v');
+		expect(body).not.toContain('Download again');
+	});
+
+	test('a job in hand: nothing of the tools can be changed, and the line says why', () => {
+		const job = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+		const app = withTools(fake(true).backend, {});
+		app.view = { ...app.view!, status: { ...status, job } };
+		const body = page(app);
+		expect(body).toMatch(/role="status"[^>]*>\s*The tools can be changed when the job in hand has finished\./);
+		for (const id of ['tools-ffmpegDir', 'tools-vipsDir']) {
+			expect(body.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))![0]).toMatch(DISABLED);
+		}
+		for (const name of ['Choose folder…', 'Use the downloaded copy', 'Download again']) {
+			const buttons = [...body.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].filter((b) => b[1].trim() === name);
+			expect(buttons.length, name).toBeGreaterThan(0);
+			for (const button of buttons) expect(button[0], name).toMatch(DISABLED);
+		}
+	});
+
+	test('no job in hand: the line is empty and Download again can be pressed', () => {
+		const body = page(withTools(fake(true).backend, {}));
+		expect(body).not.toContain('The tools can be changed');
+		const again = body.match(/<button[^>]*>\s*Download again\s*<\/button>/)![0];
+		expect(again).not.toMatch(DISABLED);
+	});
+
+	test('a download again that failed, with the copies in place used', () => {
+		const body = page(withTools(fake(true).backend, { downloadFailed: true }));
+		expect(body).toContain('The download failed. The copies already here are still used.');
+		expect(page(withTools(fake(true).backend, {}))).not.toContain('The download failed.');
+	});
+
+	test('Download again downloads', () => {
+		const calls: string[] = [];
+		const app = withTools(
+			{
+				fetchTools: async () => {
+					calls.push('fetchTools');
+					return null;
+				}
+			} as Backend,
+			{}
+		);
+		app.fetchTools();
+		expect(calls).toEqual(['fetchTools']);
+	});
+
+	test('tools the app does not download (a debug build): no part', () => {
+		const body = page(appWith(fake(true).backend, status));
+		expect(body).not.toMatch(/<h2[^>]*>Tools<\/h2>/);
+		expect(body).not.toContain('Download again');
+	});
+
+	test('the tools\' commands, with nothing from the page but the folders typed or chosen', async () => {
+		const { backend } = await import('$lib/backend');
+		invoke.mockResolvedValueOnce(null);
+		expect(await backend.fetchTools()).toBeNull();
+		expect(invoke).toHaveBeenLastCalledWith('fetch_tools');
+		invoke.mockRejectedValueOnce('job');
+		expect(await backend.fetchTools()).toBe('job');
+		invoke.mockRejectedValueOnce('job');
+		expect(await backend.setToolsDirs('C:\\f', null)).toBe('job');
+		invoke.mockResolvedValueOnce(null);
+		await backend.cancelFetchTools();
+		expect(invoke).toHaveBeenLastCalledWith('cancel_fetch_tools');
+		invoke.mockResolvedValueOnce(null);
+		expect(await backend.setToolsDirs('C:\\f', null)).toBeNull();
+		expect(invoke).toHaveBeenLastCalledWith('set_tools_dirs', { ffmpegDir: 'C:\\f', vipsDir: null });
+		invoke.mockRejectedValueOnce('folder');
+		expect(await backend.setToolsDirs('f', null)).toBe('folder');
+		invoke.mockRejectedValueOnce('permission denied');
+		expect(await backend.setToolsDirs('C:\\f', null)).toBe('settings');
+		invoke.mockResolvedValueOnce('C:\\chosen');
+		expect(await backend.chooseFolder()).toBe('C:\\chosen');
+		expect(invoke).toHaveBeenLastCalledWith('choose_folder');
+		invoke.mockRejectedValueOnce('no');
+		await expect(backend.chooseFolder()).rejects.toBe('no');
+	});
+
+	test('a command that fails unexpectedly is never swallowed', async () => {
+		const { backend } = await import('$lib/backend');
+		// A refused permission or a broken bridge: not one of the app's words.
+		invoke.mockRejectedValueOnce('Command fetch_tools not allowed');
+		expect(await backend.fetchTools()).toBe('failed');
+		invoke.mockRejectedValueOnce(new Error('the bridge is gone'));
+		expect(await backend.fetchTools()).toBe('failed');
+		invoke.mockRejectedValueOnce('no');
+		expect(await backend.cancelFetchTools()).toBe(false);
+		invoke.mockResolvedValueOnce(null);
+		expect(await backend.cancelFetchTools()).toBe(true);
+	});
+
+	test('Download again that fails unexpectedly says the download failed', async () => {
+		const app = withTools({ fetchTools: async () => 'failed' } as Backend, {});
+		expect(page(app)).not.toContain('The download failed.');
+		await app.fetchTools();
+		expect(page(app)).toContain('The download failed. The copies already here are still used.');
 	});
 });

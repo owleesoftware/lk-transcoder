@@ -1,3 +1,7 @@
 # The licence texts of third-party/ are kept byte for byte: their SHA-256 is
 # in the JSON beside them.
 third-party/** -text
+
+# The app names its tools' folder after the SHA-256 of this file as compiled
+# in: the same bytes on every system, so the same folder.
+tools.lock.json text eol=lf

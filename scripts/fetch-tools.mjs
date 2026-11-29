@@ -1,6 +1,11 @@
 #!/usr/bin/env node
-// Fetches the tools the Windows app bundles: each archive of tools.lock.json is
-// downloaded to a temporary directory and its SHA-256 compared with the lock's.
+// Fetches the tools of tools.lock.json for the tests and the workflows (the
+// installer carries none: the app downloads them itself): each archive is
+// downloaded to a temporary directory and its SHA-256 and size compared with
+// the lock's. The app reads the same lock (its `size` and `unpacked` for the
+// free space and the progress, its `licence` for the words it shows), so the
+// size must be the archive's own and `unpacked` the bytes of the files the
+// lock names, which are counted as they are unpacked.
 // Only when every archive matches are the files the lock names unpacked, into
 // a directory beside the target that then takes its place. With every file in
 // place and a stamp of the lock's hash beside them, nothing is downloaded.
@@ -8,7 +13,7 @@
 // Node's standard library only: the archives are .zip files, read here with
 // node:zlib (stored and deflated entries; no Zip64, no encryption).
 //
-//   node scripts/fetch-tools.mjs [--lock tools.lock.json] [--out src-tauri/tools]
+//   node scripts/fetch-tools.mjs [--lock tools.lock.json] [--out target/tools]
 
 import { createHash } from 'node:crypto';
 import {
@@ -33,12 +38,12 @@ const STAMP = '.stamp.json';
 /** How long one archive's download may take, all of it. */
 const DOWNLOAD_LIMIT_MS = 10 * 60 * 1000;
 /** Names Windows reserves for devices, with any extension. */
-const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
 
 class Refusal extends Error {}
 
 function options(argv) {
-	const named = { lock: join(repo, 'tools.lock.json'), out: join(repo, 'src-tauri', 'tools') };
+	const named = { lock: join(repo, 'tools.lock.json'), out: join(repo, 'target', 'tools') };
 	for (let i = 0; i < argv.length; i += 2) {
 		const key = argv[i]?.replace(/^--/, '');
 		if (!(key in named) || argv[i + 1] === undefined) {
@@ -84,6 +89,15 @@ function readLock(file) {
 		if (!/^[0-9a-f]{64}$/.test(archive.sha256)) {
 			throw new Refusal(`The archive ${archive.name} has no SHA-256 of 64 hex digits in the lock.`);
 		}
+		if (archive.size !== undefined && !(Number.isSafeInteger(archive.size) && archive.size > 0)) {
+			throw new Refusal(`The archive ${archive.name} has a size in the lock that is not a whole number of bytes.`);
+		}
+		if (archive.unpacked !== undefined && !(Number.isSafeInteger(archive.unpacked) && archive.unpacked > 0)) {
+			throw new Refusal(`The archive ${archive.name} has an unpacked size in the lock that is not a whole number of bytes.`);
+		}
+		if (archive.licence !== undefined && !(typeof archive.licence === 'string' && archive.licence !== '')) {
+			throw new Refusal(`The archive ${archive.name} has a licence in the lock that is not words.`);
+		}
 		for (const [from, to] of Object.entries(archive.files ?? {})) {
 			if (!isInside(from) || !isInside(to) || from.endsWith('/') !== to.endsWith('/')) {
 				throw new Refusal(`The lock maps ${from} of ${archive.name} to ${to}, which is not a path inside the tools.`);
@@ -103,7 +117,7 @@ function inPlace(out, hash) {
 	}
 }
 
-/** Downloads `url` to `file`, answering the SHA-256 of what was written. */
+/** Downloads `url` to `file`, answering the SHA-256 and the size of what was written. */
 async function download(url, file) {
 	const response = await fetch(url, {
 		redirect: 'follow',
@@ -113,10 +127,14 @@ async function download(url, file) {
 		throw new Refusal(`${url} answered ${response.status}.`);
 	}
 	const hash = createHash('sha256');
+	let size = 0;
 	const body = Readable.fromWeb(response.body);
-	body.on('data', (chunk) => hash.update(chunk));
+	body.on('data', (chunk) => {
+		hash.update(chunk);
+		size += chunk.length;
+	});
 	await pipeline(body, createWriteStream(file));
-	return hash.digest('hex');
+	return { sha256: hash.digest('hex'), size };
 }
 
 /** The entries of a zip archive: name, method, sizes, CRC and where its data is. */
@@ -184,11 +202,12 @@ function put(dir, to, data) {
 	writeFileSync(target, data);
 }
 
-/** Unpacks the files the lock names from one archive into `dir`; answers the paths written. */
+/** Unpacks the files the lock names from one archive into `dir`; answers the paths written and their bytes. */
 function unpack(file, archive, dir) {
 	const zip = readFileSync(file);
 	const list = entries(zip, archive.name);
 	const written = [];
+	let bytes = 0;
 	for (const [from, to] of Object.entries(archive.files)) {
 		const chosen = from.endsWith('/')
 			? list.filter((entry) => entry.name.startsWith(from) && !entry.name.endsWith('/'))
@@ -199,11 +218,13 @@ function unpack(file, archive, dir) {
 		for (const entry of chosen) {
 			const path = from.endsWith('/') ? to + entry.name.slice(from.length) : to;
 			if (!isInside(path)) throw new Refusal(`${path} of ${archive.name} is not inside the tools.`);
-			put(dir, path, contents(zip, entry, archive.name));
+			const data = contents(zip, entry, archive.name);
+			put(dir, path, data);
 			written.push(path);
+			bytes += data.length;
 		}
 	}
-	return written;
+	return { written, bytes };
 }
 
 async function main() {
@@ -221,10 +242,15 @@ async function main() {
 			for (const archive of lock.archives) {
 				const file = join(temp, `${archive.name}.zip`);
 				console.log(`Downloading ${archive.name} ${archive.version} from ${archive.url}`);
-				const sha256 = await download(archive.url, file);
+				const { sha256, size } = await download(archive.url, file);
 				if (sha256 !== archive.sha256) {
 					throw new Refusal(
 						`The archive ${archive.name} (${archive.url}) has the SHA-256 ${sha256}, not ${archive.sha256} as the lock says. Nothing was copied.`
+					);
+				}
+				if (archive.size !== undefined && size !== archive.size) {
+					throw new Refusal(
+						`The archive ${archive.name} (${archive.url}) is ${size} bytes, not ${archive.size} as the lock says. Nothing was copied.`
 					);
 				}
 				downloaded.push([file, archive]);
@@ -232,7 +258,15 @@ async function main() {
 			rmSync(next, { recursive: true, force: true });
 			mkdirSync(next, { recursive: true });
 			const files = [];
-			for (const [file, archive] of downloaded) files.push(...unpack(file, archive, next));
+			for (const [file, archive] of downloaded) {
+				const { written, bytes } = unpack(file, archive, next);
+				if (archive.unpacked !== undefined && bytes !== archive.unpacked) {
+					throw new Refusal(
+						`The files of ${archive.name} that the lock names are ${bytes} bytes unpacked, not ${archive.unpacked} as the lock says. Nothing was copied.`
+					);
+				}
+				files.push(...written);
+			}
 			writeFileSync(join(next, STAMP), `${JSON.stringify({ lock: hash, files }, null, '\t')}\n`);
 			rmSync(out, { recursive: true, force: true });
 			renameSync(next, out);

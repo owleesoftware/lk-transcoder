@@ -1,10 +1,12 @@
 //! The app's own settings, kept in `<data_dir>/settings.json` as
 //! `{"forceSoftware": bool}` and the limits of this device beside it
 //! (`maxMegapixels`, `imageMinutes`, `videoHours`, `quietMinutes`,
-//! `gpuFailures`: each a whole number, or absent for no limit). Nothing
-//! secret is ever kept there: the key is in the system's credential store.
+//! `gpuFailures`: each a whole number, or absent for no limit), and the
+//! folders of one's own copy of the tools (`ffmpegDir`, `vipsDir`: each an
+//! absolute path, or absent for the app's own download). Nothing secret is ever kept
+//! there: the key is in the system's credential store.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -17,13 +19,21 @@ const NEW_FILE: &str = "settings.json.new";
 /// The largest value of a limit; the smallest is 1.
 pub const MAX_LIMIT: u32 = 1_000_000;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     /// Always encode a video in software, even with a GPU encoder found.
     pub force_software: bool,
     #[serde(flatten)]
     pub limits: Limits,
+    /// The folder of one's own FFmpeg (`ffmpeg.exe` and `ffprobe.exe`), or
+    /// `None` for the app's own download.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ffmpeg_dir: Option<PathBuf>,
+    /// The folder of one's own libvips (`vips.exe` and `vipsheader.exe`), or
+    /// `None` for the app's own download.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vips_dir: Option<PathBuf>,
 }
 
 /// The limits of this device, as the person set them: each a whole number
@@ -114,7 +124,9 @@ impl From<&Limits> for JobLimits {
 /// or one that is not a JSON object is the default. Each key is read on its
 /// own: a missing key, or one whose value is not what it should be, is the
 /// default for that key alone (for a limit, a value that is not a whole
-/// number from 1 to `MAX_LIMIT` is no limit). The file is left as it is.
+/// number from 1 to `MAX_LIMIT` is no limit; for a folder, a value that is not
+/// a string, an empty one or a relative path is the app's own). The file is
+/// left as it is.
 pub fn load(data_dir: &Path) -> Settings {
     let Some(Value::Object(kept)) = std::fs::read(data_dir.join(FILE))
         .ok()
@@ -134,7 +146,18 @@ pub fn load(data_dir: &Path) -> Settings {
             quiet_minutes: limit(&kept, "quietMinutes"),
             gpu_failures: limit(&kept, "gpuFailures"),
         },
+        ffmpeg_dir: folder(&kept, "ffmpegDir"),
+        vips_dir: folder(&kept, "vipsDir"),
     }
+}
+
+/// The folder kept under `key`: an absolute path, else none (a relative one
+/// would depend on where the app was started).
+fn folder(kept: &Map<String, Value>, key: &str) -> Option<PathBuf> {
+    kept.get(key)
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 /// The limit kept under `key`: a whole number from 1 to `MAX_LIMIT`, else none.

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { AppState, type Backend, type Status, type View } from './app.svelte';
+import { AppState, type Backend, type Status, type ToolsView, type View } from './app.svelte';
+
+const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null, downloadFailed: false };
 
 const status: Status = {
 	name: 'Studio PC',
@@ -14,17 +16,22 @@ const status: Status = {
 	lookingForGpu: false,
 	gpuGivenUp: false,
 	forceSoftware: false,
-	limits: {}
+	limits: {},
+	toolsMissing: false
 };
 
-const connectView: View = { screen: 'connect', status: null, version: '0.1.0', notice: null };
-const workView: View = { screen: 'work', status, version: '0.1.0', notice: null };
+const connectView: View = { screen: 'connect', status: null, version: '0.1.0', notice: null, tools: READY };
+const workView: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY };
 
 /** A backend that records the calls and lets the test send the events. */
 function fake(
 	first: View,
 	connectAnswer: string | null = null,
-	update: () => Promise<string | null> = async () => null
+	update: () => Promise<string | null> = async () => null,
+	dirsAnswer: string | null = null,
+	chosen: string | null = null,
+	fetchAnswer: string | null = null,
+	fetchEnds: Promise<void> = Promise.resolve()
 ) {
 	const calls: string[] = [];
 	let installs = 0;
@@ -60,6 +67,10 @@ function fake(
 			calls.push('showLicences');
 			return true;
 		},
+		openLightkeeper: async () => {
+			calls.push('openLightkeeper');
+			return true;
+		},
 		clearCache: async () => {
 			calls.push('clearCache');
 			return 0;
@@ -72,6 +83,23 @@ function fake(
 		},
 		keepWorking: async () => {
 			calls.push('keepWorking');
+		},
+		fetchTools: async () => {
+			calls.push('fetchTools');
+			await fetchEnds;
+			return fetchAnswer;
+		},
+		cancelFetchTools: async () => {
+			calls.push('cancelFetchTools');
+			return true;
+		},
+		setToolsDirs: async (ffmpegDir, vipsDir) => {
+			calls.push(`setToolsDirs ${ffmpegDir} ${vipsDir}`);
+			return dirsAnswer;
+		},
+		chooseFolder: async () => {
+			calls.push('chooseFolder');
+			return chosen;
 		},
 		onView: async (handler) => {
 			sendView = handler;
@@ -192,5 +220,281 @@ describe('update_gate', () => {
 		await app.installUpdate();
 		expect(f.calls).toEqual(['updateInstall', 'updateInstall']);
 		expect(app.updateMessage).toBe('');
+	});
+});
+
+const PINS = [
+	{ name: 'ffmpeg', version: '9.1', licence: 'GNU GPL, version 3 or later', from: 'github.com/a/ffmpeg.zip' },
+	{ name: 'libvips', version: '8.18.8', licence: 'GNU LGPL, version 2.1 or later', from: 'github.com/b/vips.zip' }
+];
+
+function toolsView(state: object, dirs: Partial<ToolsView> = {}): View {
+	const tools = { pins: PINS, ffmpegDir: null, vipsDir: null, downloadFailed: false, ...state, ...dirs } as ToolsView;
+	return { ...connectView, tools };
+}
+
+describe('screen_order', () => {
+	test('checking for updates, update required, tools, then connect or work', async () => {
+		let answer: (version: string | null) => void = () => {};
+		const f = fake(toolsView({ state: 'checking' }), null, () => new Promise((resolve) => (answer = resolve)));
+		const app = new AppState(f.backend);
+		const started = app.init();
+		expect(app.page).toBe('checking');
+		answer(null);
+		await started;
+		expect(app.page).toBe('tools');
+		for (const state of [
+			{ state: 'missing', reason: null, name: null, bytes: 1 },
+			{ state: 'downloading', done: 0, total: 1 },
+			{ state: 'failed', reason: 'unpack' }
+		]) {
+			f.sendView(toolsView(state));
+			expect(app.page, state.state).toBe('tools');
+		}
+		f.sendView(toolsView({ state: 'ready' }));
+		expect(app.page).toBe('connect');
+		f.sendView({ ...workView, tools: { ...READY, pins: PINS } });
+		expect(app.page).toBe('work');
+		// Tools gone while at work: Tools again.
+		f.sendView({ ...workView, tools: { ...READY, state: 'missing', reason: null, name: null, bytes: 1 } as ToolsView });
+		expect(app.page).toBe('tools');
+	});
+
+	test('an update required comes before the tools', async () => {
+		const app = new AppState(fake(toolsView({ state: 'missing', reason: null, name: null, bytes: 1 }), null, async () => '0.2.0').backend);
+		await app.init();
+		expect(app.page).toBe('update');
+	});
+});
+
+describe('tools_state', () => {
+	test('the percent is whole, never above 100 and never goes back', () => {
+		const app = new AppState(fake(connectView).backend);
+		const at = (done: number, total: number) => {
+			app.view = toolsView({ state: 'downloading', done, total });
+			return app.toolsPercent;
+		};
+		expect(at(0, 1000)).toBe(0);
+		expect(at(129, 1000)).toBe(12);
+		expect(at(999, 1000)).toBe(99);
+		expect(at(500, 1000)).toBe(99);
+		expect(at(2000, 1000)).toBe(100);
+		expect(at(1000, 0)).toBe(100);
+		// A new download starts again from 0.
+		app.view = toolsView({ state: 'missing', reason: null, name: null, bytes: 1 });
+		expect(app.toolsPercent).toBe(0);
+		expect(at(10, 1000)).toBe(1);
+	});
+
+	test('the megabytes are decimal and whole', () => {
+		const app = new AppState(fake(connectView).backend);
+		app.view = toolsView({ state: 'missing', reason: null, name: null, bytes: 130_939_305 });
+		expect(app.toolsMegabytes).toBe(131);
+		app.view = toolsView({ state: 'missing', reason: null, name: null, bytes: 1_499_999 });
+		expect(app.toolsMegabytes).toBe(1);
+	});
+
+	test('each failure and each folder that does not pass has its sentence', () => {
+		const app = new AppState(fake(connectView).backend);
+		const said = (state: object) => {
+			app.view = toolsView(state);
+			return app.toolsMessage;
+		};
+		expect(said({ state: 'failed', reason: 'unreachable' })).toBe(
+			'The download failed. Check the connection and try again.'
+		);
+		expect(said({ state: 'failed', reason: 'refused', name: 'libvips' })).toBe(
+			"libvips could not be downloaded from its maker's address. Use a copy of your own, or look for a newer version of this app."
+		);
+		expect(said({ state: 'failed', reason: 'refused', name: 'ffmpeg' })).toBe(
+			"FFmpeg could not be downloaded from its maker's address. Use a copy of your own, or look for a newer version of this app."
+		);
+		expect(said({ state: 'missing', reason: 'removed', name: 'ffprobe.exe', bytes: 1 })).toBe(
+			'ffprobe.exe was removed after the download, perhaps by an antivirus program. Allow it there, or use a copy of your own.'
+		);
+		expect(said({ state: 'failed', reason: 'notTheFile' })).toBe(
+			'The file was not the one expected. Try again later, or use a copy of your own.'
+		);
+		expect(said({ state: 'failed', reason: 'noSpace', needs: 262_011_421 })).toBe(
+			'Needs 262 MB free on this disk.'
+		);
+		expect(said({ state: 'failed', reason: 'unpack' })).toBe('The files could not be unpacked.');
+		expect(said({ state: 'missing', reason: 'file', name: 'ffprobe.exe', bytes: 0 })).toBe(
+			'ffprobe.exe is not in that folder.'
+		);
+		expect(said({ state: 'missing', reason: 'tool', name: 'vips', bytes: 0 })).toBe('vips did not start.');
+		expect(said({ state: 'missing', reason: 'encoder', name: 'libx265', bytes: 0 })).toBe(
+			'That FFmpeg has no libx265 encoder.'
+		);
+		expect(said({ state: 'missing', reason: null, name: null, bytes: 1 })).toBe('');
+		expect(said({ state: 'downloading', done: 0, total: 1 })).toBe('');
+	});
+
+	test('Download, Cancel and the folders are sent to the back end', async () => {
+		const f = fake(toolsView({ state: 'missing', reason: null, name: null, bytes: 1 }, { vipsDir: 'D:\\vips' }), null, async () => null, null, 'C:\\ffmpeg');
+		const app = new AppState(f.backend);
+		await app.init();
+		app.fetchTools();
+		app.cancelFetchTools();
+		// A folder is set: the fields are open.
+		expect(app.foldersOpen).toBe(true);
+		app.editDir('ffmpegDir', '  C:\\Tools\\ffmpeg  ');
+		expect(app.dirText('ffmpegDir')).toBe('  C:\\Tools\\ffmpeg  ');
+		await app.commitDir('ffmpegDir');
+		await app.chooseFolder('ffmpegDir');
+		await app.useDownload('vipsDir');
+		expect(f.calls).toEqual([
+			'view',
+			'fetchTools',
+			'cancelFetchTools',
+			'setToolsDirs C:\\Tools\\ffmpeg D:\\vips',
+			'chooseFolder',
+			'setToolsDirs C:\\ffmpeg D:\\vips',
+			'setToolsDirs null null'
+		]);
+		expect(app.dirsMessage).toBe('');
+	});
+
+	test('no folder set: the fields are closed until asked for', async () => {
+		const app = new AppState(fake(toolsView({ state: 'missing', reason: null, name: null, bytes: 1 })).backend);
+		await app.init();
+		expect(app.foldersOpen).toBe(false);
+		app.toggleFolders();
+		expect(app.foldersOpen).toBe(true);
+	});
+
+	test('a folder refused puts the field back and says why', async () => {
+		for (const [word, sentence] of [
+			['folder', 'Enter the whole path of a folder, or leave it empty.'],
+			['settings', 'The setting could not be saved. Try again.']
+		]) {
+			const f = fake(toolsView({ state: 'missing', reason: null, name: null, bytes: 1 }), null, async () => null, word);
+			const app = new AppState(f.backend);
+			await app.init();
+			app.editDir('vipsDir', 'vips');
+			await app.commitDir('vipsDir');
+			expect(app.dirText('vipsDir')).toBe('');
+			expect(app.dirsMessage).toBe(sentence);
+		}
+	});
+
+	test('a command that fails unexpectedly says the download failed, until it is asked again', async () => {
+		const MISSING = { state: 'missing', reason: null, name: null, bytes: 1 };
+		const f = fake(toolsView(MISSING), null, async () => null, null, null, 'failed');
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.toolsMessage).toBe('');
+		await app.fetchTools();
+		expect(app.toolsMessage).toBe('The download failed. Check the connection and try again.');
+		expect(app.toolsBusy).toBe(false);
+		// A download that shows progress after all: the sentence goes.
+		f.sendView(toolsView({ state: 'downloading', done: 0, total: 1 }));
+		expect(app.toolsMessage).toBe('');
+
+		// A change of folders clears it.
+		f.sendView(toolsView(MISSING));
+		await app.fetchTools();
+		expect(app.toolsMessage).toBe('The download failed. Check the connection and try again.');
+		await app.useDownload('vipsDir');
+		expect(app.toolsMessage).toBe('');
+		expect(app.toolsDownloadFailed).toBe(false);
+
+		// A file missing from a folder of one's own is said over a stale failure.
+		await app.fetchTools();
+		f.sendView(toolsView({ state: 'missing', reason: 'file', name: 'vips.exe', bytes: 0 }));
+		expect(app.toolsMessage).toBe('vips.exe is not in that folder.');
+	});
+
+	test('a cancel that fails says nothing: the download goes on and shows its progress', async () => {
+		const cancelling = fake(toolsView({ state: 'downloading', done: 1, total: 4 }));
+		cancelling.backend.cancelFetchTools = async () => false;
+		const app = new AppState(cancelling.backend);
+		await app.init();
+		await app.cancelFetchTools();
+		expect(app.toolsMessage).toBe('');
+		expect(app.toolsDownloadFailed).toBe(false);
+		cancelling.sendView(toolsView({ state: 'downloading', done: 2, total: 4 }));
+		expect(app.toolsMessage).toBe('');
+		expect(app.toolsPercent).toBe(50);
+	});
+
+	test('a folder picker that fails says the setting could not be saved', async () => {
+		const f = fake(toolsView({ state: 'missing', reason: null, name: null, bytes: 1 }));
+		f.backend.chooseFolder = async () => {
+			throw 'Command choose_folder not allowed';
+		};
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.chooseFolder('vipsDir');
+		expect(app.dirsMessage).toBe('The setting could not be saved. Try again.');
+	});
+
+	test('a folder picker closed without a choice saves nothing', async () => {
+		const f = fake(toolsView({ state: 'missing', reason: null, name: null, bytes: 1 }));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.chooseFolder('vipsDir');
+		expect(f.calls).toEqual(['view', 'chooseFolder']);
+	});
+});
+
+describe('tools_held_and_busy', () => {
+	const MISSING = { state: 'missing', reason: null, name: null, bytes: 1 };
+
+	test('while a download is asked for, Download does nothing more', async () => {
+		let end: () => void = () => {};
+		const ends = new Promise<void>((resolve) => (end = resolve));
+		const f = fake(toolsView(MISSING), null, async () => null, null, null, null, ends);
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.toolsBusy).toBe(false);
+		const first = app.fetchTools();
+		expect(app.toolsBusy).toBe(true);
+		void app.fetchTools();
+		end();
+		await first;
+		expect(app.toolsBusy).toBe(false);
+		expect(f.calls).toEqual(['view', 'fetchTools']);
+	});
+
+	test('a look under way (checking, downloading, a folder being saved) is busy too', async () => {
+		const app = new AppState(fake(connectView).backend);
+		app.view = toolsView({ state: 'checking' });
+		expect(app.toolsBusy).toBe(true);
+		app.view = toolsView({ state: 'downloading', done: 0, total: 1 });
+		expect(app.toolsBusy).toBe(true);
+		app.view = toolsView(MISSING);
+		expect(app.toolsBusy).toBe(false);
+		app.editDir('vipsDir', '/v');
+		const saving = app.commitDir('vipsDir');
+		expect(app.toolsBusy).toBe(true);
+		await saving;
+		expect(app.toolsBusy).toBe(false);
+	});
+
+	test('a job in hand holds the tools, and says so', () => {
+		const app = new AppState(fake(connectView).backend);
+		app.view = { ...workView, tools: { ...READY, pins: PINS } };
+		expect(app.toolsHeld).toBe(false);
+		expect(app.toolsHeldMessage).toBe('');
+		const job = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+		app.view = { ...workView, status: { ...status, job }, tools: { ...READY, pins: PINS } };
+		expect(app.toolsHeld).toBe(true);
+		expect(app.toolsHeldMessage).toBe('The tools can be changed when the job in hand has finished.');
+	});
+
+	test('a command refused for a job in hand says so too', async () => {
+		const f = fake({ ...workView, tools: { ...READY, pins: PINS } }, null, async () => null, 'job', null, 'job');
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.fetchTools();
+		expect(app.toolsHeldMessage).toBe('The tools can be changed when the job in hand has finished.');
+		app.editDir('vipsDir', 'C:\\v');
+		await app.commitDir('vipsDir');
+		expect(app.dirText('vipsDir')).toBe('');
+		expect(app.dirsMessage).toBe('');
+		// The job ends: the tools can be changed again.
+		f.sendView({ ...workView, tools: { ...READY, pins: PINS } });
+		expect(app.toolsHeld).toBe(false);
 	});
 });

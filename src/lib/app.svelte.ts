@@ -82,6 +82,70 @@ export interface Status {
 	forceSoftware: boolean;
 	/** The limits of the device; one that is absent is no limit. */
 	limits: Partial<Limits>;
+	/** The tools were not all there before the last check-in due, which was not made. */
+	toolsMissing: boolean;
+}
+
+/** Where the tools gate stands. */
+export type ToolsState =
+	| { state: 'checking' }
+	/**
+	 * `reason`: a file of a folder of one's own is not there (`name` is the
+	 * file's name), a tool did not start (`name` is the tool), FFmpeg lacks
+	 * an encoder (`name` is the encoder), or a file of the download was gone
+	 * right after a download that went well (`removed`, `name` is the file's
+	 * name); `null` when the download is simply not there. `bytes`: what
+	 * Download would fetch.
+	 */
+	| {
+			state: 'missing';
+			reason: 'file' | 'tool' | 'encoder' | 'removed' | null;
+			name: string | null;
+			bytes: number;
+	  }
+	| { state: 'downloading'; done: number; total: number }
+	/**
+	 * `needs`, with `noSpace`: the bytes the disk must have free; `name`, with
+	 * `refused`: the pin whose address the server refused; `busy`: another
+	 * copy of the app holds the data folder.
+	 */
+	| {
+			state: 'failed';
+			reason: 'unreachable' | 'refused' | 'notTheFile' | 'noSpace' | 'unpack' | 'busy';
+			needs?: number;
+			name?: string;
+	  };
+
+export interface Pin {
+	/** `ffmpeg` or `libvips`. */
+	name: string;
+	version: string;
+	licence: string;
+	/** The host and path of its address. */
+	from: string;
+}
+
+/** The two folders of one's own, in the order the screens show them. */
+export const DIR_KEYS = ['ffmpegDir', 'vipsDir'] as const;
+export type DirKey = (typeof DIR_KEYS)[number];
+
+/** The tools: the gate's state, the pins (none with tools the app does not download) and the folders of one's own (`null`: the download). */
+export type ToolsView = (ToolsState | { state: 'ready' }) & {
+	pins: Pin[];
+	ffmpegDir: string | null;
+	vipsDir: string | null;
+	/** The last download, asked for with working tools in place, failed: those are still used. */
+	downloadFailed: boolean;
+};
+
+/** The folder of a pin's tool. */
+export function dirOf(pin: Pin): DirKey {
+	return pin.name === 'ffmpeg' ? 'ffmpegDir' : 'vipsDir';
+}
+
+/** Bytes in decimal megabytes, whole. */
+export function megabytes(n: number): number {
+	return Math.round(n / 1_000_000);
 }
 
 export interface View {
@@ -90,7 +154,12 @@ export interface View {
 	version: string;
 	/** Why Connect is shown, as a word. */
 	notice: string | null;
+	/** Anything but `ready` is shown before Connect or Work. */
+	tools: ToolsView;
 }
+
+/** What the window shows, in this order of precedence. */
+export type Page = 'checking' | 'update' | 'tools' | 'connect' | 'work';
 
 /** The back end's commands and two events. */
 export interface Backend {
@@ -108,11 +177,25 @@ export interface Backend {
 	setLimits(limits: Limits): Promise<boolean>;
 	/** Whether the licences folder beside the app was opened in the file manager. */
 	showLicences(): Promise<boolean>;
+	/** Whether Lightkeeper's web client was opened in the browser, where a transcoder is added. */
+	openLightkeeper(): Promise<boolean>;
 	clearCache(): Promise<number>;
 	disconnect(): Promise<void>;
 	quit(): Promise<void>;
 	/** The question on close was answered "Keep working". */
 	keepWorking(): Promise<void>;
+	/**
+	 * Downloads the tools; resolves when the download has ended: `null`, `job`
+	 * when it was refused for a job in hand, or `failed` when the command
+	 * itself failed (a refused permission, a broken bridge).
+	 */
+	fetchTools(): Promise<string | null>;
+	/** Whether the cancel reached the back end. */
+	cancelFetchTools(): Promise<boolean>;
+	/** Keeps both folders (`null`: the download); `null` once kept, else the word `folder`, `settings` or `job`. */
+	setToolsDirs(ffmpegDir: string | null, vipsDir: string | null): Promise<string | null>;
+	/** The system's folder picker: the folder chosen, or `null`; rejects when the picker failed. */
+	chooseFolder(): Promise<string | null>;
 	onView(handler: (view: View) => void): Promise<() => void>;
 	onCloseAsked(handler: () => void): Promise<() => void>;
 }
@@ -126,7 +209,7 @@ export class AppState {
 	required = $state<string | null>(null);
 	installing = $state(false);
 	installFailed = $state(false);
-	view = $state<View | null>(null);
+	#view = $state<View | null>(null);
 	tab = $state<Tab>('work');
 	code = $state('');
 	connecting = $state(false);
@@ -141,6 +224,8 @@ export class AppState {
 	#forceSoftware = $state<boolean | null>(null);
 	/** The licences folder could not be opened, the last time it was asked for. */
 	licencesFailed = $state(false);
+	/** The browser could not be opened at Lightkeeper, the last time it was asked for. */
+	lightkeeperFailed = $state(false);
 	/** The last change of the limits could not be saved. */
 	limitsFailed = $state(false);
 	/** The limits last set, shown until the view says them. */
@@ -149,6 +234,25 @@ export class AppState {
 	#limitDrafts = $state<Partial<Record<LimitKey, string>>>({});
 	/** The fields whose last entry was not a whole number from 1 to 1,000,000. */
 	#limitErrors = $state<Partial<Record<LimitKey, boolean>>>({});
+
+	/** "I have them already" was pressed, open or closed; `null` until then. */
+	#foldersOpen = $state<boolean | null>(null);
+	/** What is typed in a folder field and not yet saved. */
+	#dirDrafts = $state<Partial<Record<DirKey, string>>>({});
+	/** The word the last save of the folders answered. */
+	dirsError = $state<string | null>(null);
+	/** The percent of the download shown: it never goes back. */
+	#percent = $state(0);
+	/** The bytes the last view said a download fetches. */
+	#toolsBytes = $state(0);
+	/** A download asked for has not answered yet. */
+	#fetching = $state(false);
+	/** A change of the folders has not answered yet (the gate looks meanwhile). */
+	#savingDirs = $state(false);
+	/** A change of the tools was refused for a job in hand. */
+	#refused = $state(false);
+	/** The last download failed as a command: the view could not say how it ended. */
+	#fetchFailed = $state(false);
 
 	#backend: Backend;
 	#heard = false;
@@ -195,6 +299,198 @@ export class AppState {
 		if (view.status?.forceSoftware === this.#forceSoftware) this.#forceSoftware = null;
 		if (view.status && sameLimits(allLimits(view.status.limits), this.#limits)) this.#limits = null;
 		this.view = view;
+	}
+
+	get view(): View | null {
+		return this.#view;
+	}
+
+	/** Takes a view in, with what the Tools screen keeps of it. */
+	set view(view: View | null) {
+		const tools = view?.tools;
+		if (tools?.state === 'downloading') {
+			const now = tools.total > 0 ? Math.min(100, Math.floor((tools.done * 100) / tools.total)) : 100;
+			const before = this.#view?.tools.state === 'downloading' ? this.#percent : 0;
+			this.#percent = Math.max(before, now);
+			this.#toolsBytes = tools.total;
+		} else {
+			this.#percent = 0;
+		}
+		if (tools?.state === 'missing') this.#toolsBytes = tools.bytes;
+		// A download that shows its progress after all was not lost.
+		if (tools?.state === 'downloading') this.#fetchFailed = false;
+		if (!view?.status?.job) this.#refused = false;
+		this.#view = view;
+	}
+
+	/** What the window shows: the update check, then Update required, then the tools, then Connect or Work. */
+	get page(): Page | null {
+		if (this.checking) return 'checking';
+		if (this.required) return 'update';
+		if (!this.view) return null;
+		if (this.view.tools.state !== 'ready') return 'tools';
+		if (this.view.screen === 'work') return this.view.status ? 'work' : null;
+		return 'connect';
+	}
+
+	get tools(): ToolsView | null {
+		return this.view?.tools ?? null;
+	}
+
+	/** The whole percent of the download, at most 100, never less than shown before. */
+	get toolsPercent(): number {
+		return this.#percent;
+	}
+
+	/** A download or a look is under way: Download, Try again and Download again wait. */
+	get toolsBusy(): boolean {
+		const state = this.tools?.state;
+		return this.#fetching || this.#savingDirs || state === 'checking' || state === 'downloading';
+	}
+
+	/** A job is in hand: the tools are left as they are until it has finished. */
+	get toolsHeld(): boolean {
+		return Boolean(this.status?.job) || this.#refused;
+	}
+
+	get toolsHeldMessage(): string {
+		return this.toolsHeld ? text.settings.toolsHeld : '';
+	}
+
+	/** Some tool is the app's download: there is something to download. */
+	get toolsToDownload(): boolean {
+		const tools = this.tools;
+		return Boolean(tools?.pins.some((pin) => !tools[dirOf(pin)]));
+	}
+
+	/** What Download fetches, in decimal megabytes; after a failure, what the last download was to fetch. */
+	get toolsMegabytes(): number {
+		const tools = this.tools;
+		if (tools?.state === 'missing') return megabytes(tools.bytes);
+		if (tools?.state === 'downloading') return megabytes(tools.total);
+		return megabytes(this.#toolsBytes);
+	}
+
+	/** The sentence of the live region of the Tools screen. */
+	get toolsMessage(): string {
+		const tools = this.tools;
+		if (tools?.state === 'failed') {
+			if (tools.reason === 'noSpace') return text.tools.noSpace(megabytes(tools.needs ?? 0));
+			if (tools.reason === 'refused' && tools.name) {
+				return text.tools.refused(text.tools.names[tools.name] ?? tools.name);
+			}
+			return text.tools.failed[tools.reason] ?? text.tools.failed.unreachable;
+		}
+		// What is missing is said over a failed command: it is what the gate found since.
+		if (tools?.state === 'missing' && tools.reason && tools.name) {
+			const sentences = {
+				file: text.tools.notThere,
+				tool: text.tools.didNotStart,
+				encoder: text.tools.noEncoder,
+				removed: text.tools.removed
+			};
+			return sentences[tools.reason](tools.name);
+		}
+		if (this.#fetchFailed) return text.tools.failed.unreachable;
+		return '';
+	}
+
+	/** Whether the folder fields are open: once pressed, as pressed; before, when a folder is set. */
+	get foldersOpen(): boolean {
+		return this.#foldersOpen ?? Boolean(this.tools?.ffmpegDir || this.tools?.vipsDir);
+	}
+
+	toggleFolders() {
+		this.#foldersOpen = !this.foldersOpen;
+	}
+
+	/** What a folder field shows: what is typed, else the folder kept. */
+	dirText(key: DirKey): string {
+		return this.#dirDrafts[key] ?? this.tools?.[key] ?? '';
+	}
+
+	editDir(key: DirKey, typed: string) {
+		this.#dirDrafts[key] = typed;
+	}
+
+	/** Saves what is typed in a folder field (when it loses focus, or on Enter), with the other folder. */
+	async commitDir(key: DirKey) {
+		const typed = this.#dirDrafts[key];
+		if (typed === undefined) return;
+		const folder = typed.trim() || null;
+		if (folder === (this.tools?.[key] ?? null)) {
+			delete this.#dirDrafts[key];
+			return;
+		}
+		await this.#saveDirs(key, folder);
+	}
+
+	/** The system's folder picker for `key`; the folder chosen is saved. A picker that fails is said. */
+	async chooseFolder(key: DirKey) {
+		let chosen: string | null;
+		try {
+			chosen = await this.#backend.chooseFolder();
+		} catch {
+			this.dirsError = 'settings';
+			return;
+		}
+		if (chosen) await this.#saveDirs(key, chosen);
+	}
+
+	/** Empties `key`'s folder: the download is used. */
+	async useDownload(key: DirKey) {
+		await this.#saveDirs(key, null);
+	}
+
+	async #saveDirs(key: DirKey, folder: string | null) {
+		const next = { ffmpegDir: this.tools?.ffmpegDir ?? null, vipsDir: this.tools?.vipsDir ?? null, [key]: folder };
+		this.dirsError = null;
+		// A change of folders is a new look: a failed download is no longer the news.
+		this.#fetchFailed = false;
+		this.#savingDirs = true;
+		try {
+			const word = await this.#backend.setToolsDirs(next.ffmpegDir, next.vipsDir);
+			// Saved, the view says the folder; refused, the field goes back.
+			delete this.#dirDrafts[key];
+			if (word === 'job') this.#refused = true;
+			else this.dirsError = word;
+		} finally {
+			this.#savingDirs = false;
+		}
+	}
+
+	/** The sentence under the folder fields. */
+	get dirsMessage(): string {
+		if (!this.dirsError) return '';
+		return this.dirsError === 'folder' ? text.tools.notWhole : text.settings.softwareFailed;
+	}
+
+	/** Download, Try again or Download again; once at a time. */
+	async fetchTools() {
+		if (this.toolsBusy) return;
+		this.#fetching = true;
+		this.#fetchFailed = false;
+		try {
+			const word = await this.#backend.fetchTools();
+			if (word === 'job') this.#refused = true;
+			else if (word !== null) this.#fetchFailed = true;
+		} finally {
+			this.#fetching = false;
+		}
+	}
+
+	/**
+	 * Cancel. One that fails as a command says nothing: the download goes on
+	 * and shows its progress, so "The download failed" would be untrue, and
+	 * Cancel can be pressed again.
+	 */
+	async cancelFetchTools() {
+		await this.#backend.cancelFetchTools();
+	}
+
+	/** Settings' sentence: a download again failed, and the copies in place are used. */
+	get toolsDownloadFailed(): boolean {
+		return Boolean(this.tools?.downloadFailed) || this.#fetchFailed;
 	}
 
 	get screen(): View['screen'] | null {
@@ -287,6 +583,16 @@ export class AppState {
 	/** Opens the licences folder; one that cannot be opened is said. */
 	async showLicences() {
 		this.licencesFailed = !(await this.#backend.showLicences());
+	}
+
+	/** The sentence under "Get a code in Lightkeeper". */
+	get lightkeeperMessage(): string {
+		return this.lightkeeperFailed ? text.connect.lightkeeperFailed : '';
+	}
+
+	/** Opens Lightkeeper where a transcoder is added; a browser that cannot be opened is said. */
+	async openLightkeeper() {
+		this.lightkeeperFailed = !(await this.#backend.openLightkeeper());
 	}
 
 	/** The sentence under the update's button. */

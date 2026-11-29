@@ -1,5 +1,6 @@
-//! The bundled tools, run as child processes with a list of arguments and never
-//! through a shell.
+//! The tools (FFmpeg and libvips, the pinned Windows builds the app fetches, or
+//! copies of one's own), run as child processes with a list of arguments and
+//! never through a shell.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -36,13 +37,29 @@ impl Tools {
         }
     }
 
-    /// The tools as the installer lays them out under `dir`.
+    /// The tools as the app lays them out under `dir`: `ffmpeg/` with FFmpeg's
+    /// two programs, `vips/bin/` with libvips's.
     pub fn in_dir(dir: &Path) -> Tools {
+        Tools::on_path()
+            .with_ffmpeg_in(&dir.join("ffmpeg"))
+            .with_vips_in(&dir.join("vips").join("bin"))
+    }
+
+    /// These tools, with `ffmpeg.exe` and `ffprobe.exe` taken from `dir`.
+    pub fn with_ffmpeg_in(self, dir: &Path) -> Tools {
         Tools {
-            vips: dir.join("vips").join("bin").join("vips.exe"),
-            vipsheader: dir.join("vips").join("bin").join("vipsheader.exe"),
-            ffmpeg: dir.join("ffmpeg").join("ffmpeg.exe"),
-            ffprobe: dir.join("ffmpeg").join("ffprobe.exe"),
+            ffmpeg: dir.join("ffmpeg.exe"),
+            ffprobe: dir.join("ffprobe.exe"),
+            ..self
+        }
+    }
+
+    /// These tools, with `vips.exe` and `vipsheader.exe` taken from `dir`.
+    pub fn with_vips_in(self, dir: &Path) -> Tools {
+        Tools {
+            vips: dir.join("vips.exe"),
+            vipsheader: dir.join("vipsheader.exe"),
+            ..self
         }
     }
 

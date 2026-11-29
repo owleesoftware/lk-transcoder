@@ -1,10 +1,16 @@
-# The five checks on Windows, with the bundled tools, for every pull request
-# and every push to main: so Windows is proven before a tag is pushed. Its
-# second job builds the installer as the release does, but unsigned and with
-# no update files, installs it on the runner to check the licences folder it
-# lays down, and keeps it 7 days as a workflow artifact, so that a build
-# of a pull request can be installed before anything is published. It
-# publishes nothing and sees no secret.
+# The five checks on Windows, with the pinned tools fetched for the tests, for
+# every pull request and every push to main: so Windows is proven before a tag
+# is pushed. The first job also runs the tests that are ignored elsewhere: the
+# real download of the pinned tools and the two of the Credential Manager. The
+# second builds the installer as the release does, but unsigned and with no
+# update files, keeps it 7 days as a workflow artifact, so that a build of a
+# pull request can be installed before anything is published, and runs the
+# smoke test of the installed app (scripts/smoke.ps1), which presses Download
+# in the window, so it reaches the makers' addresses as the first job's real
+# download does, then "Get a code in Lightkeeper", which must start a browser;
+# its pictures of the first start and of the screen after the download are the
+# artifact `screens`. It publishes nothing and sees no
+# secret.
 # Every action is pinned to a commit; the version is in the comment.
 name: Check
 
@@ -59,22 +65,47 @@ jobs:
 
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # The tests run the bundled libvips (tests/support reads the variable).
-      - name: cargo test with the bundled tools
+      # The tests run the fetched libvips and FFmpeg (tests/support reads the
+      # variable). The folder is no resource of the installer.
+      - name: cargo test with the fetched tools
         env:
-          LK_TRANSCODER_TOOLS: ${{ github.workspace }}\src-tauri\tools
+          LK_TRANSCODER_TOOLS: ${{ github.workspace }}\target\tools
         run: cargo test --workspace --locked --no-fail-fast
 
-      # Tauri's resource directory on Windows comes canonicalized, with a
-      # `\\?\` prefix; the app drops it (`tools_dir` in src-tauri/src/lib.rs).
-      # The image tests once more with the prefixed form, to see what the tools
-      # make of it.
+      # A path on Windows may come with a `\\?\` prefix (a folder of one's own
+      # given in that form, or a canonicalized one). The image tests once more
+      # with the prefixed form, to see what the tools make of it.
       - name: The image tests with the tools' path prefixed with \\?\
         # Seen even when a test before it failed.
         if: ${{ !cancelled() }}
         env:
-          LK_TRANSCODER_TOOLS: '\\?\${{ github.workspace }}\src-tauri\tools'
+          LK_TRANSCODER_TOOLS: '\\?\${{ github.workspace }}\target\tools'
         run: cargo test -p lk-transcoder-engine --test image --locked --no-fail-fast
+
+      # The tests ignored elsewhere, each a step of its own so that a failure
+      # names itself, and each failing unless exactly that one test ran and
+      # passed (scripts/exactly-one.sh: a name that matches nothing would
+      # pass with no test run). The app's own download of the pinned tools,
+      # from their makers' addresses, checked, unpacked and run:
+      - name: The real download of the pinned tools
+        if: ${{ !cancelled() }}
+        run: bash scripts/exactly-one.sh cargo test -p lk-transcoder-engine --locked --test toolbox -- --ignored --exact fetches_the_pinned_tools_for_real
+
+      # The same download through the app's gate, as a first start meets it:
+      # the real toolbox and the system's host, from missing to ready.
+      - name: The real download through the app
+        if: ${{ !cancelled() }}
+        run: bash scripts/exactly-one.sh cargo test -p lk-transcoder --locked --test app -- --ignored --exact the_app_downloads_the_pinned_tools_for_real
+
+      # The Windows Credential Manager, each test under a service name of its
+      # own, its entry removed however it ends.
+      - name: The Credential Manager through the store
+        if: ${{ !cancelled() }}
+        run: bash scripts/exactly-one.sh cargo test -p lk-transcoder --locked --lib -- --ignored --exact store::tests::keyring_round_trip
+
+      - name: The Credential Manager through the app
+        if: ${{ !cancelled() }}
+        run: bash scripts/exactly-one.sh cargo test -p lk-transcoder --locked --test app -- --ignored --exact keyring_through_the_app
 
       # The front end's checks are seen even when a cargo step failed, so one
       # run shows both.
@@ -112,42 +143,35 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: Fetch the tools and check their SHA-256
-        run: node scripts/fetch-tools.mjs
-
-      - name: Check the tools' encoders
-        run: node scripts/check-tools.mjs
-
       # As the release builds it (tauri-action runs `bun run tauri build --
       # --locked`), but with no update files: no signing key is needed, and
       # the placeholder of the updater's public key does not matter.
       - name: Build the installer
         run: bun run tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
 
-      # The licences folder as the installer lays it down: installed silently
-      # (no app is started without /R) into a folder of the runner, its top
-      # two levels listed, and the files it must hold checked.
-      - name: Check the installed licences folder
-        shell: pwsh
-        run: |
-          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          $dir = Join-Path $env:RUNNER_TEMP 'installed'
-          Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$dir" -Wait
-          $licences = Join-Path $dir 'licences'
-          Get-ChildItem $licences -Depth 1 | ForEach-Object { $_.FullName.Substring($licences.Length + 1) }
-          $files = Get-ChildItem $licences -Recurse -File
-          $longest = ($files | ForEach-Object { $_.FullName.Length - $dir.Length - 1 } | Measure-Object -Maximum).Maximum
-          "$($files.Count) files; the longest path from the install folder is $longest characters."
-          $missing = 'LICENSE', 'LICENSE-EXCEPTION.md', 'ffmpeg/LIBRARIES.txt', 'libvips/LIBRARIES.txt', 'THIRD-PARTY-NOTICES.txt' |
-            Where-Object { -not (Test-Path -PathType Leaf (Join-Path $licences $_)) }
-          if ($missing) {
-            Write-Error "Missing from the installed licences folder: $($missing -join ', ')"
-            exit 1
-          }
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer
           path: target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
+          retention-days: 7
+
+      # Installs it silently, checks the installed folder (the licences folder
+      # holds the app's own files, and no tools are installed), starts the app,
+      # takes a picture of its first start, presses Download (UI Automation)
+      # and waits for the pairing screen, takes a second picture, starts the
+      # app again to see the second copy end, ends it and uninstalls; it
+      # leaves nothing running and removes the app's data folder.
+      - name: Start the installed app and take its picture
+        shell: pwsh
+        run: ./scripts/smoke.ps1
+
+      # The pictures, even when the smoke test failed, so that a failure can
+      # be looked at.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: screens
+          path: screens/
+          if-no-files-found: warn
           retention-days: 7

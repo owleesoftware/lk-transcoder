@@ -35,4 +35,11 @@
 		<p id="code-message" role="alert" class="text-sm font-medium text-error-ink {app.message ? 'mt-2' : ''}">{app.message}</p>
 	</div>
 	<Button type="submit" busy={app.connecting} busyLabel={text.connect.busy}>{text.connect.button}</Button>
+	<!-- Where a code is made: Lightkeeper's web client, in the browser. Not a
+	     submit button: the code typed is left as it is. Its region is always in
+	     the page and takes no room until it has a sentence. -->
+	<div class="-mt-3 flex flex-col">
+		<Button variant="secondary" onclick={() => app.openLightkeeper()}>{text.connect.lightkeeper}</Button>
+		<p id="lightkeeper-message" role="alert" class="text-sm font-medium text-error-ink not-empty:mt-2">{app.lightkeeperMessage}</p>
+	</div>
 </form>

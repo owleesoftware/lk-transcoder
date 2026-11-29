@@ -51,6 +51,42 @@ pub struct Config {
     pub tools: Tools,
     /// 5 seconds outside tests.
     pub check_in_every: Duration,
+    /// Asked before each check-in.
+    pub tools_present: ToolsPresent,
+}
+
+/// Whether the tools are all there, which the app answers (from
+/// `toolbox::present`, a look at the files that runs no tool). It is asked
+/// before each check-in: while it says no, no check-in is made and it is
+/// asked again after `check_in_every`.
+#[derive(Clone)]
+pub struct ToolsPresent(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl ToolsPresent {
+    pub fn new(present: impl Fn() -> bool + Send + Sync + 'static) -> ToolsPresent {
+        ToolsPresent(Arc::new(present))
+    }
+
+    /// Always yes: tools the app does not watch (the tests' own).
+    pub fn always() -> ToolsPresent {
+        ToolsPresent::new(|| true)
+    }
+
+    fn ask(&self) -> bool {
+        (self.0)()
+    }
+}
+
+impl Default for ToolsPresent {
+    fn default() -> ToolsPresent {
+        ToolsPresent::always()
+    }
+}
+
+impl std::fmt::Debug for ToolsPresent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ToolsPresent")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -94,6 +130,9 @@ pub struct Status {
     /// The limits of this device, as kept in `settings.json`; a value that
     /// is absent is no limit.
     pub limits: Limits,
+    /// The tools were not all there before the last check-in due, which was
+    /// not made: no work is asked for until they are back.
+    pub tools_missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -241,7 +280,10 @@ const LOCK_PATIENCE: Duration = Duration::from_secs(1);
 /// Unix in general) a child process that this process is starting right then
 /// holds a copy of its open files until the child's program runs. So a lock
 /// that is taken is tried again for up to a second.
-fn lock_data_dir(data_dir: &Path) -> Result<std::fs::File, StartError> {
+///
+/// The engine takes it as it starts; the app takes it itself for the fetch of
+/// the tools (`toolbox::fetch`), which runs while no engine does.
+pub fn lock_data_dir(data_dir: &Path) -> Result<std::fs::File, StartError> {
     std::fs::create_dir_all(data_dir).map_err(StartError::Unusable)?;
     let file = std::fs::File::options()
         .read(true)
@@ -304,6 +346,7 @@ impl Engine {
             gpu_given_up: false,
             force_software: kept.force_software,
             limits: kept.limits,
+            tools_missing: false,
         };
         let (status_tx, status_rx) = watch::channel(status);
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
@@ -331,6 +374,7 @@ impl Engine {
             waits: tuning.waits,
             gpu_search: tuning.gpu,
             every: config.check_in_every,
+            tools_present: config.tools_present,
             app_version: config.app_version,
             status: status_tx,
             paused: false,
@@ -351,6 +395,10 @@ enum Command {
     ForceSoftware(bool),
     Limits(Limits),
     ClearCache(oneshot::Sender<u64>),
+    /// Ends the loop if it holds no job: `true` once it has ended, `false`
+    /// when a job is in hand (or a check-in out brought one), and the loop
+    /// goes on.
+    StopIfIdle(oneshot::Sender<bool>),
 }
 
 /// The screens' side of the loop. Dropped without `stop`, it still ends the
@@ -393,6 +441,29 @@ impl Handle {
             return 0;
         }
         freed.await.unwrap_or(0)
+    }
+
+    /// Ends the loop only when it holds no job, and answers whether it ended.
+    /// A check-in that is out is waited for first, and none is sent
+    /// meanwhile: when its answer brings a job, the job is started as usual
+    /// and the loop goes on (`false`). Nothing is cancelled either way. Once
+    /// this answers `true`, `stop` ends nothing but the finished loop. A
+    /// check-in refused its key ends the loop too (`true`), its status left
+    /// `Unauthorized`.
+    pub async fn stop_if_idle(&self) -> bool {
+        let (reply, ended) = oneshot::channel();
+        if self.commands.send(Command::StopIfIdle(reply)).is_err() {
+            return true;
+        }
+        // A loop that ended without answering (refused its key) holds no job.
+        ended.await.unwrap_or(true)
+    }
+
+    /// What `stop` does first, without waiting: the job in hand is cancelled
+    /// and the loop ends, and a `stop_if_idle` waiting answers. A quit asks
+    /// it before it waits for anything.
+    pub fn ask_to_stop(&self) {
+        self.shutdown.cancel();
     }
 
     /// Cancels the job in hand, which then reports nothing, and waits for the
@@ -503,6 +574,7 @@ struct Loop {
     waits: Waits,
     gpu_search: GpuSearch,
     every: Duration,
+    tools_present: ToolsPresent,
     app_version: String,
     status: watch::Sender<Status>,
     paused: bool,
@@ -529,7 +601,13 @@ impl Loop {
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => return,
-                Some(command) = commands.recv() => self.command(command, None),
+                Some(command) = commands.recv() => {
+                    if let Command::StopIfIdle(reply) = command {
+                        let _ = reply.send(true);
+                        return;
+                    }
+                    self.command(command, None);
+                }
                 found = &mut search => break found,
             }
         };
@@ -551,6 +629,8 @@ impl Loop {
         // check-in follows its next end, set when it is offered again.
         let mut unreported: Option<Unreported> = None;
         let mut held: Option<Instant> = None;
+        // A stop asked for while a check-in was out: answered with its answer.
+        let mut idle_stop: Option<oneshot::Sender<bool>> = None;
         let mut sweeps = interval_at(Instant::now() + SWEEP_EVERY, SWEEP_EVERY);
         sweeps.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut refresh = interval(PROGRESS_EVERY);
@@ -562,7 +642,17 @@ impl Loop {
                     self.end_job(&mut in_hand).await;
                     return;
                 }
-                Some(command) = commands.recv() => self.command(command, in_hand.as_ref()),
+                Some(command) = commands.recv() => match command {
+                    Command::StopIfIdle(reply) if in_hand.is_some() => {
+                        let _ = reply.send(false);
+                    }
+                    Command::StopIfIdle(reply) if in_flight.is_some() => idle_stop = Some(reply),
+                    Command::StopIfIdle(reply) => {
+                        let _ = reply.send(true);
+                        return;
+                    }
+                    command => self.command(command, in_hand.as_ref()),
+                },
                 outcome = job_end(&mut in_hand) => {
                     let ended = in_hand.take().expect("the job that ended is in hand");
                     let unauthorized = outcome == Outcome::Unauthorized;
@@ -634,9 +724,25 @@ impl Loop {
                         }
                     }
                     after_end = None;
+                    if let Some(reply) = idle_stop.take() {
+                        if in_hand.is_some() {
+                            let _ = reply.send(false);
+                        } else {
+                            let _ = reply.send(true);
+                            return;
+                        }
+                    }
                 }
-                () = sleep_until(next_at), if in_flight.is_none() => {
-                    in_flight = Some(self.send_check_in(in_hand.as_ref()));
+                () = sleep_until(next_at), if in_flight.is_none() && idle_stop.is_none() => {
+                    // Tools that are gone stop the asking for work; the job
+                    // in hand ends as it would have.
+                    if self.tools_present.ask() {
+                        self.publish(|s| s.tools_missing = false);
+                        in_flight = Some(self.send_check_in(in_hand.as_ref()));
+                    } else {
+                        self.publish(|s| s.tools_missing = true);
+                        next_at = Instant::now() + self.every;
+                    }
                 }
                 _ = refresh.tick(), if in_hand.is_some() => self.copy_progress(&mut in_hand),
                 _ = sweeps.tick() => self.sweep(in_hand.as_ref().map(|h| h.job.asset.object_id)),
@@ -647,11 +753,23 @@ impl Loop {
         drop(in_flight);
         self.end_job(&mut in_hand).await;
         self.publish(|s| s.connection = Connection::Unauthorized);
+        // A stop that waited for the check-in refused: no job is in hand
+        // now, so the loop ends, as a stop asked from here on would.
+        if let Some(reply) = idle_stop.take() {
+            let _ = reply.send(true);
+            return;
+        }
         loop {
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => return,
-                Some(command) = commands.recv() => self.command(command, None),
+                Some(command) = commands.recv() => {
+                    if let Command::StopIfIdle(reply) = command {
+                        let _ = reply.send(true);
+                        return;
+                    }
+                    self.command(command, None);
+                }
             }
         }
     }
@@ -842,6 +960,11 @@ impl Loop {
                     s.limits = limits;
                     s.gpu_given_up = given_up;
                 });
+            }
+            // Never reached: each loop answers it itself, knowing whether a
+            // check-in is out. `false` would change nothing.
+            Command::StopIfIdle(reply) => {
+                let _ = reply.send(false);
             }
             Command::ClearCache(reply) => {
                 // The original of the job in hand stays, and its download's part

@@ -1,13 +1,15 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: ten commands (one of them, `show_licences`, from
-//! `licences`), the two of the update check (`update`), the events, and the
-//! window's close.
+//! between the two: fifteen commands (`show_licences`, from `licences`;
+//! `open_lightkeeper`, from `lightkeeper`; `choose_folder`, the system's
+//! folder picker), the two of the update check (`update`), the events, and
+//! the window's close.
 
 pub mod app;
 pub mod host;
 pub mod licences;
+pub mod lightkeeper;
 pub mod store;
 pub mod update;
 
@@ -18,8 +20,9 @@ use std::time::{Duration, Instant};
 use engine::settings::Limits;
 use engine::tools::Tools;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 
-use crate::app::{App, View};
+use crate::app::{App, Downloads, ToolSource, View};
 use crate::host::SystemHost;
 use crate::licences::SystemOpener;
 use crate::store::{CredentialStore, Keyring};
@@ -106,6 +109,57 @@ async fn show_licences(handle: AppHandle) -> Result<(), String> {
     licences::show_licences(&resources, &SystemOpener)
 }
 
+/// Opens Lightkeeper's web client in the browser where a transcoder is added;
+/// the error is the word `browser`. The page gives no address: it is the
+/// product's public site, a constant. Async, so that the browser is started
+/// off the window's thread.
+#[tauri::command]
+async fn open_lightkeeper() -> Result<(), String> {
+    lightkeeper::open_lightkeeper(&SystemOpener)
+}
+
+/// Downloads the tools; returns when the download has ended (its progress
+/// is in the view). The error is the word `job`: a job is in hand.
+#[tauri::command]
+async fn fetch_tools(app: State<'_, App>) -> Result<(), String> {
+    app.fetch_tools().await
+}
+
+#[tauri::command]
+fn cancel_fetch_tools(app: State<'_, App>) {
+    app.cancel_fetch_tools();
+}
+
+/// Keeps the folders of one's own copy of the tools (`null` or empty is the
+/// app's download); the error is the word `folder`, `settings` or `job`.
+#[tauri::command]
+async fn set_tools_dirs(
+    app: State<'_, App>,
+    ffmpeg_dir: Option<String>,
+    vips_dir: Option<String>,
+) -> Result<(), String> {
+    app.set_tools_dirs(ffmpeg_dir, vips_dir).await
+}
+
+/// The system's folder picker, over the window: the folder chosen, or
+/// `null`. The page gives no path; it saves the answer through
+/// `set_tools_dirs`.
+#[tauri::command]
+async fn choose_folder(handle: AppHandle) -> Result<Option<String>, ()> {
+    let (chosen, answer) = tokio::sync::oneshot::channel();
+    let mut picker = handle.dialog().file();
+    if let Some(window) = handle.get_webview_window("main") {
+        picker = picker.set_parent(&window);
+    }
+    picker.pick_folder(move |folder| {
+        let _ = chosen.send(folder);
+    });
+    let folder = answer.await.ok().flatten();
+    Ok(folder
+        .and_then(|folder| folder.into_path().ok())
+        .map(|path| path.to_string_lossy().into_owned()))
+}
+
 #[tauri::command]
 async fn clear_cache(app: State<'_, App>) -> Result<u64, ()> {
     Ok(app.clear_cache().await)
@@ -178,22 +232,24 @@ fn close_requested(handle: &AppHandle) {
     }
 }
 
-/// The tools beside the app in a release build; in a debug build those of
-/// `LK_TRANSCODER_TOOLS`, or the ones on the path.
-fn tools(handle: &AppHandle) -> tauri::Result<Tools> {
-    if cfg!(debug_assertions) {
-        Ok(Tools::from_env())
+/// Where the engine's tools come from. A release build always takes the
+/// toolbox's, behind the gate: the installer carries no tools, and the app
+/// downloads them. A debug build takes those of `LK_TRANSCODER_TOOLS`, or the
+/// ones on the path, with no gate, unless `LK_TRANSCODER_TOOLS_GATE` is set:
+/// then the toolbox's, as a person meets them.
+fn tools() -> ToolSource {
+    let gate = std::env::var_os("LK_TRANSCODER_TOOLS_GATE");
+    if behind_the_gate(cfg!(debug_assertions), gate.as_deref()) {
+        ToolSource::Toolbox(Arc::new(Downloads))
     } else {
-        Ok(Tools::in_dir(&tools_dir(&handle.path().resource_dir()?)))
+        Tools::from_env().into()
     }
 }
 
-/// `tools` in the resource directory. On Windows that directory comes
-/// canonicalized, as `\\?\C:\...`: the prefix is dropped from a drive's
-/// path that does not need it, so the tools are run from the path they have
-/// always been run from.
-fn tools_dir(resource_dir: &std::path::Path) -> std::path::PathBuf {
-    dunce::simplified(resource_dir).join("tools")
+/// Whether the tools come from the toolbox, behind the gate: always in a
+/// release build, and in a debug build when `gate` is set and not empty.
+fn behind_the_gate(debug: bool, gate: Option<&std::ffi::OsStr>) -> bool {
+    !debug || gate.is_some_and(|v| !v.is_empty())
 }
 
 /// Shows the main window and brings it to the front.
@@ -220,6 +276,9 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             focus(handle);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // Only for `choose_folder`, from Rust: the window is granted none of
+        // the plugin's own commands.
+        .plugin(tauri_plugin_dialog::init())
         .manage(Quitting::default())
         .manage(Asked::default())
         .manage(Updates::default())
@@ -228,7 +287,7 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             let app = App::new(
                 store,
                 Arc::new(SystemHost::new()),
-                tools(&handle)?,
+                tools(),
                 handle.path().app_local_data_dir()?,
                 tauri_app.package_info().version.to_string(),
             );
@@ -263,7 +322,12 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             set_paused,
             set_force_software,
             set_limits,
+            fetch_tools,
+            cancel_fetch_tools,
+            set_tools_dirs,
+            choose_folder,
             show_licences,
+            open_lightkeeper,
             clear_cache,
             disconnect,
             quit,
@@ -312,32 +376,56 @@ mod tests {
     }
 
     #[test]
-    fn the_tools_directory_is_plain_where_it_can_be() {
-        use std::path::Path;
+    fn a_release_build_is_always_behind_the_gate() {
+        use std::ffi::OsStr;
 
-        use super::tools_dir;
+        use super::behind_the_gate;
 
-        // A path with no prefix is only joined.
-        let plain = Path::new("resources");
-        assert_eq!(tools_dir(plain), plain.join("tools"));
-        // Windows's resource directory comes canonicalized, with `\\?\`: it
-        // goes from a drive's path, where it is not needed, and stays where it
-        // is (a name Windows cannot open without it). `dunce` leaves a share's
-        // path (`\\?\UNC\...`) as it is, on purpose: the app is installed
-        // on a drive.
-        if cfg!(windows) {
-            for (given, expected) in [
-                (r"\\?\C:\Program Files\App", r"C:\Program Files\App\tools"),
-                (
-                    r"\\?\UNC\server\share\App",
-                    r"\\?\UNC\server\share\App\tools",
-                ),
-                (r"\\?\C:\App\CON", r"\\?\C:\App\CON\tools"),
-                (r"\\?\C:\App\name.", r"\\?\C:\App\name.\tools"),
-            ] {
-                assert_eq!(tools_dir(Path::new(given)), Path::new(expected), "{given}");
-            }
-        }
+        // A release build takes its tools from the toolbox, whatever is set.
+        assert!(behind_the_gate(false, None));
+        assert!(behind_the_gate(false, Some(OsStr::new(""))));
+        // A debug build only when asked to.
+        assert!(!behind_the_gate(true, None));
+        assert!(!behind_the_gate(true, Some(OsStr::new(""))));
+        assert!(behind_the_gate(true, Some(OsStr::new("1"))));
+    }
+
+    /// The window is granted each command `build.rs` lists, once, and the
+    /// listening to events, and nothing else: no grant to a command that does
+    /// not exist, and no plugin's own permission (the folder picker and the
+    /// browser are opened from Rust).
+    #[test]
+    fn the_capability_grants_the_commands_only() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+        let mut granted: Vec<String> = file["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap().to_owned())
+            .collect();
+        granted.sort();
+
+        // The commands of `build.rs`: the quoted names in its `.commands(&[...])`.
+        let build = include_str!("../build.rs");
+        let list = build
+            .split_once(".commands(&[")
+            .and_then(|(_, rest)| rest.split_once("])"))
+            .map(|(list, _)| list)
+            .expect("build.rs lists the commands");
+        let mut expected: Vec<String> = list
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(|command| format!("allow-{}", command.replace('_', "-")))
+            .chain([
+                "core:event:allow-listen".into(),
+                "core:event:allow-unlisten".into(),
+            ])
+            .collect();
+        expected.sort();
+        assert!(expected.contains(&"allow-open-lightkeeper".to_string()));
+        assert_eq!(granted, expected);
     }
 
     #[test]
@@ -372,6 +460,12 @@ mod tests {
         // No licence page: its words ask the user to accept the licence,
         // which the GPL does not ask; the licence is installed instead.
         assert!(bundle.get("licenseFile").is_none());
+        // The installer carries the licences folder and no tools: the app
+        // downloads them.
+        assert_eq!(
+            bundle["resources"],
+            serde_json::json!({ "licences/": "licences/" })
+        );
         assert_eq!(config.bundle.license.as_deref(), Some("GPL-3.0-or-later"));
     }
 }
