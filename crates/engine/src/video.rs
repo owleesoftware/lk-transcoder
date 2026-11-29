@@ -14,12 +14,11 @@ use tokio_util::sync::CancellationToken;
 use crate::api::{Codec, VideoSettings};
 use crate::error::JobError;
 use crate::image::{Leftovers, Made};
+use crate::settings::JobLimits;
 use crate::size::fit;
 use crate::tools::{Tools, cut_line, first_line, run, run_lines};
 
 const UNREADABLE: &str = "Not a video the app can read";
-/// How long one run of ffprobe may take.
-pub const PROBE_LIMIT: Duration = Duration::from_secs(2 * 60);
 /// The longest side ffprobe's answer may claim.
 const MAX_SIDE: u64 = 65535;
 /// The most characters of the file's own text a refusal's detail quotes.
@@ -350,11 +349,13 @@ const ENTRIES: &str = "format=format_name,duration\
     :stream_side_data=side_data_type,rotation";
 
 /// One run of `ffprobe -v error -print_format json -show_entries <ENTRIES>
-/// <file>`, read by `read_probe`. ffprobe failing is a file the app cannot read.
+/// <file>`, read by `read_probe`. ffprobe failing is a file the app cannot
+/// read. The run may take `limit`, or as long as it takes without one.
 pub async fn probe(
     tools: &Tools,
     file: &Path,
     cancel: &CancellationToken,
+    limit: Option<Duration>,
 ) -> Result<VideoFacts, JobError> {
     let mut args: Vec<OsString> = [
         "-v",
@@ -367,38 +368,11 @@ pub async fn probe(
     .map(OsString::from)
     .to_vec();
     args.push(input_arg(file));
-    let ran = run(&tools.ffprobe, &args, cancel, PROBE_LIMIT).await?;
+    let ran = run(&tools.ffprobe, &args, cancel, limit).await?;
     if !ran.ok {
         return Err(unreadable());
     }
     read_probe(&ran.stdout)
-}
-
-/// How long one encode may take: a long film on a slow PC must still finish.
-pub const ENCODE_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
-
-/// How long an encode may go without its progress moving: a driver or an
-/// encoder that hangs is ended long before `ENCODE_LIMIT`.
-pub const QUIET_LIMIT: Duration = Duration::from_secs(10 * 60);
-
-/// How long each encode of `make_video_with` may take, and may go without its
-/// progress moving, which tests shorten.
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EncodeLimits {
-    pub gpu: Duration,
-    pub software: Duration,
-    pub quiet: Duration,
-}
-
-impl Default for EncodeLimits {
-    fn default() -> EncodeLimits {
-        EncodeLimits {
-            gpu: ENCODE_LIMIT,
-            software: ENCODE_LIMIT,
-            quiet: QUIET_LIMIT,
-        }
-    }
 }
 
 /// What encodes a video: x264 or x265 on the processor, or the encoder of a
@@ -433,7 +407,8 @@ impl Encoder {
 /// The GPU encoders, in the order they are tried.
 const GPU_ENCODERS: [Encoder; 3] = [Encoder::Nvenc, Encoder::Qsv, Encoder::Amf];
 
-/// How long one trial of a GPU encoder may take.
+/// How long one trial of a GPU encoder may take: it runs once, at the start,
+/// and holds no job.
 pub const TRIAL_LIMIT: Duration = Duration::from_secs(20);
 
 /// The rate factor of a trial.
@@ -519,7 +494,14 @@ fn trial_args(encoder: Encoder) -> Vec<OsString> {
 /// its output is kept. A cancel ends the search at once, with none.
 pub async fn find_gpu(tools: &Tools, cancel: &CancellationToken) -> Option<Encoder> {
     for encoder in GPU_ENCODERS {
-        match run(&tools.ffmpeg, &trial_args(encoder), cancel, TRIAL_LIMIT).await {
+        match run(
+            &tools.ffmpeg,
+            &trial_args(encoder),
+            cancel,
+            Some(TRIAL_LIMIT),
+        )
+        .await
+        {
             Ok(ran) if ran.ok => return Some(encoder),
             Err(JobError::Cancelled) => return None,
             // Missing, without its hardware or its driver, or too slow.
@@ -685,7 +667,8 @@ fn not_asked(what: impl std::fmt::Display) -> JobError {
 /// asked for, with the source's rotation, as displayed inside the recipe's
 /// limits and no larger than the source, of the source's duration (see
 /// `tolerance`), with an audio stream when the source had one. Otherwise
-/// `Encoder`, naming the first thing that differs.
+/// `Encoder`, naming the first thing that differs. The probe may take
+/// `limit`, or as long as it takes without one.
 pub async fn check_result(
     tools: &Tools,
     out: &Path,
@@ -693,6 +676,7 @@ pub async fn check_result(
     settings: &VideoSettings,
     target: (u32, u32),
     cancel: &CancellationToken,
+    limit: Option<Duration>,
 ) -> Result<(), JobError> {
     let mut args: Vec<OsString> = Vec::new();
     push(
@@ -707,7 +691,7 @@ pub async fn check_result(
         ],
     );
     args.push(input_arg(out));
-    let ran = run(&tools.ffprobe, &args, cancel, PROBE_LIMIT).await?;
+    let ran = run(&tools.ffprobe, &args, cancel, limit).await?;
     let answer: Answer = serde_json::from_str(&ran.stdout)
         .ok()
         .filter(|_| ran.ok)
@@ -829,8 +813,7 @@ async fn encode(
     out: &Path,
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
-    limit: Duration,
-    quiet: Duration,
+    limits: &JobLimits,
 ) -> Result<(), JobError> {
     progress(0.0);
     let args = encode_args(facts, settings, target, encoder, source, out);
@@ -851,11 +834,28 @@ async fn encode(
         *furthest = furthest.max(micros);
         moved
     };
-    let ran = run_lines(&tools.ffmpeg, &args, cancel, limit, quiet, &on_line).await?;
+    let ran = run_lines(
+        &tools.ffmpeg,
+        &args,
+        cancel,
+        limits.video_encode,
+        limits.quiet,
+        &on_line,
+    )
+    .await?;
     if !ran.ok {
         return Err(encode_failure(&ran.stderr));
     }
-    check_result(tools, out, facts, settings, target, cancel).await
+    check_result(
+        tools,
+        out,
+        facts,
+        settings,
+        target,
+        cancel,
+        limits.video_probe,
+    )
+    .await
 }
 
 /// How FFmpeg says that the disk is full: `ENOSPC`'s sentence, the same on a
@@ -886,13 +886,20 @@ fn encode_failure(stderr: &str) -> JobError {
 /// `check_result`. The encode is on `gpu` when the source allows it (see
 /// `encoder_for`); a GPU encode whose tool fails, or whose result fails the
 /// check, has its file removed and is made once more in software, its
-/// progress from 0 again. A GPU encode ended by `ENCODE_LIMIT`, or by
-/// `QUIET_LIMIT` without its progress moving, is such a failure too, so a
-/// driver that hangs costs 10 minutes and the video is then made in
-/// software, which has limits of its own. A cancel is never tried again,
-/// nor a full disk, and a second failure is the software run's. Only
-/// `out.mp4` is ever written, and it is left only on success. progress is
-/// called with 0.0 to 1.0. The result names the encoder that made it.
+/// progress from 0 again. A GPU encode ended by its limit, or by the quiet
+/// limit without its progress moving, is such a failure too, so a driver
+/// that hangs is ended and the video is then made in software, under the
+/// same limits. A cancel is never tried again, nor a full disk, and a second
+/// failure is the software run's. Only `out.mp4` is ever written, and it is
+/// left only on success. progress is called with 0.0 to 1.0. The result
+/// names the encoder that made it.
+///
+/// `limits` bounds each probe, each encode and its quiet; what is `None` is
+/// not bounded. `gpu_ended` is told how each GPU run ended: `true` when it
+/// made the video, `false` when its tool failed, went quiet or ran too long,
+/// or its result failed the check (and the video was made again in
+/// software). A cancel or a full disk says nothing of the GPU and is not told.
+#[allow(clippy::too_many_arguments)]
 pub async fn make_video(
     tools: &Tools,
     source: &Path,
@@ -901,63 +908,18 @@ pub async fn make_video(
     work: &Path,
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
-) -> Result<Made, JobError> {
-    let limits = EncodeLimits::default();
-    make_video_with(
-        tools,
-        source,
-        settings,
-        gpu,
-        work,
-        progress,
-        cancel,
-        &limits,
-        &|_| {},
-    )
-    .await
-}
-
-/// `make_video` with the limits of each encode, which tests shorten, and
-/// `gpu_ended`, told how each GPU run ended: `true` when it made the video,
-/// `false` when its tool failed, went quiet or ran too long, or its result
-/// failed the check (and the video was made again in software). A cancel or
-/// a full disk says nothing of the GPU and is not told.
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-pub async fn make_video_with(
-    tools: &Tools,
-    source: &Path,
-    settings: &VideoSettings,
-    gpu: Option<Encoder>,
-    work: &Path,
-    progress: &(dyn Fn(f32) + Sync),
-    cancel: &CancellationToken,
-    limits: &EncodeLimits,
+    limits: &JobLimits,
     gpu_ended: &(dyn Fn(bool) + Sync),
 ) -> Result<Made, JobError> {
-    let facts = probe(tools, source, cancel).await?;
+    let facts = probe(tools, source, cancel, limits.video_probe).await?;
     let target = video_target(&facts, settings);
     let out = work.join("out.mp4");
     let mut leftovers = Leftovers(vec![out.clone()]);
 
     let encoder = encoder_for(&facts, gpu);
     let run = |encoder| {
-        let limit = match encoder {
-            Encoder::Software => limits.software,
-            _ => limits.gpu,
-        };
         encode(
-            tools,
-            &facts,
-            settings,
-            target,
-            encoder,
-            source,
-            &out,
-            progress,
-            cancel,
-            limit,
-            limits.quiet,
+            tools, &facts, settings, target, encoder, source, &out, progress, cancel, limits,
         )
     };
     let mut made_by = encoder;

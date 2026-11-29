@@ -26,7 +26,7 @@ use crate::job::{
     Encoders, JobContext, LOST_JOB, Outcome, Progress, SERVER_WAIT_CAP, Stage, Waits, report_lost,
     run_job_with,
 };
-use crate::settings;
+use crate::settings::{self, JobLimits, Limits};
 use crate::tools::Tools;
 use crate::video::{Encoder, find_gpu};
 
@@ -85,12 +85,15 @@ pub struct Status {
     /// The GPU is still looked for (before the first check-in): `gpu` says
     /// nothing yet.
     pub looking_for_gpu: bool,
-    /// The GPU failed three encodes in a row, each made again in software:
-    /// videos are encoded in software until the app is started again. `gpu`
-    /// still names what was found.
+    /// The GPU failed as many encodes in a row as `limits.gpu_failures`
+    /// allows, each made again in software: videos are encoded in software
+    /// until the app is started again. `gpu` still names what was found.
     pub gpu_given_up: bool,
     /// The switch "Always encode in software", as kept in `settings.json`.
     pub force_software: bool,
+    /// The limits of this device, as kept in `settings.json`; a value that
+    /// is absent is no limit.
+    pub limits: Limits,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -281,7 +284,7 @@ impl Engine {
         let cache = Cache::open(&config.data_dir).map_err(StartError::Unusable)?;
         let work_dir = config.data_dir.join("work");
         empty_dir(&work_dir).map_err(StartError::Unusable)?;
-        let force_software = settings::load(&config.data_dir).force_software;
+        let kept = settings::load(&config.data_dir);
         let status = Status {
             name: None,
             server: config
@@ -299,7 +302,8 @@ impl Engine {
             gpu: None,
             looking_for_gpu: true,
             gpu_given_up: false,
-            force_software,
+            force_software: kept.force_software,
+            limits: kept.limits,
         };
         let (status_tx, status_rx) = watch::channel(status);
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
@@ -308,7 +312,8 @@ impl Engine {
             .check_in
             .unwrap_or_else(|| Arc::new(Client::new(config.credentials.clone())));
         let encoders = Encoders::default();
-        encoders.set_force_software(force_software);
+        encoders.set_force_software(kept.force_software);
+        encoders.set_gpu_failures(kept.limits.gpu_failures);
         let ctx = Arc::new(JobContext {
             client: Client::new(config.credentials),
             cache,
@@ -316,6 +321,7 @@ impl Engine {
             host,
             work_dir,
             encoders,
+            limits: std::sync::Mutex::new(JobLimits::from(&kept.limits)),
         });
         let run = tuning.job.unwrap_or_else(|| Arc::new(RunJob));
         let state = Loop {
@@ -343,6 +349,7 @@ impl Engine {
 enum Command {
     Paused(bool),
     ForceSoftware(bool),
+    Limits(Limits),
     ClearCache(oneshot::Sender<u64>),
 }
 
@@ -370,6 +377,13 @@ impl Handle {
     /// `settings::save` keeps it for the next start.
     pub fn set_force_software(&self, on: bool) {
         let _ = self.commands.send(Command::ForceSoftware(on));
+    }
+
+    /// Sets the limits of this device for the jobs that start from now on;
+    /// the job in hand carries on with those it began with. They are not
+    /// saved: `settings::save` keeps them for the next start.
+    pub fn set_limits(&self, limits: Limits) {
+        let _ = self.commands.send(Command::Limits(limits));
     }
 
     /// Removes the originals in the cache but the job in hand's; answers the bytes freed.
@@ -818,6 +832,16 @@ impl Loop {
             Command::ForceSoftware(on) => {
                 self.ctx.encoders.set_force_software(on);
                 self.publish(|s| s.force_software = on);
+            }
+            Command::Limits(limits) => {
+                *self.ctx.limits.lock().unwrap_or_else(|e| e.into_inner()) =
+                    JobLimits::from(&limits);
+                self.ctx.encoders.set_gpu_failures(limits.gpu_failures);
+                let given_up = self.ctx.encoders.gpu_given_up();
+                self.publish(|s| {
+                    s.limits = limits;
+                    s.gpu_given_up = given_up;
+                });
             }
             Command::ClearCache(reply) => {
                 // The original of the job in hand stays, and its download's part

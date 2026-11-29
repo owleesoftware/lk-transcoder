@@ -69,13 +69,14 @@ const TOO_LONG: &str = "The tool took too long";
 
 /// Runs a program to its end with stdin closed. When cancel fires the child is killed
 /// and the answer is Err(JobError::Cancelled); when it runs longer than `limit`
-/// it is killed too, and the answer is `Encoder("The tool took too long")`. On
-/// Windows the child gets no console window.
+/// it is killed too, and the answer is `Encoder("The tool took too long")`.
+/// Without a `limit` it may run as long as it runs. On Windows the child gets
+/// no console window.
 pub async fn run(
     program: &Path,
     args: &[OsString],
     cancel: &CancellationToken,
-    limit: Duration,
+    limit: Option<Duration>,
 ) -> Result<Ran, JobError> {
     run_with(program, args, cancel, limit, Stdout::Keep).await
 }
@@ -86,13 +87,14 @@ pub async fn run(
 /// skipped. The error output is kept as `run` keeps it. `line` answers
 /// whether the line showed the work moving: when none does for `quiet`
 /// (from the start, or since the last), the child is killed and the answer
-/// is `Encoder("The tool stopped answering")`.
+/// is `Encoder("The tool stopped answering")`. Without a `quiet`, the lines
+/// are handed on and nothing is watched.
 pub async fn run_lines(
     program: &Path,
     args: &[OsString],
     cancel: &CancellationToken,
-    limit: Duration,
-    quiet: Duration,
+    limit: Option<Duration>,
+    quiet: Option<Duration>,
     line: &(dyn Fn(&str) -> bool + Sync),
 ) -> Result<Ran, JobError> {
     run_with(program, args, cancel, limit, Stdout::Lines(line, quiet)).await
@@ -107,8 +109,8 @@ enum Stdout<'a> {
     /// Its start is kept, as `Ran::stdout`.
     Keep,
     /// Each line is handed on as it comes; none that moves for the
-    /// duration ends the child.
-    Lines(&'a (dyn Fn(&str) -> bool + Sync), Duration),
+    /// duration, when there is one, ends the child.
+    Lines(&'a (dyn Fn(&str) -> bool + Sync), Option<Duration>),
 }
 
 /// What a tool that went quiet for too long ends with.
@@ -118,7 +120,7 @@ async fn run_with(
     program: &Path,
     args: &[OsString],
     cancel: &CancellationToken,
-    limit: Duration,
+    limit: Option<Duration>,
     out: Stdout<'_>,
 ) -> Result<Ran, JobError> {
     let mut command = Command::new(program);
@@ -159,7 +161,7 @@ async fn run_with(
     };
     let quiet = match out {
         Stdout::Keep => None,
-        Stdout::Lines(_, quiet) => Some(quiet),
+        Stdout::Lines(_, quiet) => quiet,
     };
 
     tokio::select! {
@@ -181,7 +183,7 @@ async fn run_with(
             let _ = child.kill().await;
             Err(JobError::Cancelled)
         }
-        () = tokio::time::sleep(limit) => {
+        () = past(limit) => {
             let _ = child.kill().await;
             Err(JobError::Encoder(TOO_LONG.to_owned()))
         }
@@ -189,6 +191,14 @@ async fn run_with(
             let _ = child.kill().await;
             Err(JobError::Encoder(QUIET.to_owned()))
         }
+    }
+}
+
+/// Ends once `limit` has passed; never without one, and then no timer is made.
+async fn past(limit: Option<Duration>) {
+    match limit {
+        Some(limit) => tokio::time::sleep(limit).await,
+        None => std::future::pending().await,
     }
 }
 

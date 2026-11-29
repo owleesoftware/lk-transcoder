@@ -328,7 +328,7 @@ fn video_settings_read_the_servers_shape() {
 }
 
 async fn probed(file: &Path) -> Result<VideoFacts, JobError> {
-    probe(&clips::tools(), file, &CancellationToken::new()).await
+    probe(&clips::tools(), file, &CancellationToken::new(), None).await
 }
 
 #[tokio::test]

@@ -13,6 +13,7 @@ use clips::{
 use engine::api::{Codec, VideoSettings};
 use engine::error::JobError;
 use engine::image::Made;
+use engine::settings::JobLimits;
 use engine::video::{
     Encoder, VideoFacts, check_result, encode_args, make_video, rate_factor, video_target,
 };
@@ -240,6 +241,8 @@ async fn make(clips: &Clips, source: &Path, settings: &VideoSettings) -> Outcome
         &work,
         &|p| seen.lock().unwrap().push(p),
         &CancellationToken::new(),
+        &JobLimits::NONE,
+        &|_| {},
     )
     .await;
     Outcome {
@@ -544,13 +547,13 @@ async fn short_result_is_an_encoder_error() {
     let tools = clips::tools();
     let cancel = CancellationToken::new();
     let base = clips.base();
-    let source = engine::video::probe(&tools, &base, &cancel)
+    let source = engine::video::probe(&tools, &base, &cancel, None)
         .await
         .expect("the facts");
     let large = settings(1920, 1080, Codec::H264);
     let check =
         async |file: &Path, facts: &VideoFacts, settings: &VideoSettings, target: (u32, u32)| {
-            check_result(&tools, file, facts, settings, target, &cancel).await
+            check_result(&tools, file, facts, settings, target, &cancel, None).await
         };
     // The source itself is the whole video.
     check(&base, &source, &large, (640, 360))
@@ -567,7 +570,7 @@ async fn short_result_is_an_encoder_error() {
     );
 
     let silent = clips.silent();
-    let silent_facts = engine::video::probe(&tools, &silent, &cancel)
+    let silent_facts = engine::video::probe(&tools, &silent, &cancel, None)
         .await
         .expect("the facts");
     let other_size = clips.sized(320, 180);
@@ -680,6 +683,8 @@ async fn a_failing_tool_names_its_first_line() {
         &work,
         &|_| {},
         &CancellationToken::new(),
+        &JobLimits::NONE,
+        &|_| {},
     )
     .await;
     match result {
@@ -747,6 +752,8 @@ async fn cancel_kills_the_encode() {
         &work,
         &on_progress,
         &cancel,
+        &JobLimits::NONE,
+        &|_| {},
     )
     .await;
     let ended = Instant::now();

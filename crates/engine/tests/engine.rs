@@ -15,7 +15,7 @@ use engine::engine::{
 };
 use engine::host::Host;
 use engine::job::{JobContext, Progress, Stage, Waits};
-use engine::settings::Settings;
+use engine::settings::{Limits, Settings};
 use engine::video::Encoder;
 use serde_json::{Value, json};
 use support::Pictures;
@@ -1340,6 +1340,7 @@ async fn status_says_the_gpu() {
         w.dir.path(),
         &Settings {
             force_software: true,
+            ..Settings::default()
         },
     )
     .unwrap();
@@ -1547,8 +1548,20 @@ async fn recent_says_which_encoder_made_a_video() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_gpu_that_fails_three_times_in_a_row_is_not_used_again() {
+async fn a_gpu_that_fails_its_count_in_a_row_is_not_used_again() {
     let w = world().await;
+    // Set on this device: three failures in a row.
+    engine::settings::save(
+        w.dir.path(),
+        &Settings {
+            limits: Limits {
+                gpu_failures: Some(3),
+                ..Limits::default()
+            },
+            ..Settings::default()
+        },
+    )
+    .unwrap();
     w.check_ins(|n, _| {
         if n < 3 {
             answer(Some(job_json(n as u128 + 1, 10, small_webp())), false)
@@ -1602,4 +1615,85 @@ async fn a_gpu_that_fails_three_times_in_a_row_is_not_used_again() {
     h.stop().await;
     let bodies = w.check_in_bodies().await;
     assert_eq!(bodies.last().unwrap()["gpuEncoder"], "NVENC");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_says_the_limits() {
+    let w = world().await;
+    w.check_ins(|n, _| {
+        if n < 2 {
+            answer(Some(job_json(n as u128 + 1, 10, small_webp())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let h = Engine::start_with(
+        w.config(),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            check_in: None,
+            job: Some(Arc::new(Video {
+                encoder: Encoder::Software,
+                gpu_failed: true,
+            })),
+            gpu: GpuSearch::Found(Some(Encoder::Nvenc)),
+        },
+    )
+    .expect("the engine starts");
+    // None at first: the status has no value, and two failures in a row do
+    // not give the GPU up.
+    let s = until(&h, Duration::from_secs(5), "two jobs done", |s| {
+        s.recent.len() == 2
+    })
+    .await;
+    assert_eq!(s.limits, Limits::default());
+    assert!(!s.gpu_given_up);
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(shown["limits"], json!({}));
+
+    // Set, the status says them, and a count already reached gives the GPU up.
+    let limits = Limits {
+        max_megapixels: Some(40),
+        image_minutes: Some(5),
+        video_hours: Some(6),
+        quiet_minutes: Some(7),
+        gpu_failures: Some(2),
+    };
+    h.set_limits(limits);
+    let s = until(&h, Duration::from_secs(5), "the limits", |s| {
+        s.limits == limits
+    })
+    .await;
+    assert!(s.gpu_given_up);
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(
+        shown["limits"],
+        json!({
+            "maxMegapixels": 40, "imageMinutes": 5, "videoHours": 6,
+            "quietMinutes": 7, "gpuFailures": 2,
+        })
+    );
+    // Emptied again: no limit, and the GPU is used again.
+    h.set_limits(Limits::default());
+    let s = until(&h, Duration::from_secs(5), "no limits", |s| {
+        s.limits == Limits::default()
+    })
+    .await;
+    assert!(!s.gpu_given_up);
+    h.stop().await;
+
+    // A start reads them from the file.
+    engine::settings::save(
+        w.dir.path(),
+        &Settings {
+            limits,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    let h = Engine::start_with(w.config(), w.host.clone(), no_gpu()).expect("the engine starts");
+    assert_eq!(h.status().borrow().limits, limits);
+    h.stop().await;
 }

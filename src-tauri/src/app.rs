@@ -15,7 +15,7 @@ use engine::api::{ApiError, Credentials, pair};
 use engine::code::{CodeError, parse_code};
 use engine::engine::{Config, Connection, Engine, GpuSearch, Handle, Status, Tuning};
 use engine::host::Host;
-use engine::settings::{self, Settings};
+use engine::settings;
 use engine::tools::Tools;
 use serde::Serialize;
 use tokio::sync::watch;
@@ -180,8 +180,9 @@ impl App {
     pub fn set_force_software(&self, on: bool) -> Result<(), String> {
         // Held while saving, so that two quick changes are kept in order.
         let running = self.inner.running();
-        settings::save(&self.inner.data_dir, &Settings { force_software: on })
-            .map_err(|_| "settings".to_owned())?;
+        let mut kept = settings::load(&self.inner.data_dir);
+        kept.force_software = on;
+        settings::save(&self.inner.data_dir, &kept).map_err(|_| "settings".to_owned())?;
         if let Some(running) = running.as_ref() {
             running.handle.set_force_software(on);
         }

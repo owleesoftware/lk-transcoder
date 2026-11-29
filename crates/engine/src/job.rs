@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -15,9 +15,10 @@ use crate::download::{Pacing, fetch_original_patiently};
 use crate::error::JobError;
 use crate::host::Host;
 use crate::image::{Made, make_image};
+use crate::settings::JobLimits;
 use crate::tools::Tools;
 use crate::upload::send_result_with;
-use crate::video::{EncodeLimits, Encoder, make_video_with};
+use crate::video::{Encoder, make_video};
 
 const OTHER_KIND: &str = "This version of the app cannot do this kind of job";
 const UNREADABLE_SETTINGS: &str = "Settings the app cannot read";
@@ -214,21 +215,22 @@ pub struct JobContext {
     pub host: Arc<dyn Host>,
     pub work_dir: PathBuf,
     pub encoders: Encoders,
+    /// The limits a job starting now works to, read once as it starts: a
+    /// change applies from the next job.
+    pub limits: Mutex<JobLimits>,
 }
 
-/// How many GPU encodes in a row may fail (each made again in software)
-/// before the GPU is used no more in this run of the app.
-pub const GPU_FAILURES: u32 = 3;
-
 /// What may encode a video: the GPU encoder the engine found at its start,
-/// the switch "Always encode in software", and how many GPU encodes in a row
-/// failed. A job reads them once, as it starts, so a change of the switch
-/// applies from the next job.
+/// the switch "Always encode in software", how many GPU encodes in a row
+/// failed, and how many may (the device's `gpuFailures`; none: any number).
+/// A job reads them once, as it starts, so a change of the switch or of the
+/// count applies from the next job.
 #[derive(Debug, Default)]
 pub struct Encoders {
     gpu: OnceLock<Encoder>,
     force_software: AtomicBool,
     gpu_failures: AtomicU32,
+    gpu_failure_limit: Mutex<Option<u32>>,
 }
 
 impl Encoders {
@@ -265,10 +267,23 @@ impl Encoders {
         self.gpu_failures.load(Ordering::SeqCst)
     }
 
-    /// The GPU failed `GPU_FAILURES` times in a row: no job uses it again
-    /// until the app is started again.
+    /// Sets how many GPU encodes in a row may fail before the GPU is given
+    /// up; `None`: it never is.
+    pub fn set_gpu_failures(&self, limit: Option<u32>) {
+        *self
+            .gpu_failure_limit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = limit;
+    }
+
+    /// The GPU failed as many times in a row as the device allows: no job
+    /// uses it again until the app is started again (or the count is raised).
     pub fn gpu_given_up(&self) -> bool {
-        self.gpu_failures() >= GPU_FAILURES
+        let limit = *self
+            .gpu_failure_limit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        limit.is_some_and(|most| self.gpu_failures() >= most)
     }
 
     /// The GPU encoder a job starting now may use (`make_video`'s `gpu`): none
@@ -325,8 +340,10 @@ async fn produce(
         Kind::Video => Recipe::Video(settings_of(job)?),
         Kind::Other => return Err(JobError::Unsupported(OTHER_KIND.into())),
     };
-    // Read once, as the job starts: a change of the switch applies from the next job.
+    // Read once, as the job starts: a change of the switch or of a limit
+    // applies from the next job.
     let gpu = ctx.encoders.for_a_job();
+    let limits = *ctx.limits.lock().unwrap_or_else(|e| e.into_inner());
     let source = fetch_original_patiently(
         &ctx.client,
         &ctx.cache,
@@ -341,11 +358,14 @@ async fn produce(
     let encoding = |f| progress.report(Stage::Encoding, f);
     let made: Made = match &recipe {
         Recipe::Image(settings) => {
-            make_image(&ctx.tools, &source, settings, work, &encoding, cancel).await?
+            make_image(
+                &ctx.tools, &source, settings, work, &encoding, cancel, &limits,
+            )
+            .await?
         }
         Recipe::Video(settings) => {
             room_to_encode(ctx.host.as_ref(), work, job.asset.size)?;
-            make_video_with(
+            make_video(
                 &ctx.tools,
                 &source,
                 settings,
@@ -353,7 +373,7 @@ async fn produce(
                 work,
                 &encoding,
                 cancel,
-                &EncodeLimits::default(),
+                &limits,
                 &|made_it| ctx.encoders.gpu_ended(made_it),
             )
             .await?

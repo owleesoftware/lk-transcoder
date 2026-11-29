@@ -3,8 +3,8 @@ mod clips;
 mod support;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use engine::api::{Asset, Client, Credentials, Job, Kind};
@@ -12,6 +12,7 @@ use engine::cache::Cache;
 use engine::download::Pacing;
 use engine::host::Host;
 use engine::job::{Encoders, JobContext, Outcome, Progress, Waits, run_job_with};
+use engine::settings::JobLimits;
 use engine::video::Encoder;
 use serde_json::{Value, json};
 use support::Pictures;
@@ -114,6 +115,7 @@ async fn world_with(free: u64, limit: Duration) -> World {
         host: Arc::new(FakeHost(free)),
         work_dir: dir.path().join("work"),
         encoders: Encoders::default(),
+        limits: Mutex::new(JobLimits::NONE),
     };
     World {
         server,
@@ -269,6 +271,28 @@ async fn image_job_from_source_to_done() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_job_works_to_the_limits_of_its_context() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    *w.ctx.limits.lock().unwrap() = JobLimits {
+        max_pixels: Some(1_000_000),
+        ..JobLimits::NONE
+    };
+    let the_job = w.original(&w.pics.photo(2000, 1500), webp(1_000_000)).await;
+    w.answer("fail", 204, json!({})).await;
+    assert_eq!(
+        w.run(&the_job).await,
+        Outcome::Failed {
+            reason: "unsupported_input".into(),
+            detail: "The picture is too large (2000 by 1500)".into(),
+            reported: true,
+        }
+    );
+    assert!(w.requests("POST", &route("output")).await.is_empty());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn video_job_from_source_to_done() {
     let _encodes = support::heavy().await;
     let clips = clips::Clips::new();
@@ -388,9 +412,10 @@ async fn a_video_with_a_gpu_the_machine_lacks_is_made_in_software() {
 }
 
 #[test]
-fn a_gpu_that_fails_three_times_in_a_row_is_given_up() {
+fn a_gpu_that_fails_its_count_in_a_row_is_given_up() {
     let encoders = Encoders::default();
     encoders.found(Encoder::Qsv);
+    encoders.set_gpu_failures(Some(3));
     assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
     assert!(!encoders.gpu_given_up());
     // Two failures, then a success: the count starts again.
@@ -412,6 +437,23 @@ fn a_gpu_that_fails_three_times_in_a_row_is_given_up() {
     encoders.set_force_software(false);
     assert_eq!(encoders.for_a_job(), None);
     assert_eq!(encoders.gpu(), Some(Encoder::Qsv));
+    // A higher count set later applies from the next job.
+    encoders.set_gpu_failures(Some(4));
+    assert!(!encoders.gpu_given_up());
+    assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
+}
+
+#[test]
+fn with_no_count_set_the_gpu_is_never_given_up() {
+    let encoders = Encoders::default();
+    encoders.found(Encoder::Nvenc);
+    // More failures in a row than the three the app once had built in.
+    for _ in 0..10 {
+        encoders.gpu_ended(false);
+    }
+    assert_eq!(encoders.gpu_failures(), 10);
+    assert!(!encoders.gpu_given_up());
+    assert_eq!(encoders.for_a_job(), Some(Encoder::Nvenc));
 }
 
 #[tokio::test(flavor = "multi_thread")]

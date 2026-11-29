@@ -18,12 +18,11 @@ use clips::{Clips, probe, streams};
 use engine::api::{Codec, VideoSettings};
 use engine::error::JobError;
 use engine::image::Made;
-use engine::settings::{self, Settings};
+use engine::settings::{self, JobLimits, Limits, Settings};
 use engine::tools::Tools;
 use engine::tools::run_lines;
 use engine::video::{
-    ENCODE_LIMIT, EncodeLimits, Encoder, QUIET_LIMIT, TRIAL_LIMIT, VideoFacts, encode_args,
-    find_gpu, make_video, make_video_with, rate_factor, video_target,
+    Encoder, TRIAL_LIMIT, VideoFacts, encode_args, find_gpu, make_video, rate_factor, video_target,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -196,6 +195,8 @@ async fn make(
         &work,
         &|p| seen.lock().unwrap().push(p),
         &CancellationToken::new(),
+        &JobLimits::NONE,
+        &|_| {},
     )
     .await;
     Outcome {
@@ -298,7 +299,7 @@ async fn gpu_failure_retries_in_software() {
     };
     let outcome = make(&clips, &refusing, &base, &recipe, Some(Encoder::Nvenc)).await;
     let cancel = CancellationToken::new();
-    let facts = engine::video::probe(&tools, &base, &cancel)
+    let facts = engine::video::probe(&tools, &base, &cancel, None)
         .await
         .expect("the facts");
     let software = encode_args(
@@ -362,19 +363,114 @@ fn settings_survive() {
     assert!(!Settings::default().force_software);
 
     for on in [true, false] {
-        settings::save(dir.path(), &Settings { force_software: on }).expect("saved");
+        let switch = Settings {
+            force_software: on,
+            ..Settings::default()
+        };
+        settings::save(dir.path(), &switch).expect("saved");
         assert_eq!(settings::load(dir.path()).force_software, on);
         let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        // No limit is no key.
         assert_eq!(kept, json!({ "forceSoftware": on }));
         // Written whole and renamed: no other file is left.
         assert_eq!(files_in(dir.path()), ["settings.json"]);
     }
+}
+
+#[test]
+fn the_limits_survive() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    // A fresh install has none.
+    assert_eq!(settings::load(dir.path()).limits, Limits::default());
+    assert_eq!(
+        Limits::default(),
+        Limits {
+            max_megapixels: None,
+            image_minutes: None,
+            video_hours: None,
+            quiet_minutes: None,
+            gpu_failures: None,
+        }
+    );
+
+    // The five, kept and read back.
+    let limits = Limits {
+        max_megapixels: Some(50),
+        image_minutes: Some(10),
+        video_hours: Some(12),
+        quiet_minutes: Some(1_000_000),
+        gpu_failures: Some(1),
+    };
+    let both = Settings {
+        force_software: true,
+        limits,
+    };
+    settings::save(dir.path(), &both).expect("saved");
+    assert_eq!(settings::load(dir.path()), both);
+    let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        kept,
+        json!({
+            "forceSoftware": true, "maxMegapixels": 50, "imageMinutes": 10,
+            "videoHours": 12, "quietMinutes": 1_000_000, "gpuFailures": 1,
+        })
+    );
+    assert_eq!(files_in(dir.path()), ["settings.json"]);
+
+    // A missing key is no limit; 0, a negative number, a string, a fraction
+    // or a huge number is no limit too, and the other keys are still read.
+    // The file is left as it is.
+    let cases: [(&str, Limits); 4] = [
+        (
+            r#"{"forceSoftware": true, "videoHours": 3}"#,
+            Limits {
+                video_hours: Some(3),
+                ..Limits::default()
+            },
+        ),
+        (
+            r#"{"maxMegapixels": 0, "imageMinutes": -5, "videoHours": "12", "quietMinutes": 2.5, "gpuFailures": 4}"#,
+            Limits {
+                gpu_failures: Some(4),
+                ..Limits::default()
+            },
+        ),
+        (
+            r#"{"maxMegapixels": 1e30, "imageMinutes": 18446744073709551616, "videoHours": 4294967296, "quietMinutes": 1000001, "gpuFailures": null}"#,
+            Limits::default(),
+        ),
+        (
+            r#"{"maxMegapixels": [1], "imageMinutes": {"n": 1}, "videoHours": true, "quietMinutes": 7}"#,
+            Limits {
+                quiet_minutes: Some(7),
+                ..Limits::default()
+            },
+        ),
+    ];
+    for (text, expected) in cases {
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(settings::load(dir.path()).limits, expected, "{text}");
+        assert_eq!(std::fs::read(&file).unwrap(), text.as_bytes());
+    }
+    // A key of nonsense spares the others.
+    std::fs::write(&file, r#"{"forceSoftware": "yes", "gpuFailures": 2}"#).unwrap();
+    let read = settings::load(dir.path());
+    assert!(!read.force_software);
+    assert_eq!(read.limits.gpu_failures, Some(2));
+}
+
+#[test]
+fn a_file_of_nonsense_is_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
 
     // A file of nonsense is the default, and is left as it is.
     for nonsense in [
         &b"not json {"[..],
         br#"{"forceSoftware": "yes"}"#,
         b"[true]",
+        b"[true, 5]",
         b"",
     ] {
         std::fs::write(&file, nonsense).unwrap();
@@ -389,7 +485,8 @@ fn settings_survive() {
         settings::save(
             &in_the_way,
             &Settings {
-                force_software: true
+                force_software: true,
+                ..Settings::default()
             }
         )
         .is_err()
@@ -422,6 +519,8 @@ async fn a_cancel_during_the_retry_is_not_tried_again() {
         &work,
         &on_progress,
         &cancel,
+        &JobLimits::NONE,
+        &|_| {},
     )
     .await;
     assert!(matches!(result, Err(JobError::Cancelled)), "{result:?}");
@@ -439,26 +538,13 @@ async fn a_gpu_encode_past_its_limit_is_made_in_software() {
     let _encodes = support::heavy().await;
     // A GPU encode that hangs (a driver that never answers) ends at its limit
     // like any encoder error, and the video is made once more in software,
-    // which has a limit of its own. Here the GPU's limit is a millisecond,
-    // which no run of the tool reaches the end of.
+    // under the same limit. Here each encode's limit is a millisecond, which
+    // no run of the tool reaches the end of; the probes have none.
     let clips = Clips::new();
     let work = clips.dir().join("work");
     std::fs::create_dir(&work).expect("the work directory");
     let seen = Mutex::new(Vec::new());
-    let limits = EncodeLimits {
-        gpu: Duration::from_millis(1),
-        ..EncodeLimits::default()
-    };
-    assert_eq!(
-        EncodeLimits::default(),
-        EncodeLimits {
-            gpu: ENCODE_LIMIT,
-            software: ENCODE_LIMIT,
-            quiet: QUIET_LIMIT,
-        }
-    );
-    assert_eq!(QUIET_LIMIT, Duration::from_secs(10 * 60));
-    let result = make_video_with(
+    let result = make_video(
         &clips::tools(),
         &clips.base(),
         &settings(Codec::H264, 60),
@@ -466,47 +552,74 @@ async fn a_gpu_encode_past_its_limit_is_made_in_software() {
         &work,
         &|p| seen.lock().unwrap().push(p),
         &CancellationToken::new(),
-        &limits,
-        &|_| {},
-    )
-    .await;
-    let outcome = Outcome {
-        result,
-        progress: seen.into_inner().unwrap(),
-        work,
-    };
-    let video = video_of(&outcome);
-    assert!(made_by(&video).ends_with("libx264"), "{video}");
-    assert_eq!(runs(&outcome.progress).len(), 2, "{:?}", outcome.progress);
-
-    // Both runs past their limit: the limit is what each run ended with, and
-    // the second is what the job says.
-    let work = clips.dir().join("work again");
-    std::fs::create_dir(&work).expect("the work directory");
-    let seen = Mutex::new(Vec::new());
-    let short = Duration::from_millis(1);
-    let result = make_video_with(
-        &clips::tools(),
-        &clips.base(),
-        &settings(Codec::H264, 60),
-        Some(Encoder::Nvenc),
-        &work,
-        &|p| seen.lock().unwrap().push(p),
-        &CancellationToken::new(),
-        &EncodeLimits {
-            gpu: short,
-            software: short,
-            quiet: QUIET_LIMIT,
+        &JobLimits {
+            video_encode: Some(Duration::from_millis(1)),
+            ..JobLimits::NONE
         },
         &|_| {},
     )
     .await;
+    // Both runs past their limit: the limit is what each run ended with, and
+    // the second is what the job says.
     match result {
         Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool took too long"),
         other => panic!("{other:?}"),
     }
     assert_eq!(seen.into_inner().unwrap(), [0.0, 0.0], "two runs");
     assert!(files_in(&work).is_empty(), "{:?}", files_in(&work));
+
+    // With no limit, as a fresh install has it, neither run is ended: the
+    // GPU's fails on its own here and the software's makes the video.
+    assert_eq!(
+        JobLimits::from(&Limits::default()),
+        JobLimits::NONE,
+        "no limit is built in"
+    );
+    let outcome = make(
+        &clips,
+        &clips::tools(),
+        &clips.base(),
+        &settings(Codec::H264, 60),
+        Some(Encoder::Nvenc),
+    )
+    .await;
+    let video = video_of(&outcome);
+    assert!(made_by(&video).ends_with("libx264"), "{video}");
+    assert_eq!(runs(&outcome.progress).len(), 2, "{:?}", outcome.progress);
+}
+
+#[test]
+fn the_settings_become_the_limits_of_a_job() {
+    let limits = Limits {
+        max_megapixels: Some(50),
+        image_minutes: Some(10),
+        video_hours: Some(12),
+        quiet_minutes: Some(3),
+        gpu_failures: Some(2),
+    };
+    let hours = Some(Duration::from_secs(12 * 60 * 60));
+    assert_eq!(
+        JobLimits::from(&limits),
+        JobLimits {
+            max_pixels: Some(50_000_000),
+            image_tool: Some(Duration::from_secs(10 * 60)),
+            video_probe: hours,
+            video_encode: hours,
+            quiet: Some(Duration::from_secs(3 * 60)),
+        }
+    );
+    // The largest value the screen takes still fits.
+    let most = Limits {
+        max_megapixels: Some(1_000_000),
+        video_hours: Some(1_000_000),
+        ..Limits::default()
+    };
+    let job = JobLimits::from(&most);
+    assert_eq!(job.max_pixels, Some(1_000_000_000_000));
+    assert_eq!(
+        job.video_encode,
+        Some(Duration::from_secs(1_000_000 * 60 * 60))
+    );
 }
 
 #[test]
@@ -539,8 +652,8 @@ async fn a_tool_that_goes_quiet_is_ended() {
             Path::new(program),
             &args,
             &CancellationToken::new(),
-            Duration::from_secs(60),
-            Duration::from_millis(500),
+            None,
+            Some(Duration::from_millis(500)),
             &|_| true,
         ),
     )
@@ -575,12 +688,12 @@ async fn a_tool_that_goes_quiet_is_ended() {
     ]
     .map(OsString::from)
     .to_vec();
-    let quiet = Duration::from_secs(2);
+    let quiet = Some(Duration::from_secs(2));
     let ran = run_lines(
         &tools.ffmpeg,
         &paced,
         &CancellationToken::new(),
-        Duration::from_secs(60),
+        None,
         quiet,
         &|line| line.starts_with("out_time_us="),
     )
@@ -590,7 +703,7 @@ async fn a_tool_that_goes_quiet_is_ended() {
         &tools.ffmpeg,
         &paced,
         &CancellationToken::new(),
-        Duration::from_secs(60),
+        None,
         quiet,
         &|_| false,
     )
@@ -599,6 +712,37 @@ async fn a_tool_that_goes_quiet_is_ended() {
         Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool stopped answering"),
         other => panic!("{:?}", other.map(|r| r.ok)),
     }
+
+    // With no quiet limit, the same lines that never count as progress, and
+    // a stand-in that says nothing for a second, run to their end.
+    let ran = run_lines(
+        &tools.ffmpeg,
+        &paced,
+        &CancellationToken::new(),
+        None,
+        None,
+        &|_| false,
+    )
+    .await;
+    assert!(ran.as_ref().is_ok_and(|r| r.ok), "{ran:?}");
+    let (program, args): (&str, Vec<OsString>) = if cfg!(windows) {
+        (
+            "powershell",
+            vec!["-Command".into(), "Start-Sleep -Seconds 1".into()],
+        )
+    } else {
+        ("sleep", vec!["1".into()])
+    };
+    let ran = run_lines(
+        Path::new(program),
+        &args,
+        &CancellationToken::new(),
+        None,
+        None,
+        &|_| false,
+    )
+    .await;
+    assert!(ran.as_ref().is_ok_and(|r| r.ok), "{ran:?}");
 }
 
 #[tokio::test]
@@ -612,7 +756,7 @@ async fn a_gpu_encode_that_goes_quiet_is_made_in_software() {
     std::fs::create_dir(&work).expect("the work directory");
     let seen = Mutex::new(Vec::new());
     let ended = Mutex::new(Vec::new());
-    let result = make_video_with(
+    let result = make_video(
         &clips::tools(),
         &clips.base(),
         &settings(Codec::H264, 60),
@@ -620,9 +764,9 @@ async fn a_gpu_encode_that_goes_quiet_is_made_in_software() {
         &work,
         &|p| seen.lock().unwrap().push(p),
         &CancellationToken::new(),
-        &EncodeLimits {
-            quiet: Duration::from_millis(1),
-            ..EncodeLimits::default()
+        &JobLimits {
+            quiet: Some(Duration::from_millis(1)),
+            ..JobLimits::NONE
         },
         &|made_it| ended.lock().unwrap().push(made_it),
     )

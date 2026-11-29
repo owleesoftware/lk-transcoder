@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use engine::api::{ImageFormat, ImageSettings};
 use engine::error::JobError;
-use engine::image::{IMAGE_TOOL_LIMIT, Made, make_image, read_facts};
+use engine::image::{Made, make_image, read_facts};
+use engine::settings::JobLimits;
 use engine::size::fit;
 use engine::tools::run;
 use support::{CAMERA, Pictures, header, pixel, profile_description};
@@ -45,15 +46,26 @@ impl Outcome {
 }
 
 async fn make(source: &Path, settings: &ImageSettings, work: &Path) -> Outcome {
+    make_with(&support::tools(), source, settings, work, &JobLimits::NONE).await
+}
+
+async fn make_with(
+    tools: &engine::tools::Tools,
+    source: &Path,
+    settings: &ImageSettings,
+    work: &Path,
+    limits: &JobLimits,
+) -> Outcome {
     let seen = Mutex::new(Vec::new());
     let progress = |p: f32| seen.lock().unwrap().push(p);
     let result = make_image(
-        &support::tools(),
+        tools,
         source,
         settings,
         work,
         &progress,
         &CancellationToken::new(),
+        limits,
     )
     .await;
     Outcome {
@@ -355,7 +367,7 @@ async fn forged_header_lines_are_not_read() {
     let pics = Pictures::new();
     let forged = pics.forged(4000, 3000);
     let work = pics.subdir("work");
-    let facts = read_facts(&support::tools(), &forged, &CancellationToken::new())
+    let facts = read_facts(&support::tools(), &forged, &CancellationToken::new(), None)
         .await
         .unwrap();
     assert_eq!(
@@ -400,6 +412,7 @@ async fn awkward_paths() {
         &support::tools(),
         &dir.join("a [1].jpg"),
         &CancellationToken::new(),
+        None,
     )
     .await
     .unwrap();
@@ -436,6 +449,7 @@ async fn cancel_kills_the_tool() {
         &work,
         &|_| {},
         &cancel,
+        &JobLimits::NONE,
     )
     .await;
     let ended = Instant::now();
@@ -460,7 +474,7 @@ async fn cancel_kills_the_tool() {
 #[tokio::test]
 async fn a_missing_tool_is_an_encoder_error() {
     let missing = Path::new("lk-no-such-tool");
-    match run(missing, &[], &CancellationToken::new(), IMAGE_TOOL_LIMIT).await {
+    match run(missing, &[], &CancellationToken::new(), None).await {
         Err(JobError::Encoder(detail)) => {
             assert!(detail.contains("lk-no-such-tool"), "{detail}");
         }
@@ -486,12 +500,7 @@ async fn run_keeps_a_bounded_part_of_large_output() {
     let args: Vec<OsString> = vec![flag.into(), script.into()];
     let ran = tokio::time::timeout(
         Duration::from_secs(20),
-        run(
-            Path::new(shell),
-            &args,
-            &CancellationToken::new(),
-            IMAGE_TOOL_LIMIT,
-        ),
+        run(Path::new(shell), &args, &CancellationToken::new(), None),
     )
     .await
     .expect("no deadlock")
@@ -504,22 +513,62 @@ async fn run_keeps_a_bounded_part_of_large_output() {
 }
 
 #[tokio::test]
-async fn a_picture_too_large_is_refused_before_it_is_decoded() {
+async fn with_no_limit_no_picture_is_too_large() {
     let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let work = pics.subdir("work");
-    // 65535 by 65535: more than 300,000,000 pixels in 69 bytes.
+    // 65535 by 65535, more than 4 billion pixels in 69 bytes, and no limit
+    // set: not refused for its size. The test stops where the limit would
+    // have been: no `vips` to run, so the first encode fails at once.
     let huge = pics.claims(65535, 65535);
-    let started = Instant::now();
-    let outcome = make(
+    let no_vips = engine::tools::Tools {
+        vips: pics.subdir("no-tools").join("vips"),
+        ..support::tools()
+    };
+    let outcome = make_with(
+        &no_vips,
         &huge,
         &settings(800, 800, 100_000, ImageFormat::Webp),
         &work,
+        &JobLimits::NONE,
+    )
+    .await;
+    match &outcome.result {
+        Err(JobError::Encoder(detail)) => {
+            assert!(detail.starts_with("Cannot run vips"), "{detail}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        files_in(&work).is_empty(),
+        "left behind: {:?}",
+        files_in(&work)
+    );
+}
+
+#[tokio::test]
+async fn a_picture_over_its_megapixels_is_refused_before_it_is_decoded() {
+    let _encodes = support::heavy().await;
+    let pics = Pictures::new();
+    let work = pics.subdir("work");
+    let one = JobLimits {
+        max_pixels: Some(1_000_000),
+        ..JobLimits::NONE
+    };
+    // Two megapixels under a limit of one: refused, and no encode runs.
+    let two = pics.claims(2000, 1000);
+    let started = Instant::now();
+    let outcome = make_with(
+        &support::tools(),
+        &two,
+        &settings(800, 800, 100_000, ImageFormat::Webp),
+        &work,
+        &one,
     )
     .await;
     match outcome.result {
         Err(JobError::Unsupported(detail)) => {
-            assert_eq!(detail, "The picture is too large (65535 by 65535)");
+            assert_eq!(detail, "The picture is too large (2000 by 1000)");
         }
         other => panic!("not refused: {other:?}"),
     }
@@ -535,13 +584,15 @@ async fn a_picture_too_large_is_refused_before_it_is_decoded() {
         files_in(&work)
     );
 
-    // At the limit itself, 300,000,000 pixels, the picture is taken (and then
+    // At the limit itself, one megapixel, the picture is taken (and then
     // fails to decode, its data being nothing).
-    let at_limit = pics.claims(20_000, 15_000);
-    let outcome = make(
+    let at_limit = pics.claims(1000, 1000);
+    let outcome = make_with(
+        &support::tools(),
         &at_limit,
         &settings(800, 800, 100_000, ImageFormat::Webp),
         &work,
+        &one,
     )
     .await;
     assert!(
@@ -552,12 +603,12 @@ async fn a_picture_too_large_is_refused_before_it_is_decoded() {
 }
 
 #[tokio::test]
-async fn the_shrink_stops_after_twelve_tries() {
+async fn the_shrink_goes_on_past_twelve_tries() {
     let _encodes = support::heavy().await;
     let pics = Pictures::new();
     let work = pics.subdir("work");
     // Wide enough that twelve halvings leave more than a pixel, under a size
-    // nothing reaches.
+    // nothing reaches: the shrink goes on to 1 by 1.
     let strip = pics.flat(16_000, 2);
     let outcome = make(
         &strip,
@@ -565,12 +616,12 @@ async fn the_shrink_stops_after_twelve_tries() {
         &work,
     )
     .await;
-    // Quality 90, quality 60, then twelve smaller tries: one progress value
-    // each, and no final 1.0.
-    assert_eq!(outcome.progress.len(), 14, "{:?}", outcome.progress);
+    // Quality 90, quality 60, then more than twelve smaller tries: one
+    // progress value each, and no final 1.0.
+    assert!(outcome.progress.len() > 14, "{:?}", outcome.progress);
     match outcome.result {
         Err(JobError::Encoder(detail)) => {
-            assert_eq!(detail, "Cannot fit 1 bytes after 12 smaller tries");
+            assert_eq!(detail, "Cannot fit 1 bytes, even at 1 pixel a side");
         }
         other => panic!("not an encoder error: {other:?}"),
     }
@@ -599,7 +650,7 @@ async fn a_tool_that_takes_too_long_is_ended() {
             Path::new(program),
             &args,
             &CancellationToken::new(),
-            Duration::from_millis(500),
+            Some(Duration::from_millis(500)),
         ),
     )
     .await
@@ -621,6 +672,18 @@ async fn a_tool_that_takes_too_long_is_ended() {
     };
     let left = support::children(&[needle]);
     assert!(left.is_empty(), "still running: {left:?}");
+
+    // With no limit, a tool that outlasts that half second runs to its end.
+    let (program, args): (&str, Vec<OsString>) = if cfg!(windows) {
+        (
+            "powershell",
+            vec!["-Command".into(), "Start-Sleep -Seconds 1".into()],
+        )
+    } else {
+        ("sleep", vec!["1".into()])
+    };
+    let ran = run(Path::new(program), &args, &CancellationToken::new(), None).await;
+    assert!(ran.as_ref().is_ok_and(|r| r.ok), "{:?}", ran.map(|r| r.ok));
 }
 
 #[tokio::test]
@@ -640,7 +703,7 @@ async fn a_file_in_the_vips_format_is_refused_before_any_tool_runs() {
     let missing = engine::tools::Tools::in_dir(&pics.subdir("no-tools"));
     for file in [&saved, &named_jpeg, &reversed] {
         for tools in [support::tools(), missing.clone()] {
-            match read_facts(&tools, file, &CancellationToken::new()).await {
+            match read_facts(&tools, file, &CancellationToken::new(), None).await {
                 Err(JobError::Unsupported(detail)) => {
                     assert_eq!(detail, "Not an image the app can read", "{file:?}");
                 }
@@ -653,6 +716,7 @@ async fn a_file_in_the_vips_format_is_refused_before_any_tool_runs() {
                 &work,
                 &|_| {},
                 &CancellationToken::new(),
+                &JobLimits::NONE,
             )
             .await;
             assert!(
