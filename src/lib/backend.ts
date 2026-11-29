@@ -49,8 +49,13 @@ export const backend: Backend = {
 	quit: () => invoke('quit'),
 	keepWorking: () => invoke('keep_working'),
 	fetchTools: async () => {
-		// Its end is in the view.
-		await invoke('fetch_tools').catch(() => {});
+		try {
+			await invoke('fetch_tools');
+			return null;
+		} catch {
+			// The view says how it ended.
+			return null;
+		}
 	},
 	cancelFetchTools: () => invoke('cancel_fetch_tools'),
 	setToolsDirs: async (ffmpegDir, vipsDir) => {

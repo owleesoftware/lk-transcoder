@@ -25,7 +25,8 @@ use std::time::Duration;
 use engine::api::{ApiError, Credentials, pair};
 use engine::code::{CodeError, parse_code};
 use engine::engine::{
-    Config, Connection, Engine, GpuSearch, Handle, Status, ToolsPresent, Tuning, lock_data_dir,
+    Config, Connection, Engine, GpuSearch, Handle, StartError, Status, ToolsPresent, Tuning,
+    lock_data_dir,
 };
 use engine::host::Host;
 use engine::settings::{self, Limits};
@@ -160,7 +161,8 @@ pub enum ToolsState {
         total: u64,
     },
     /// `reason` is `unreachable`, `notTheFile`, `noSpace` (with `needs`,
-    /// the bytes the disk must have free) or `unpack`.
+    /// the bytes the disk must have free), `unpack`, or `busy` (another copy
+    /// of the app holds the data folder's lock).
     Failed {
         reason: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -194,15 +196,45 @@ impl From<&Pin> for PinView {
     }
 }
 
+/// Why a download did not put the tools in place.
+#[derive(Debug)]
+enum Failure {
+    Fetch(FetchError),
+    /// Another copy of the app holds the data folder's lock.
+    Busy,
+}
+
 /// The word of a download that failed.
-fn failed(error: &FetchError) -> ToolsState {
-    let (reason, needs) = match error {
-        FetchError::NoSpace { needs, .. } => ("noSpace", Some(*needs)),
-        FetchError::Unreachable(_) => ("unreachable", None),
-        FetchError::NotTheFile => ("notTheFile", None),
-        FetchError::Unpack(_) | FetchError::Cancelled => ("unpack", None),
+fn failed(failure: &Failure) -> ToolsState {
+    let (reason, needs) = match failure {
+        Failure::Busy => ("busy", None),
+        Failure::Fetch(FetchError::NoSpace { needs, .. }) => ("noSpace", Some(*needs)),
+        Failure::Fetch(FetchError::Unreachable(_)) => ("unreachable", None),
+        Failure::Fetch(FetchError::NotTheFile) => ("notTheFile", None),
+        Failure::Fetch(FetchError::Unpack(_) | FetchError::Cancelled) => ("unpack", None),
     };
     ToolsState::Failed { reason, needs }
+}
+
+/// The download under way: its cancel, and its end, which a second call
+/// waits for.
+struct Fetching {
+    cancel: CancellationToken,
+    ended: watch::Receiver<bool>,
+}
+
+/// Held by the call that downloads: dropped, however that call ends, the
+/// download is no longer under way and those waiting for it go on.
+struct Registered<'a> {
+    inner: &'a Inner,
+    ended: watch::Sender<bool>,
+}
+
+impl Drop for Registered<'_> {
+    fn drop(&mut self) {
+        *self.inner.fetching() = None;
+        let _ = self.ended.send(true);
+    }
 }
 
 /// A folder as it is shown: as given.
@@ -260,9 +292,8 @@ struct Inner {
     /// Cancelled by `quit`: the download and the probe under way end, and
     /// none starts again.
     closing: CancellationToken,
-    /// The download under way (which call it is, and its cancel).
-    fetching: Mutex<Option<(u64, CancellationToken)>>,
-    fetches: AtomicU64,
+    /// The download under way: one at a time.
+    fetching: Mutex<Option<Fetching>>,
     /// The probe under way, cancelled when the folders change.
     probing: Mutex<CancellationToken>,
     /// The task that looks again at folders of one's own has been started.
@@ -333,7 +364,6 @@ impl App {
                 runs: AtomicU64::new(0),
                 closing: CancellationToken::new(),
                 fetching: Mutex::new(None),
-                fetches: AtomicU64::new(0),
                 probing: Mutex::new(CancellationToken::new()),
                 watching: AtomicBool::new(false),
             }),
@@ -389,42 +419,57 @@ impl App {
     /// `Try again`, and `Download again` in Settings, which stops the engine
     /// first), holding the data folder's lock, then looks at them and goes
     /// on. Returns when the download has ended; its progress is in the view.
-    pub async fn fetch_tools(&self) {
+    ///
+    /// One download at a time: a call while one is under way starts nothing
+    /// and returns when that one ends.
+    pub async fn fetch_tools(&self) -> Result<(), String> {
         let ToolSource::Toolbox(toolbox) = &self.inner.source else {
-            return;
+            return Ok(());
         };
-        let from_ready = self.inner.view.borrow().tools.state == ToolsState::Ready;
-        // Registered before waiting for the turn, so that a cancel reaches it
-        // however soon it comes.
-        let id = self.inner.fetches.fetch_add(1, Ordering::SeqCst);
-        let cancel = self.inner.closing.child_token();
-        *self.inner.fetching() = Some((id, cancel.clone()));
-        let _turn = self.inner.lifecycle.lock().await;
-        let state = self.inner.view.borrow().tools.state.clone();
-        // A second press while the first fetched: the tools are there.
-        let done_meanwhile = state == ToolsState::Ready && !from_ready;
-        if !cancel.is_cancelled() && !done_meanwhile {
-            self.inner.leave_work().await;
-            let fetched = self.inner.fetch(toolbox.as_ref(), &cancel).await;
-            match fetched {
-                Ok(()) | Err(FetchError::Cancelled) => {
-                    if let Some(tools) = self.inner.look().await {
-                        self.inner.go_on(tools);
-                    }
+        let registered = {
+            let mut fetching = self.inner.fetching();
+            match fetching.as_ref() {
+                Some(under_way) => Err(under_way.ended.clone()),
+                None => {
+                    let cancel = self.inner.closing.child_token();
+                    let (ended, waits) = watch::channel(false);
+                    *fetching = Some(Fetching {
+                        cancel: cancel.clone(),
+                        ended: waits,
+                    });
+                    Ok((cancel, ended))
                 }
-                Err(error) => self.inner.set_state(failed(&error)),
             }
+        };
+        let (cancel, ended) = match registered {
+            Ok(registered) => registered,
+            Err(mut under_way) => {
+                let _ = under_way.wait_for(|ended| *ended).await;
+                return Ok(());
+            }
+        };
+        let _registered = Registered {
+            inner: &self.inner,
+            ended,
+        };
+        let _turn = self.inner.lifecycle.lock().await;
+        if cancel.is_cancelled() {
+            return Ok(());
         }
-        let mut fetching = self.inner.fetching();
-        if fetching.as_ref().is_some_and(|(of, _)| *of == id) {
-            *fetching = None;
+        self.inner.leave_work().await;
+        match self.inner.fetch(toolbox.as_ref(), &cancel).await {
+            Ok(()) | Err(Failure::Fetch(FetchError::Cancelled)) => {
+                self.inner.look_and_go_on().await
+            }
+            Err(failure) => self.inner.set_state(failed(&failure)),
         }
+        Ok(())
     }
 
     /// Ends the download under way: the gate then shows what is missing.
     pub fn cancel_fetch_tools(&self) {
-        if let Some((_, cancel)) = self.inner.fetching().as_ref() {
-            cancel.cancel();
+        if let Some(under_way) = self.inner.fetching().as_ref() {
+            under_way.cancel.cancel();
         }
     }
 
@@ -440,32 +485,38 @@ impl App {
         vips_dir: Option<String>,
     ) -> Result<(), String> {
         let (ffmpeg_dir, vips_dir) = (folder(ffmpeg_dir)?, folder(vips_dir)?);
+        let kept = settings::load(&self.inner.data_dir);
+        if kept.ffmpeg_dir == ffmpeg_dir && kept.vips_dir == vips_dir && self.inner.is_running() {
+            return Ok(());
+        }
         // A probe or a download of the folders before ends at once: they are
         // no longer the ones asked for.
         self.inner.probing().cancel();
         self.cancel_fetch_tools();
         let _turn = self.inner.lifecycle.lock().await;
-        let kept = {
+        let saved = {
             // Held while saving, as the other settings are, so that a change
             // of one of them meanwhile is not lost.
-            let running = self.inner.running();
+            let _running = self.inner.running();
             let mut kept = settings::load(&self.inner.data_dir);
-            if kept.ffmpeg_dir == ffmpeg_dir && kept.vips_dir == vips_dir && running.is_some() {
-                return Ok(());
-            }
             kept.ffmpeg_dir = ffmpeg_dir;
             kept.vips_dir = vips_dir;
-            settings::save(&self.inner.data_dir, &kept).map_err(|_| "settings".to_owned())?;
-            kept
+            settings::save(&self.inner.data_dir, &kept).map(|()| kept)
+        };
+        let Ok(kept) = saved else {
+            // A look cancelled above answered nothing: the gate looks again,
+            // so that it is never left on what it showed then.
+            if !self.inner.is_running() {
+                self.inner.look_and_go_on().await;
+            }
+            return Err("settings".to_owned());
         };
         self.inner.publish(|view| {
             view.tools.ffmpeg_dir = shown(&kept.ffmpeg_dir);
             view.tools.vips_dir = shown(&kept.vips_dir);
         });
         self.inner.leave_work().await;
-        if let Some(tools) = self.inner.look().await {
-            self.inner.go_on(tools);
-        }
+        self.inner.look_and_go_on().await;
         Ok(())
     }
 
@@ -578,7 +629,7 @@ impl Inner {
         lock(&self.ready)
     }
 
-    fn fetching(&self) -> std::sync::MutexGuard<'_, Option<(u64, CancellationToken)>> {
+    fn fetching(&self) -> std::sync::MutexGuard<'_, Option<Fetching>> {
         lock(&self.fetching)
     }
 
@@ -637,14 +688,8 @@ impl Inner {
         let ToolSource::Toolbox(toolbox) = &self.source else {
             return 0;
         };
-        toolbox
-            .pins()
+        toolbox::wanted(&toolbox.pins(), own)
             .iter()
-            .filter(|pin| match pin.name {
-                "ffmpeg" => own.ffmpeg_dir.is_none(),
-                "libvips" => own.vips_dir.is_none(),
-                _ => true,
-            })
             .map(|pin| pin.size)
             .fold(0, u64::saturating_add)
     }
@@ -729,6 +774,14 @@ impl Inner {
         }
     }
 
+    /// Under `lifecycle`, no engine running: looks, and goes on when the
+    /// tools pass.
+    async fn look_and_go_on(self: &Arc<Self>) {
+        if let Some(tools) = self.look().await {
+            self.go_on(tools);
+        }
+    }
+
     /// Under `lifecycle`, the gate passed with `tools`, no engine running:
     /// the engine is started with the key kept, or Connect is shown.
     fn go_on(self: &Arc<Self>, tools: Tools) {
@@ -761,21 +814,25 @@ impl Inner {
 
     /// Under `lifecycle`, no engine running: downloads the tools, holding the
     /// data folder's lock, with the progress in the view (at each whole
-    /// percent).
+    /// percent). The first total shown is the fetch's own: the pins wanted.
     async fn fetch(
         &self,
         toolbox: &dyn Toolbox,
         cancel: &CancellationToken,
-    ) -> Result<(), FetchError> {
+    ) -> Result<(), Failure> {
         let own = self.own();
         let total = self.bytes_wanted(&own);
         self.set_state(ToolsState::Downloading { done: 0, total });
         // The lock the engine takes as it starts: no engine and no other copy
         // of the app uses the folder while the files are written.
-        let Ok(_lock) = lock_data_dir(&self.data_dir) else {
-            return Err(FetchError::Unpack(
-                "The data folder cannot be locked".into(),
-            ));
+        let _lock = match lock_data_dir(&self.data_dir) {
+            Ok(lock) => lock,
+            Err(StartError::InUse) => return Err(Failure::Busy),
+            Err(StartError::Unusable(_)) => {
+                return Err(Failure::Fetch(FetchError::Unpack(
+                    "The data folder cannot be used".into(),
+                )));
+            }
         };
         let percent = AtomicU64::new(0);
         let progress = |done: u64, total: u64| {
@@ -794,6 +851,7 @@ impl Inner {
                 cancel,
             )
             .await
+            .map_err(Failure::Fetch)
     }
 
     /// Starts, once, the task that looks again every few seconds at folders

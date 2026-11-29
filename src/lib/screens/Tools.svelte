@@ -33,7 +33,7 @@
 			</div>
 			<Button variant="secondary" onclick={() => app.cancelFetchTools()}>{text.tools.cancel}</Button>
 		{:else}
-			<Button onclick={() => app.fetchTools()}>
+			<Button disabled={app.toolsBusy} onclick={() => app.fetchTools()}>
 				{tools.state === 'failed' ? text.tools.tryAgain : text.tools.download}
 			</Button>
 		{/if}

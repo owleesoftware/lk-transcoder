@@ -30,6 +30,7 @@ function open(state: object) {
 	const backend = {
 		fetchTools: async () => {
 			calls.push('fetchTools');
+			return null;
 		},
 		cancelFetchTools: async () => {
 			calls.push('cancelFetchTools');
@@ -109,5 +110,19 @@ describe('tools_screen_in_a_document', () => {
 		expect(progress.value).toBe(25);
 		const label = document.getElementById(progress.getAttribute('aria-labelledby')!)!;
 		expect(label.textContent!.trim()).toBe('Downloading… 25%');
+	});
+});
+
+describe('tools_screen_busy', () => {
+	test('Download is disabled while a download is asked for', async () => {
+		const { app } = open(MISSING);
+		const download = button('Download');
+		expect(download.disabled).toBe(false);
+		const asked = app.fetchTools();
+		flushSync();
+		expect(download.disabled).toBe(true);
+		await asked;
+		flushSync();
+		expect(download.disabled).toBe(false);
 	});
 });

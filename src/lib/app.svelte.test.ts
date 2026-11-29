@@ -29,7 +29,9 @@ function fake(
 	connectAnswer: string | null = null,
 	update: () => Promise<string | null> = async () => null,
 	dirsAnswer: string | null = null,
-	chosen: string | null = null
+	chosen: string | null = null,
+	fetchAnswer: string | null = null,
+	fetchEnds: Promise<void> = Promise.resolve()
 ) {
 	const calls: string[] = [];
 	let installs = 0;
@@ -80,6 +82,8 @@ function fake(
 		},
 		fetchTools: async () => {
 			calls.push('fetchTools');
+			await fetchEnds;
+			return fetchAnswer;
 		},
 		cancelFetchTools: async () => {
 			calls.push('cancelFetchTools');
@@ -366,5 +370,40 @@ describe('tools_state', () => {
 		await app.init();
 		await app.chooseFolder('vipsDir');
 		expect(f.calls).toEqual(['view', 'chooseFolder']);
+	});
+});
+
+describe('tools_held_and_busy', () => {
+	const MISSING = { state: 'missing', reason: null, name: null, bytes: 1 };
+
+	test('while a download is asked for, Download does nothing more', async () => {
+		let end: () => void = () => {};
+		const ends = new Promise<void>((resolve) => (end = resolve));
+		const f = fake(toolsView(MISSING), null, async () => null, null, null, null, ends);
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.toolsBusy).toBe(false);
+		const first = app.fetchTools();
+		expect(app.toolsBusy).toBe(true);
+		void app.fetchTools();
+		end();
+		await first;
+		expect(app.toolsBusy).toBe(false);
+		expect(f.calls).toEqual(['view', 'fetchTools']);
+	});
+
+	test('a look under way (checking, downloading, a folder being saved) is busy too', async () => {
+		const app = new AppState(fake(connectView).backend);
+		app.view = toolsView({ state: 'checking' });
+		expect(app.toolsBusy).toBe(true);
+		app.view = toolsView({ state: 'downloading', done: 0, total: 1 });
+		expect(app.toolsBusy).toBe(true);
+		app.view = toolsView(MISSING);
+		expect(app.toolsBusy).toBe(false);
+		app.editDir('vipsDir', '/v');
+		const saving = app.commitDir('vipsDir');
+		expect(app.toolsBusy).toBe(true);
+		await saving;
+		expect(app.toolsBusy).toBe(false);
 	});
 });

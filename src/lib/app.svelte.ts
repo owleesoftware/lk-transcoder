@@ -97,8 +97,8 @@ export type ToolsState =
 	 */
 	| { state: 'missing'; reason: 'file' | 'tool' | 'encoder' | null; name: string | null; bytes: number }
 	| { state: 'downloading'; done: number; total: number }
-	/** `needs`, with `noSpace`: the bytes the disk must have free. */
-	| { state: 'failed'; reason: 'unreachable' | 'notTheFile' | 'noSpace' | 'unpack'; needs?: number };
+	/** `needs`, with `noSpace`: the bytes the disk must have free; `busy`: another copy of the app holds the data folder. */
+	| { state: 'failed'; reason: 'unreachable' | 'notTheFile' | 'noSpace' | 'unpack' | 'busy'; needs?: number };
 
 export interface Pin {
 	/** `ffmpeg` or `libvips`. */
@@ -164,8 +164,8 @@ export interface Backend {
 	quit(): Promise<void>;
 	/** The question on close was answered "Keep working". */
 	keepWorking(): Promise<void>;
-	/** Downloads the tools; resolves when the download has ended. */
-	fetchTools(): Promise<void>;
+	/** Downloads the tools; resolves (with `null`) when the download has ended. */
+	fetchTools(): Promise<string | null>;
 	cancelFetchTools(): Promise<void>;
 	/** Keeps both folders (`null`: the download); `null` once kept, else the word `folder` or `settings`. */
 	setToolsDirs(ffmpegDir: string | null, vipsDir: string | null): Promise<string | null>;
@@ -218,6 +218,11 @@ export class AppState {
 	#percentShown = 0;
 	/** The bytes the last view said a download fetches. */
 	#toolsBytes = $state(0);
+	/** A download asked for has not answered yet. */
+	#fetching = $state(false);
+	/** A change of the folders has not answered yet (the gate looks meanwhile). */
+	#savingDirs = $state(false);
+
 
 	#backend: Backend;
 	#heard = false;
@@ -294,6 +299,13 @@ export class AppState {
 		return this.#percentShown;
 	}
 
+	/** A download or a look is under way: Download, Try again and Download again wait. */
+	get toolsBusy(): boolean {
+		const state = this.tools?.state;
+		return this.#fetching || this.#savingDirs || state === 'checking' || state === 'downloading';
+	}
+
+
 	/** What Download fetches, in decimal megabytes; after a failure, what the last download was to fetch. */
 	get toolsMegabytes(): number {
 		const tools = this.tools;
@@ -364,10 +376,15 @@ export class AppState {
 	async #saveDirs(key: DirKey, folder: string | null) {
 		const next = { ffmpegDir: this.tools?.ffmpegDir ?? null, vipsDir: this.tools?.vipsDir ?? null, [key]: folder };
 		this.dirsError = null;
-		const word = await this.#backend.setToolsDirs(next.ffmpegDir, next.vipsDir);
-		// Saved, the view says the folder; refused, the field goes back.
-		delete this.#dirDrafts[key];
-		this.dirsError = word;
+		this.#savingDirs = true;
+		try {
+			const word = await this.#backend.setToolsDirs(next.ffmpegDir, next.vipsDir);
+			// Saved, the view says the folder; refused, the field goes back.
+			delete this.#dirDrafts[key];
+			this.dirsError = word;
+		} finally {
+			this.#savingDirs = false;
+		}
 	}
 
 	/** The sentence under the folder fields. */
@@ -376,8 +393,15 @@ export class AppState {
 		return this.dirsError === 'folder' ? text.tools.notWhole : text.settings.softwareFailed;
 	}
 
-	fetchTools() {
-		void this.#backend.fetchTools();
+	/** Download, Try again or Download again; once at a time. */
+	async fetchTools() {
+		if (this.toolsBusy) return;
+		this.#fetching = true;
+		try {
+			await this.#backend.fetchTools();
+		} finally {
+			this.#fetching = false;
+		}
 	}
 
 	cancelFetchTools() {

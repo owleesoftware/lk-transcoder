@@ -34,7 +34,8 @@ export const text = {
 		failed: {
 			unreachable: 'The download failed. Check the connection and try again.',
 			notTheFile: 'The file was not the one expected. Try again later, or use a copy of your own.',
-			unpack: 'The files could not be unpacked.'
+			unpack: 'The files could not be unpacked.',
+			busy: 'Another copy of the app is using its data folder.'
 		} as Record<string, string>,
 		noSpace: (megabytes: number) => `Needs ${megabytes} MB free on this disk.`,
 		haveThem: 'I have them already',

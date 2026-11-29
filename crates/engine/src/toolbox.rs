@@ -151,6 +151,11 @@ pub enum Missing {
     Encoder(String),
 }
 
+/// The pins a fetch downloads: those whose tool is not a folder of one's own.
+pub fn wanted<'a>(pins: &'a [Pin], own: &Own) -> Vec<&'a Pin> {
+    pins.iter().filter(|pin| !own.covers(pin)).collect()
+}
+
 /// The tools' own folder in `data_dir`.
 fn home(data_dir: &Path) -> PathBuf {
     data_dir.join(TOOLS).join(lock_id())
@@ -342,7 +347,7 @@ pub async fn fetch_from(
     let tools_dir = data_dir.join(TOOLS);
     let id = lock_id();
     let home = tools_dir.join(&id);
-    let wanted: Vec<&Pin> = pins.iter().filter(|pin| !own.covers(pin)).collect();
+    let wanted = wanted(pins, own);
     if is_ready(&home, &wanted) {
         remove_others(&tools_dir, &id);
         return Ok(());

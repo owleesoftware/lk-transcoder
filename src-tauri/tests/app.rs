@@ -842,28 +842,50 @@ enum Ends {
 
 struct FakeToolbox {
     ends: Mutex<Ends>,
-    /// What the probe answers for a folder of one's own (by FFmpeg's or
-    /// libvips's folder); anything else passes.
+    /// What the probe answers for a folder (by FFmpeg's or libvips's
+    /// folder); anything else passes.
     probes: Mutex<Vec<(PathBuf, Result<(), Missing>)>>,
     probed: AtomicUsize,
+    /// The next probes that wait for their cancel.
+    hangs: AtomicUsize,
     /// Whether the data folder's lock was held, as each fetch found it.
     locked: Mutex<Vec<bool>>,
+    /// How many fetches were made.
+    fetched: AtomicUsize,
+    /// The tools of the tests' environment, which run, in place of the
+    /// located files.
+    real: bool,
 }
 
 impl FakeToolbox {
     fn new(ends: Ends) -> Arc<FakeToolbox> {
-        Arc::new(FakeToolbox {
+        Arc::new(FakeToolbox::with(ends, false))
+    }
+
+    fn with(ends: Ends, real: bool) -> FakeToolbox {
+        FakeToolbox {
             ends: Mutex::new(ends),
             probes: Mutex::new(Vec::new()),
             probed: AtomicUsize::new(0),
+            hangs: AtomicUsize::new(0),
             locked: Mutex::new(Vec::new()),
-        })
+            fetched: AtomicUsize::new(0),
+            real,
+        }
     }
 
     fn answer(&self, dir: &Path, answer: Result<(), Missing>) {
         let mut probes = self.probes.lock().unwrap();
         probes.retain(|(d, _)| d != dir);
         probes.push((dir.to_owned(), answer));
+    }
+
+    fn ends(&self, ends: Ends) {
+        *self.ends.lock().unwrap() = ends;
+    }
+
+    fn fetches(&self) -> usize {
+        self.fetched.load(Ordering::SeqCst)
     }
 }
 
@@ -885,18 +907,39 @@ impl Toolbox for FakeToolbox {
         fake_pins()
     }
 
+    fn locate(&self, data_dir: &Path, own: &Own) -> Tools {
+        if self.real {
+            support::tools()
+        } else {
+            toolbox::locate(data_dir, own)
+        }
+    }
+
     fn probe<'a>(
         &'a self,
         tools: &'a Tools,
-        _cancel: &'a CancellationToken,
+        cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), Missing>> {
         self.probed.fetch_add(1, Ordering::SeqCst);
+        let hangs = self
+            .hangs
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
         let probes = self.probes.lock().unwrap().clone();
         let answer = probes
             .into_iter()
             .find(|(dir, _)| tools.ffmpeg.starts_with(dir) || tools.vips.starts_with(dir))
             .map_or(Ok(()), |(_, answer)| answer);
-        Box::pin(async move { answer })
+        Box::pin(async move {
+            if hangs {
+                cancel.cancelled().await;
+                return Err(Missing::DoesNotRun {
+                    tool: "ffmpeg".into(),
+                    detail: "The check was stopped".into(),
+                });
+            }
+            answer
+        })
     }
 
     fn fetch<'a>(
@@ -909,13 +952,16 @@ impl Toolbox for FakeToolbox {
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), FetchError>> {
         Box::pin(async move {
+            self.fetched.fetch_add(1, Ordering::SeqCst);
             // Another lock of the data folder is refused while the gate holds it.
             let held = matches!(
                 engine::engine::lock_data_dir(data_dir),
                 Err(engine::engine::StartError::InUse)
             );
             self.locked.lock().unwrap().push(held);
-            let all = FFMPEG_BYTES + VIPS_BYTES;
+            // As the toolbox counts: the pins wanted.
+            let pins = self.pins();
+            let all: u64 = toolbox::wanted(&pins, own).iter().map(|pin| pin.size).sum();
             for step in 0..=10 {
                 progress(all / 10 * step, all);
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1004,7 +1050,7 @@ async fn a_start_without_the_tools_asks_for_them_and_starts_no_engine() {
 
     // Download: its progress, then the tools ready and the engine started.
     let seen = record(&app);
-    app.fetch_tools().await;
+    app.fetch_tools().await.unwrap();
     let view = until(&app, "the engine", |v| v.screen == Screen::Work).await;
     assert_eq!(state_of(&view), "ready");
     until(&app, "the name", |v| {
@@ -1060,7 +1106,7 @@ async fn each_failure_of_the_download_has_its_word() {
         w.paired().await;
         let app = w.gated(FakeToolbox::new(Ends::Fails(error)));
         app.start().await;
-        app.fetch_tools().await;
+        app.fetch_tools().await.unwrap();
         let tools = tools_of(&app.view().borrow());
         assert_eq!(tools["state"], "failed", "{word}");
         assert_eq!(tools["reason"], word);
@@ -1085,7 +1131,7 @@ async fn a_cancelled_download_asks_again() {
     });
     until(&app, "the download", |v| state_of(v) == "downloading").await;
     app.cancel_fetch_tools();
-    fetching.await.unwrap();
+    assert_eq!(fetching.await.unwrap(), Ok(()));
     let tools = tools_of(&app.view().borrow());
     assert_eq!(tools["state"], "missing");
     assert_eq!(tools["bytes"], FFMPEG_BYTES + VIPS_BYTES);
@@ -1107,7 +1153,7 @@ async fn quitting_during_the_download_cancels_it() {
     tokio::time::timeout(Duration::from_secs(5), app.quit())
         .await
         .expect("quit ends the download");
-    fetching.await.unwrap();
+    assert_eq!(fetching.await.unwrap(), Ok(()));
     assert_eq!(w.requests_to(CHECK_IN).await, 0);
 }
 
@@ -1243,7 +1289,7 @@ async fn tools_that_vanish_bring_the_tools_screen_back() {
     let toolbox = FakeToolbox::new(Ends::Fetched);
     let app = w.gated(toolbox.clone());
     app.start().await;
-    app.fetch_tools().await;
+    app.fetch_tools().await.unwrap();
     until(&app, "the name", |v| {
         v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
     })
@@ -1257,5 +1303,196 @@ async fn tools_that_vanish_bring_the_tools_screen_back() {
     let asked = w.requests_to(CHECK_IN).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(w.requests_to(CHECK_IN).await, asked);
+    app.quit().await;
+}
+
+/// Each `downloading` view the app published.
+fn downloads(seen: &Mutex<Vec<String>>) -> Vec<Value> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .map(|v| serde_json::from_str::<Value>(v).unwrap()["tools"].clone())
+        .filter(|t| t["state"] == "downloading")
+        .collect()
+}
+
+/// How many times the view went to Work from another screen.
+fn starts(seen: &Mutex<Vec<String>>) -> usize {
+    let screens: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|v| serde_json::from_str::<Value>(v).unwrap()["screen"].to_string())
+        .collect();
+    screens
+        .windows(2)
+        .filter(|p| p[0] != "\"work\"" && p[1] == "\"work\"")
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_download_at_a_time_and_cancel_reaches_it() {
+    let w = world().await;
+    w.paired().await;
+    let toolbox = FakeToolbox::new(Ends::Held);
+    let app = w.gated(toolbox.clone());
+    app.start().await;
+
+    // A cancel with nothing under way changes nothing.
+    let before = app.view().borrow().clone();
+    app.cancel_fetch_tools();
+    assert_eq!(*app.view().borrow(), before);
+
+    let spawn = |app: &App| {
+        let app = app.clone();
+        tokio::spawn(async move { app.fetch_tools().await })
+    };
+    let (one, two) = (spawn(&app), spawn(&app));
+    until(&app, "the download", |v| state_of(v) == "downloading").await;
+    app.cancel_fetch_tools();
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        (one.await.unwrap(), two.await.unwrap())
+    })
+    .await
+    .expect("the cancel ends the download, and the second call with it");
+    assert_eq!(ended, (Ok(()), Ok(())));
+    assert_eq!(toolbox.fetches(), 1, "one download");
+    assert_eq!(state_of(&app.view().borrow()), "missing");
+    assert_eq!(w.requests_to(CHECK_IN).await, 0);
+
+    // Two that end: one download, one engine started.
+    toolbox.ends(Ends::Fetched);
+    let seen = record(&app);
+    let (one, two) = (spawn(&app), spawn(&app));
+    assert_eq!((one.await.unwrap(), two.await.unwrap()), (Ok(()), Ok(())));
+    until(&app, "the name", |v| {
+        v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
+    })
+    .await;
+    assert_eq!(toolbox.fetches(), 2);
+    assert_eq!(starts(&seen), 1, "one engine start");
+    app.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_folders_cancels_the_download_and_looks_again() {
+    let w = world().await;
+    w.paired().await;
+    let toolbox = FakeToolbox::new(Ends::Held);
+    let app = w.gated(toolbox.clone());
+    app.start().await;
+    let fetching = tokio::spawn({
+        let app = app.clone();
+        async move { app.fetch_tools().await }
+    });
+    until(&app, "the download", |v| state_of(v) == "downloading").await;
+    let mine = tempfile::tempdir().unwrap();
+    let own = Own {
+        ffmpeg_dir: Some(mine.path().join("ffmpeg")),
+        vips_dir: Some(mine.path().join("vips")),
+    };
+    write_tools(&toolbox::locate(w.dir.path(), &own));
+    let text = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
+    let changed = tokio::time::timeout(
+        Duration::from_secs(5),
+        app.set_tools_dirs(text(&own.ffmpeg_dir), text(&own.vips_dir)),
+    )
+    .await
+    .expect("the download is cancelled");
+    assert_eq!(changed, Ok(()));
+    assert_eq!(fetching.await.unwrap(), Ok(()));
+    let view = until(&app, "the engine", |v| v.screen == Screen::Work).await;
+    assert_eq!(state_of(&view), "ready");
+    assert_eq!(toolbox.fetches(), 1);
+    app.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_that_fails_after_a_look_was_cancelled_looks_again() {
+    let w = world().await;
+    w.paired().await;
+    let mine = tempfile::tempdir().unwrap();
+    let own = Own {
+        ffmpeg_dir: Some(mine.path().join("ffmpeg")),
+        vips_dir: None,
+    };
+    let toolbox = FakeToolbox::new(Ends::Fetched);
+    write_tools(&toolbox::locate(w.dir.path(), &own));
+    std::fs::write(
+        w.dir.path().join("settings.json"),
+        serde_json::to_vec(&json!({ "ffmpegDir": own.ffmpeg_dir })).unwrap(),
+    )
+    .unwrap();
+    // The first look's probe hangs until it is cancelled.
+    toolbox.hangs.store(1, Ordering::SeqCst);
+    let app = w.gated(toolbox.clone());
+    let starting = tokio::spawn({
+        let app = app.clone();
+        async move { app.start().await }
+    });
+    while toolbox.probed.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(state_of(&app.view().borrow()), "checking");
+    // A save that fails: settings.json is a folder now.
+    let file = w.dir.path().join("settings.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(
+        app.set_tools_dirs(None, None).await,
+        Err("settings".to_owned())
+    );
+    starting.await.unwrap();
+    // Not left on "checking": the gate looked again.
+    let view = app.view().borrow().clone();
+    assert_eq!(state_of(&view), "missing", "{}", json(&view));
+    app.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_data_folder_in_use_is_said() {
+    let w = world().await;
+    w.paired().await;
+    let toolbox = FakeToolbox::new(Ends::Fetched);
+    let app = w.gated(toolbox.clone());
+    app.start().await;
+    let _theirs = engine::engine::lock_data_dir(w.dir.path()).unwrap();
+    assert_eq!(app.fetch_tools().await, Ok(()));
+    let tools = tools_of(&app.view().borrow());
+    assert_eq!(tools["state"], "failed");
+    assert_eq!(tools["reason"], "busy");
+    assert_eq!(toolbox.fetches(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_totals_are_those_of_the_pins_wanted() {
+    let w = world().await;
+    w.paired().await;
+    let mine = tempfile::tempdir().unwrap();
+    let own = Own {
+        ffmpeg_dir: Some(mine.path().to_owned()),
+        vips_dir: None,
+    };
+    // FFmpeg in a folder of one's own; libvips not downloaded yet.
+    let tools = toolbox::locate(w.dir.path(), &own);
+    for file in [&tools.ffmpeg, &tools.ffprobe] {
+        std::fs::write(file, b"").unwrap();
+    }
+    std::fs::write(
+        w.dir.path().join("settings.json"),
+        serde_json::to_vec(&json!({ "ffmpegDir": own.ffmpeg_dir })).unwrap(),
+    )
+    .unwrap();
+    let app = w.gated(FakeToolbox::new(Ends::Fetched));
+    app.start().await;
+    assert_eq!(tools_of(&app.view().borrow())["bytes"], VIPS_BYTES);
+    let seen = record(&app);
+    app.fetch_tools().await.unwrap();
+    until(&app, "the engine", |v| v.screen == Screen::Work).await;
+    let downloading = downloads(&seen);
+    assert!(!downloading.is_empty());
+    for view in &downloading {
+        assert_eq!(view["total"], VIPS_BYTES, "{view}");
+    }
     app.quit().await;
 }

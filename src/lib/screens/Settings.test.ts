@@ -318,6 +318,9 @@ describe('settings_screen_licences', () => {
 	});
 });
 
+/** The attribute `disabled`, not a class that names it. */
+const DISABLED = /\sdisabled(=""|\s|>|\/)/;
+
 describe('settings_screen_tools', () => {
 	const PINS = [
 		{ name: 'ffmpeg', version: '9.1', licence: 'GNU GPL, version 3 or later', from: 'github.com/a/ffmpeg.zip' },
@@ -358,9 +361,24 @@ describe('settings_screen_tools', () => {
 		expect(body).not.toContain('Download again');
 	});
 
+	test('nothing under way: Download again can be pressed', () => {
+		const body = page(withTools(fake(true).backend, {}));
+		expect(body).not.toContain('The tools can be changed');
+		const again = body.match(/<button[^>]*>\s*Download again\s*<\/button>/)![0];
+		expect(again).not.toMatch(DISABLED);
+	});
+
 	test('Download again downloads', () => {
 		const calls: string[] = [];
-		const app = withTools({ fetchTools: async () => void calls.push('fetchTools') } as Backend, {});
+		const app = withTools(
+			{
+				fetchTools: async () => {
+					calls.push('fetchTools');
+					return null;
+				}
+			} as Backend,
+			{}
+		);
 		app.fetchTools();
 		expect(calls).toEqual(['fetchTools']);
 	});
@@ -374,8 +392,9 @@ describe('settings_screen_tools', () => {
 	test('the tools\' commands, with nothing from the page but the folders typed or chosen', async () => {
 		const { backend } = await import('$lib/backend');
 		invoke.mockResolvedValueOnce(null);
-		await backend.fetchTools();
+		expect(await backend.fetchTools()).toBeNull();
 		expect(invoke).toHaveBeenLastCalledWith('fetch_tools');
+
 		invoke.mockResolvedValueOnce(null);
 		await backend.cancelFetchTools();
 		expect(invoke).toHaveBeenLastCalledWith('cancel_fetch_tools');

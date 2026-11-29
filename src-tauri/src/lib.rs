@@ -110,9 +110,8 @@ async fn show_licences(handle: AppHandle) -> Result<(), String> {
 /// Downloads the tools; returns when the download has ended (its progress
 /// is in the view).
 #[tauri::command]
-async fn fetch_tools(app: State<'_, App>) -> Result<(), ()> {
-    app.fetch_tools().await;
-    Ok(())
+async fn fetch_tools(app: State<'_, App>) -> Result<(), String> {
+    app.fetch_tools().await
 }
 
 #[tauri::command]

@@ -93,7 +93,8 @@ describe('tools_screen', () => {
 				'The file was not the one expected. Try again later, or use a copy of your own.'
 			],
 			[{ state: 'failed', reason: 'noSpace', needs: 262_011_421 }, 'Needs 262 MB free on this disk.'],
-			[{ state: 'failed', reason: 'unpack' }, 'The files could not be unpacked.']
+			[{ state: 'failed', reason: 'unpack' }, 'The files could not be unpacked.'],
+			[{ state: 'failed', reason: 'busy' }, 'Another copy of the app is using its data folder.']
 		] as const) {
 			const body = page(state);
 			expect(alert(body), state.reason).toBe(sentence);

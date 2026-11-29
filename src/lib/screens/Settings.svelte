@@ -33,8 +33,11 @@
 			<ToolFolders {app} />
 			{#if downloads}
 				<div>
-					<Button variant="secondary" size="compact" onclick={() => app.fetchTools()}
-						>{text.settings.downloadAgain}</Button
+					<Button
+						variant="secondary"
+						size="compact"
+						disabled={app.toolsBusy}
+						onclick={() => app.fetchTools()}>{text.settings.downloadAgain}</Button
 					>
 				</div>
 			{/if}
