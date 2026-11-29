@@ -246,6 +246,18 @@ Tests that run no encode take nothing.
   (`Toggle` also takes `describedby`). `static/grain.png` is this repo's own.
   The typefaces are the same `@fontsource-variable` packages, bundled, so no
   request leaves the app for a font.
+- The app's icon is the emblem of the Lightkeeper logo (the L and the sun)
+  on a tile of the dark theme with round corners: `src-tauri/icons/icon.svg`,
+  its shapes and colours copied by hand from the web client
+  (`src/lib/assets/icons/logo.svg`, `src/lib/icons/logo.mjs` and the tokens
+  `page`, `ink`, `sun-hot`, `accent` and `sun-glow` of its `src/app.css`).
+  The emblem is two thirds of the tile's side, a little more than on the web
+  client's own tile, so that it reads at 16 pixels in a taskbar. Every other
+  file in `src-tauri/icons/` is made from it by `bun run icons` (`tauri icon`,
+  which also writes folders for phones that the script removes): run it after
+  the drawing changes and commit what it writes. Windows takes `icon.ico`
+  (16 to 256 pixels) for the program, its window, its shortcuts and the
+  installer.
 
 ## Video jobs
 

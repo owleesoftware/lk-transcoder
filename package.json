@@ -14,7 +14,8 @@
     "build": "vite build",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "icons": "tauri icon src-tauri/icons/icon.svg && rm -rf src-tauri/icons/android src-tauri/icons/ios"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "3.0.11",
