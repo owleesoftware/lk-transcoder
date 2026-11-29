@@ -30,8 +30,10 @@ use crate::image::Made;
 use crate::job::{Stopped, Waits, patiently};
 
 const TRIES: u32 = 3;
-/// The most part numbers one `parts` call may ask for.
-const PARTS_A_CALL: usize = 100;
+/// How many part numbers one `parts` call asks for. The server signs each
+/// address for an hour, so they are asked as they are needed: ten parts
+/// ahead on an uplink too slow to send a hundred within the hour.
+const PARTS_A_CALL: usize = 10;
 /// The codes with which the server fails the job itself when `output` cannot
 /// reserve the result: the app reports nothing more.
 const FAILED_BY_THE_SERVER: [&str; 4] = [
@@ -92,7 +94,7 @@ pub async fn send_result_with(
         Some(url) => {
             let headers = plan.headers.clone().unwrap_or_default();
             sender
-                .put(url, &headers, 0, made.size, Answer::Whole)
+                .put(url, &headers, 0, made.size, Answer::Whole, None::<&NoAgain>)
                 .await?;
             progress(BYTES_SHARE);
             Vec::new()
@@ -112,7 +114,8 @@ pub async fn send_result_with(
 }
 
 /// Sends part `n` as the bytes from `(n − 1) × partBytes` to `n × partBytes` or
-/// the end, one part at a time, the addresses asked a hundred at most a call.
+/// the end, one part at a time, the addresses asked ten a call. A part whose
+/// address the bucket answers with 403 (expired) has it asked again, once.
 async fn send_parts(
     client: &Client,
     job: Uuid,
@@ -153,8 +156,16 @@ async fn send_parts(
             };
             let start = u64::from(number - 1) * part_bytes;
             let len = part_bytes.min(size - start);
+            let again = || async move { address_again(client, job, number, sender).await };
             let etag = sender
-                .put(&url, &HashMap::new(), start, len, Answer::Part)
+                .put(
+                    &url,
+                    &HashMap::new(),
+                    start,
+                    len,
+                    Answer::Part,
+                    Some(&again),
+                )
                 .await?;
             sent.push(SentPart {
                 number,
@@ -165,6 +176,29 @@ async fn send_parts(
     }
     Ok(sent)
 }
+
+/// Part `number`'s address asked again, as secret as the first.
+async fn address_again(
+    client: &Client,
+    job: Uuid,
+    number: u32,
+    sender: &Sender<'_>,
+) -> Result<String, JobError> {
+    let numbers = [number];
+    let addresses = patiently(sender.cancel, sender.waits.server_unit, || {
+        client.parts(job, &numbers)
+    })
+    .await
+    .map_err(upload_error)?;
+    addresses
+        .into_iter()
+        .find(|a| a.number == number)
+        .map(|a| a.url)
+        .ok_or_else(|| JobError::Upload("The server gave no address for a part".into()))
+}
+
+/// The `again` of a whole upload, which has no other address to ask for.
+type NoAgain = fn() -> std::future::Ready<Result<String, JobError>>;
 
 /// What a `PUT` must be answered with to be sent.
 #[derive(Clone, Copy)]
@@ -186,17 +220,27 @@ struct Sender<'a> {
 
 impl Sender<'_> {
     /// Sends `len` bytes of the file from `start`, three tries a second times the
-    /// try apart. Answers the part's `ETag` (`None` for a whole upload).
-    async fn put(
+    /// try apart. Answers the part's `ETag` (`None` for a whole upload). With
+    /// `again`, the first 403 asks for a new address, once, and the try is
+    /// made again on it at once, before any try counts.
+    async fn put<F, Fut>(
         &self,
         url: &str,
         headers: &HashMap<String, String>,
         start: u64,
         len: u64,
         answer: Answer,
-    ) -> Result<Option<String>, JobError> {
+        again: Option<&F>,
+    ) -> Result<Option<String>, JobError>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = Result<String, JobError>>,
+    {
+        let mut url = url.to_owned();
+        let mut asked_again = false;
         let mut last = String::new();
-        for attempt in 0..TRIES {
+        let mut attempt = 0;
+        while attempt < TRIES {
             if attempt > 0 {
                 let wait = self.waits.transfer.retry_unit * attempt;
                 tokio::select! {
@@ -208,12 +252,27 @@ impl Sender<'_> {
             let tried = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return Err(JobError::Cancelled),
-                tried = self.try_once(url, headers, start, len, answer) => tried,
+                tried = self.try_once(&url, headers, start, len, answer) => tried,
             };
             match tried {
                 Ok(etag) => return Ok(etag),
-                Err(detail) => last = detail,
+                Err(miss) => {
+                    if let Some(again) = again
+                        && miss.forbidden
+                        && !asked_again
+                    {
+                        asked_again = true;
+                        url = tokio::select! {
+                            biased;
+                            () = self.cancel.cancelled() => return Err(JobError::Cancelled),
+                            url = again() => url?,
+                        };
+                        continue;
+                    }
+                    last = miss.detail;
+                }
             }
+            attempt += 1;
         }
         Err(JobError::Upload(last))
     }
@@ -225,21 +284,21 @@ impl Sender<'_> {
         start: u64,
         len: u64,
         answer: Answer,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<String>, Miss> {
         // The address is signed and secret: it goes over https only (http for
         // the machine itself, when the server is on it too).
         let Some(address) = Url::parse(url)
             .ok()
             .filter(|a| crate::code::signed_address_allowed(a, self.server))
         else {
-            return Err("The storage's address is not secure".into());
+            return Err(Miss::from("The storage's address is not secure"));
         };
         let mut file = tokio::fs::File::open(self.file)
             .await
-            .map_err(|_| "The result cannot be read".to_owned())?;
+            .map_err(|_| Miss::from("The result cannot be read"))?;
         file.seek(SeekFrom::Start(start))
             .await
-            .map_err(|_| "The result cannot be read".to_owned())?;
+            .map_err(|_| Miss::from("The result cannot be read"))?;
         let moved = Arc::new(Mutex::new(Instant::now()));
         let watched = Watched {
             inner: file.take(len),
@@ -252,23 +311,42 @@ impl Sender<'_> {
         }
         let send = request.header(CONTENT_LENGTH, len).body(body).send();
         let response = tokio::select! {
-            response = send => response.map_err(transport)?,
+            response = send => response.map_err(|e| Miss::from(transport(e)))?,
             () = stalled(&moved, self.waits.transfer.idle_limit) => {
-                return Err(NO_ANSWER_IN_TIME.into());
+                return Err(Miss::from(NO_ANSWER_IN_TIME));
             }
         };
         let status = response.status();
         let sent = matches!(status, StatusCode::OK | StatusCode::CREATED)
             || (matches!(answer, Answer::Whole) && status == StatusCode::PRECONDITION_FAILED);
         if !sent {
-            return Err(format!("The storage answered {}", status.as_u16()));
+            return Err(Miss {
+                detail: format!("The storage answered {}", status.as_u16()),
+                forbidden: status == StatusCode::FORBIDDEN,
+            });
         }
         match answer {
             Answer::Whole => Ok(None),
             Answer::Part => match response.headers().get(ETAG).map(|v| v.to_str()) {
                 Some(Ok(etag)) if !etag.is_empty() => Ok(Some(etag.to_owned())),
-                _ => Err("The storage answered with no ETag".into()),
+                _ => Err(Miss::from("The storage answered with no ETag")),
             },
+        }
+    }
+}
+
+/// A try that did not send: what it says, with no address, and whether the
+/// bucket answered 403, as it does an address past its hour.
+struct Miss {
+    detail: String,
+    forbidden: bool,
+}
+
+impl<T: Into<String>> From<T> for Miss {
+    fn from(detail: T) -> Miss {
+        Miss {
+            detail: detail.into(),
+            forbidden: false,
         }
     }
 }

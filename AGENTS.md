@@ -135,7 +135,11 @@ those. Tests that run no encode take nothing.
 A `VIDEO` job goes through the queue as an image does (`run_job` in
 `crates/engine/src/job.rs`): the original fetched (0 to 10 percent),
 `make_video` (10 to 90), the result sent (90 to 100, in parts when the
-server plans parts); settings that do not read as `VideoSettings` are
+server plans parts: the server signs each part's address for an hour, so
+`upload.rs` asks them ten at a time, as they are needed, and a part whose
+`PUT` is answered 403 has its address asked again once, one more `parts`
+call for that number, the try made again on the new one before its three
+tries count); settings that do not read as `VideoSettings` are
 `encoder_error` "Settings the app cannot read", a refusal is
 `unsupported_input` with its sentence as the detail, and the work directory
 goes however the job ends. A job of a kind the app does not know is still
