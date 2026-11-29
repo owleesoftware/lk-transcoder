@@ -23,4 +23,5 @@ uuid = { version = "1.29.3", features = ["serde"] }
 [dev-dependencies]
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "test-util"] }
+totp-rs = "5.7.2"
 wiremock = "0.6.5"

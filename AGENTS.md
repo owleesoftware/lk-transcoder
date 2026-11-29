@@ -37,6 +37,21 @@ without them. They make their own pictures; the one kept file is
 `vips` and `img2webp`). Every test runs on a Mac and none reaches the
 network.
 
+## End-to-end test
+
+`scripts/e2e.sh` runs the engine against the real server: it starts
+`../lk-services/scripts/e2e-server.sh` (API on port 8349, stand-in bucket on
+8350, the web origin `http://localhost:5349` that nothing listens on), waits
+for `/readyz`, runs the ignored test `crates/engine/tests/e2e.rs`
+(`cargo test -p lk-transcoder-engine --test e2e -- --ignored --nocapture`) and
+stops the server with one `SIGTERM`. It needs `../lk-services` checked out
+beside this repository (its seed `scripts/e2e-seeds/transcoder.sql` and
+`transcoder.env` hold what the server's database and stand-in bucket need),
+Go, the `lk-postgres` container and `vips` on the path. The server makes a
+database of its own and drops it, so the local `lk` database is never touched.
+The server's log, which holds sign-in keys, is `target/e2e/api.log`: never
+print it. Plain `cargo test` skips the test.
+
 ## Run
 
 `bun run tauri dev` opens the window on the Vite server at
