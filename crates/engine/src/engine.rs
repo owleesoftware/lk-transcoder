@@ -82,6 +82,9 @@ pub struct Status {
     /// The GPU encoder found at start (`NVENC`, `QSV`, `AMF`), whatever the
     /// switch says; none while it is looked for, or when none works.
     pub gpu: Option<String>,
+    /// The GPU is still looked for (before the first check-in): `gpu` says
+    /// nothing yet.
+    pub looking_for_gpu: bool,
     /// The switch "Always encode in software", as kept in `settings.json`.
     pub force_software: bool,
 }
@@ -286,6 +289,7 @@ impl Engine {
             recent: Vec::new(),
             cache_bytes: cache.bytes(),
             gpu: None,
+            looking_for_gpu: true,
             force_software,
         };
         let (status_tx, status_rx) = watch::channel(status);
@@ -509,7 +513,10 @@ impl Loop {
         if let Some(gpu) = found {
             self.ctx.encoders.found(gpu);
         }
-        self.publish(|s| s.gpu = found.and_then(|e| e.name()).map(str::to_owned));
+        self.publish(|s| {
+            s.gpu = found.and_then(|e| e.name()).map(str::to_owned);
+            s.looking_for_gpu = false;
+        });
         let mut in_hand: Option<InHand> = None;
         let mut in_flight: Option<InFlight> = None;
         let mut next_at = Instant::now();

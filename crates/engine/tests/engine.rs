@@ -1346,9 +1346,11 @@ async fn status_says_the_gpu() {
     })
     .await;
     assert_eq!(s.gpu.as_deref(), Some("NVENC"));
+    assert!(!s.looking_for_gpu);
     assert!(s.force_software);
     let shown = serde_json::to_value(&s).unwrap();
     assert_eq!(shown["gpu"], "NVENC");
+    assert_eq!(shown["lookingForGpu"], false);
     assert_eq!(shown["forceSoftware"], true);
 
     h.set_force_software(false);
@@ -1397,6 +1399,7 @@ async fn stop_ends_the_gpu_search() {
     let s = h.status().borrow().clone();
     assert_eq!(s.connection, Connection::Connecting);
     assert_eq!(s.gpu, None);
+    assert!(s.looking_for_gpu);
     assert!(w.check_in_bodies().await.is_empty());
     // A command is still served meanwhile.
     assert_eq!(

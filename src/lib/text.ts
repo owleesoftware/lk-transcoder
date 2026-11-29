@@ -35,6 +35,7 @@ export const text = {
 		encoder: 'Video encoder',
 		gpuFound: (name: string) => `${name} found on this PC`,
 		noGpu: 'No GPU encoder found. Videos are encoded in software.',
+		lookingForGpu: 'Looking for a GPU encoder…',
 		forceSoftware: 'Always encode in software',
 		softwareFailed: 'The setting could not be saved. Try again.',
 		cache: 'Downloaded originals',

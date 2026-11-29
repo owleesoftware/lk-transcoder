@@ -37,6 +37,8 @@ export interface Status {
 	cacheBytes: number;
 	/** The GPU encoder found at start (`NVENC`, `QSV`, `AMF`), or `null`. */
 	gpu: string | null;
+	/** The GPU is still looked for: `gpu` says nothing yet. */
+	lookingForGpu: boolean;
 	/** The switch "Always encode in software". */
 	forceSoftware: boolean;
 }

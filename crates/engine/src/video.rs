@@ -367,6 +367,23 @@ pub async fn probe(
 /// How long one encode may take: a long film on a slow PC must still finish.
 pub const ENCODE_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
 
+/// How long each encode of `make_video_with` may take, which tests shorten.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EncodeLimits {
+    pub gpu: Duration,
+    pub software: Duration,
+}
+
+impl Default for EncodeLimits {
+    fn default() -> EncodeLimits {
+        EncodeLimits {
+            gpu: ENCODE_LIMIT,
+            software: ENCODE_LIMIT,
+        }
+    }
+}
+
 /// What encodes a video: x264 or x265 on the processor, or the encoder of a
 /// GPU (NVIDIA's NVENC, Intel's Quick Sync, AMD's AMF).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -436,6 +453,11 @@ fn video_args(encoder: Encoder, codec: Codec, factor: u8, pixel_format: &str) ->
         ),
     };
     let mut args: Vec<String> = words.into_iter().map(str::to_owned).collect();
+    // B-frames, which the driver may turn on, get the same quality. FFmpeg
+    // 9.1's `hevc_amf` has no `qp_b` (nor B-frames to set).
+    if encoder == Encoder::Amf && !hevc {
+        args.extend(["-qp_b".to_owned(), n.clone()]);
+    }
     if hevc {
         args.extend(["-tag:v".to_owned(), "hvc1".to_owned()]);
     }
@@ -770,6 +792,7 @@ async fn encode(
     out: &Path,
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
+    limit: Duration,
 ) -> Result<(), JobError> {
     progress(0.0);
     let args = encode_args(facts, settings, target, encoder, source, out);
@@ -779,7 +802,7 @@ async fn encode(
             progress(share);
         }
     };
-    let ran = run_lines(&tools.ffmpeg, &args, cancel, ENCODE_LIMIT, &on_line).await?;
+    let ran = run_lines(&tools.ffmpeg, &args, cancel, limit, &on_line).await?;
     if !ran.ok {
         let line = last_line(&ran.stderr);
         return Err(JobError::Encoder(if line.is_empty() {
@@ -795,9 +818,12 @@ async fn encode(
 /// `check_result`. The encode is on `gpu` when the source allows it (see
 /// `encoder_for`); a GPU encode whose tool fails, or whose result fails the
 /// check, has its file removed and is made once more in software, its
-/// progress from 0 again. A cancel is never tried again, and a second
-/// failure is the software run's. Only `out.mp4` is ever written, and it is
-/// left only on success. progress is called with 0.0 to 1.0.
+/// progress from 0 again. A GPU encode ended by `ENCODE_LIMIT` is such a
+/// failure too, so a driver that hangs costs up to 12 hours and the video is
+/// then made in software, which has 12 hours of its own. A cancel is never
+/// tried again, and a second failure is the software run's. Only `out.mp4`
+/// is ever written, and it is left only on success. progress is called with
+/// 0.0 to 1.0.
 pub async fn make_video(
     tools: &Tools,
     source: &Path,
@@ -807,6 +833,26 @@ pub async fn make_video(
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
 ) -> Result<Made, JobError> {
+    let limits = EncodeLimits::default();
+    make_video_with(
+        tools, source, settings, gpu, work, progress, cancel, &limits,
+    )
+    .await
+}
+
+/// `make_video` with the limits of each encode, which tests shorten.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub async fn make_video_with(
+    tools: &Tools,
+    source: &Path,
+    settings: &VideoSettings,
+    gpu: Option<Encoder>,
+    work: &Path,
+    progress: &(dyn Fn(f32) + Sync),
+    cancel: &CancellationToken,
+    limits: &EncodeLimits,
+) -> Result<Made, JobError> {
     let facts = probe(tools, source, cancel).await?;
     let target = video_target(&facts, settings);
     let out = work.join("out.mp4");
@@ -814,8 +860,12 @@ pub async fn make_video(
 
     let encoder = encoder_for(&facts, gpu);
     let run = |encoder| {
+        let limit = match encoder {
+            Encoder::Software => limits.software,
+            _ => limits.gpu,
+        };
         encode(
-            tools, &facts, settings, target, encoder, source, &out, progress, cancel,
+            tools, &facts, settings, target, encoder, source, &out, progress, cancel, limit,
         )
     };
     let mut made = run(encoder).await;
@@ -902,7 +952,7 @@ mod tests {
         assert_eq!(
             words(Encoder::Amf),
             format!(
-                "{start} -c:v h264_amf -quality quality -rc cqp -qp_i 30 -qp_p 30 -pix_fmt nv12 -f null -"
+                "{start} -c:v h264_amf -quality quality -rc cqp -qp_i 30 -qp_p 30 -qp_b 30 -pix_fmt nv12 -f null -"
             )
         );
     }

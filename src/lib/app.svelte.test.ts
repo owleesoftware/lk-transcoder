@@ -11,6 +11,7 @@ const status: Status = {
 	recent: [],
 	cacheBytes: 0,
 	gpu: null,
+	lookingForGpu: false,
 	forceSoftware: false
 };
 

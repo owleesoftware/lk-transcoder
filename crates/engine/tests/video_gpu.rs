@@ -20,7 +20,8 @@ use engine::image::Made;
 use engine::settings::{self, Settings};
 use engine::tools::Tools;
 use engine::video::{
-    Encoder, TRIAL_LIMIT, VideoFacts, encode_args, find_gpu, make_video, rate_factor, video_target,
+    ENCODE_LIMIT, EncodeLimits, Encoder, TRIAL_LIMIT, VideoFacts, encode_args, find_gpu,
+    make_video, make_video_with, rate_factor, video_target,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -79,9 +80,10 @@ fn gpu_args_table() {
             for codec in [Codec::H264, Codec::Hevc] {
                 let recipe = settings(codec, quality);
                 let n = rate_factor(codec, quality).max(1);
-                let (family, software_codec, tag) = match codec {
-                    Codec::H264 => ("h264", "libx264", ""),
-                    Codec::Hevc => ("hevc", "libx265", " -tag:v hvc1"),
+                // FFmpeg 9.1's `hevc_amf` has no `qp_b`: no B-frames to set.
+                let (family, software_codec, tag, qp_b) = match codec {
+                    Codec::H264 => ("h264", "libx264", "", format!(" -qp_b {n}")),
+                    Codec::Hevc => ("hevc", "libx265", " -tag:v hvc1", String::new()),
                 };
                 let software = strings(&encode_args(
                     facts,
@@ -111,7 +113,7 @@ fn gpu_args_table() {
                     (
                         Encoder::Amf,
                         format!(
-                            "-c:v {family}_amf -quality quality -rc cqp -qp_i {n} -qp_p {n}{tag} -pix_fmt nv12"
+                            "-c:v {family}_amf -quality quality -rc cqp -qp_i {n} -qp_p {n}{qp_b}{tag} -pix_fmt nv12"
                         ),
                     ),
                 ];
@@ -218,10 +220,24 @@ fn files_in(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// How many encodes ran: each starts by reporting 0, and the tool's own
-/// progress is reported only above 0.
-fn runs(progress: &[f32]) -> usize {
-    progress.iter().filter(|p| **p == 0.0).count()
+/// The progress of each encode that ran: each starts by reporting 0, and
+/// the tool's own progress is reported only above 0.
+fn runs(progress: &[f32]) -> Vec<&[f32]> {
+    assert_eq!(progress.first(), Some(&0.0), "{progress:?}");
+    let starts: Vec<usize> = (0..progress.len())
+        .filter(|&i| progress[i] == 0.0)
+        .collect();
+    let ends = starts[1..].iter().copied().chain([progress.len()]);
+    starts
+        .iter()
+        .zip(ends)
+        .map(|(&s, e)| &progress[s..e])
+        .collect()
+}
+
+/// Whether one run's progress only rises.
+fn rises(run: &[f32]) -> bool {
+    run.windows(2).all(|w| w[0] <= w[1])
 }
 
 /// The only video stream of the result, which must be `out.mp4` alone.
@@ -262,13 +278,13 @@ async fn gpu_failure_retries_in_software() {
     );
     assert!(made_by(&video).ends_with("libx264"), "{video}");
     let progress = &outcome.progress;
-    assert_eq!(runs(progress), 2, "{progress:?}");
-    // The GPU's run said nothing before it failed; the software run starts at 0.
-    assert_eq!(progress[..2], [0.0, 0.0], "{progress:?}");
-    assert!(
-        progress[1..].windows(2).all(|w| w[0] <= w[1]),
-        "{progress:?}"
-    );
+    let each = runs(progress);
+    assert_eq!(each.len(), 2, "{progress:?}");
+    // What the GPU's run said before it failed depends on the machine (the
+    // Windows runner's NVENC reports a little, then finds no hardware); the
+    // software run starts at 0 again and only rises, to the end.
+    assert!(each.iter().all(|run| rises(run)), "{progress:?}");
+    assert_eq!(each[1].last(), Some(&1.0), "{progress:?}");
 
     // A tool that always fails: two runs, and the software run's last line.
     let refusing = Tools {
@@ -325,7 +341,7 @@ async fn full_range_stays_in_software() {
     )
     .await;
     let video = video_of(&outcome);
-    assert_eq!(runs(&outcome.progress), 1, "{:?}", outcome.progress);
+    assert_eq!(runs(&outcome.progress).len(), 1, "{:?}", outcome.progress);
     assert!(made_by(&video).ends_with("libx264"), "{video}");
     assert_eq!(video["pix_fmt"], "yuvj420p");
     assert_eq!(video["color_range"], "pc");
@@ -382,10 +398,12 @@ async fn a_cancel_during_the_retry_is_not_tried_again() {
     std::fs::create_dir(&work).expect("the work directory");
     let cancel = CancellationToken::new();
     let seen = Mutex::new(Vec::new());
-    // Fired at the software run's first progress above zero.
+    // Fired at the software run's first progress above zero: the second run,
+    // after its start. (A GPU run may report some before it fails.)
     let on_progress = |share: f32| {
-        seen.lock().unwrap().push(share);
-        if share > 0.0 {
+        let mut seen = seen.lock().unwrap();
+        seen.push(share);
+        if share > 0.0 && seen.iter().filter(|p| **p == 0.0).count() == 2 {
             cancel.cancel();
         }
     };
@@ -401,10 +419,89 @@ async fn a_cancel_during_the_retry_is_not_tried_again() {
     .await;
     assert!(matches!(result, Err(JobError::Cancelled)), "{result:?}");
     let seen = seen.into_inner().unwrap();
-    assert_eq!(runs(&seen), 2, "{seen:?}");
+    assert_eq!(runs(&seen).len(), 2, "{seen:?}");
     assert!(
         files_in(&work).is_empty(),
         "left behind: {:?}",
         files_in(&work)
     );
+}
+
+#[tokio::test]
+async fn a_gpu_encode_past_its_limit_is_made_in_software() {
+    // A GPU encode that hangs (a driver that never answers) ends at its limit
+    // like any encoder error, and the video is made once more in software,
+    // which has a limit of its own. Here the GPU's limit is a millisecond,
+    // which no run of the tool reaches the end of.
+    let clips = Clips::new();
+    let work = clips.dir().join("work");
+    std::fs::create_dir(&work).expect("the work directory");
+    let seen = Mutex::new(Vec::new());
+    let limits = EncodeLimits {
+        gpu: Duration::from_millis(1),
+        software: ENCODE_LIMIT,
+    };
+    assert_eq!(
+        EncodeLimits::default(),
+        EncodeLimits {
+            gpu: ENCODE_LIMIT,
+            software: ENCODE_LIMIT
+        }
+    );
+    let result = make_video_with(
+        &clips::tools(),
+        &clips.base(),
+        &settings(Codec::H264, 60),
+        Some(Encoder::Nvenc),
+        &work,
+        &|p| seen.lock().unwrap().push(p),
+        &CancellationToken::new(),
+        &limits,
+    )
+    .await;
+    let outcome = Outcome {
+        result,
+        progress: seen.into_inner().unwrap(),
+        work,
+    };
+    let video = video_of(&outcome);
+    assert!(made_by(&video).ends_with("libx264"), "{video}");
+    assert_eq!(runs(&outcome.progress).len(), 2, "{:?}", outcome.progress);
+
+    // Both runs past their limit: the limit is what each run ended with, and
+    // the second is what the job says.
+    let work = clips.dir().join("work again");
+    std::fs::create_dir(&work).expect("the work directory");
+    let seen = Mutex::new(Vec::new());
+    let short = Duration::from_millis(1);
+    let result = make_video_with(
+        &clips::tools(),
+        &clips.base(),
+        &settings(Codec::H264, 60),
+        Some(Encoder::Nvenc),
+        &work,
+        &|p| seen.lock().unwrap().push(p),
+        &CancellationToken::new(),
+        &EncodeLimits {
+            gpu: short,
+            software: short,
+        },
+    )
+    .await;
+    match result {
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool took too long"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(seen.into_inner().unwrap(), [0.0, 0.0], "two runs");
+    assert!(files_in(&work).is_empty(), "{:?}", files_in(&work));
+}
+
+#[test]
+fn the_runs_are_told_apart() {
+    // As the Windows runner reported it: NVENC said a little, then failed.
+    let seen = [0.0, 0.0533335, 0.0, 1.0, 1.0];
+    let each = runs(&seen);
+    assert_eq!(each, [&seen[..2], &seen[2..]]);
+    assert!(each.iter().all(|run| rises(run)));
+    assert!(!rises(&seen));
 }

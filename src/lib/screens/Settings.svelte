@@ -10,7 +10,13 @@
 <div class="flex flex-col gap-8">
 	<section class="flex flex-col gap-2">
 		<h2 class="text-lg font-extrabold">{text.settings.encoder}</h2>
-		<p>{status.gpu ? text.settings.gpuFound(status.gpu) : text.settings.noGpu}</p>
+		<p>
+			{status.lookingForGpu
+				? text.settings.lookingForGpu
+				: status.gpu
+					? text.settings.gpuFound(status.gpu)
+					: text.settings.noGpu}
+		</p>
 		<div class="mt-2 flex items-center gap-4">
 			<Toggle
 				checked={app.forceSoftware}

@@ -332,6 +332,14 @@ root: this repository is public and its build must never read a workspace's
 - An MP4 cut off after its index encodes with exit 0 to a shorter result
   (ffprobe still reads the whole duration from the index), and an encrypted
   one encodes to half its length: only `check_result` catches either.
+- A GPU encode (`encode_args` in `crates/engine/src/video.rs`: NVENC
+  `-preset p5 -rc vbr -cq <n> -b:v 0`, Quick Sync `-preset medium
+  -global_quality <n>`, AMF `-quality quality -rc cqp -qp_i <n> -qp_p <n>`,
+  plus `-qp_b <n>` for H.264 only: FFmpeg 9.1's `hevc_amf` has no `qp_b`)
+  that fails, whose result fails `check_result`, or that runs past the
+  12-hour `ENCODE_LIMIT` (a driver that hangs) is made once more in
+  software, with 12 hours of its own. The GPU arguments are checked as lists
+  only: no machine of the tests has such a GPU.
 
 ## Guardrails
 

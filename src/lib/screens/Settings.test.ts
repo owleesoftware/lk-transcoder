@@ -16,6 +16,7 @@ const status: Status = {
 	recent: [],
 	cacheBytes: 0,
 	gpu: null,
+	lookingForGpu: false,
 	forceSoftware: false
 };
 
@@ -58,12 +59,21 @@ describe('settings_screen_words', () => {
 		expect(body).toContain('Video encoder');
 		expect(body).toContain('NVENC found on this PC');
 		expect(body).not.toContain('No GPU encoder found.');
+		expect(body).not.toContain('Looking for a GPU encoder');
 		expect(body.indexOf('Video encoder')).toBeLessThan(body.indexOf('Downloaded originals'));
 	});
 
 	test('no encoder found', () => {
 		const body = page(appWith(fake(true).backend, status));
 		expect(body).toContain('No GPU encoder found. Videos are encoded in software.');
+		expect(body).not.toContain('found on this PC');
+		expect(body).not.toContain('Looking for a GPU encoder');
+	});
+
+	test('still looking', () => {
+		const body = page(appWith(fake(true).backend, { ...status, lookingForGpu: true }));
+		expect(body).toContain('Looking for a GPU encoder…');
+		expect(body).not.toContain('No GPU encoder found.');
 		expect(body).not.toContain('found on this PC');
 	});
 
