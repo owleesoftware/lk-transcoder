@@ -37,6 +37,30 @@ without them. They make their own pictures; the one kept file is
 `vips` and `img2webp`). Every test runs on a Mac and none reaches the
 network.
 
+## The key and the app layer
+
+- The API key is kept only in the system's credential store (the Credential
+  Manager on Windows, the Keychain on a Mac), through the `keyring` crate:
+  service `Lightkeeper Transcoder`, account `transcoder`, the secret the JSON
+  `{"server", "key", "account"}` (`src-tauri/src/store.rs`). It is never
+  written to a file, a log, the view, an event or an error's text.
+- `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
+  Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
+  the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
+  the thin layer: six commands (`view`, `connect`, `set_paused`,
+  `clear_cache`, `disconnect`, `quit`), the events `view` and `close-asked`,
+  and the window's close. Each command has its own permission
+  (`src-tauri/build.rs`); `capabilities/default.json` grants those and the
+  listening to events, nothing else.
+- No test touches the real credential store but one, ignored, that a person
+  runs by hand: `cargo test -p lk-transcoder keyring_round_trip -- --ignored`.
+  It removes what it wrote, and with it any key a paired app kept on that
+  machine.
+- The real `Host` (`src-tauri/src/host.rs`) keeps the system from idle sleep
+  while a job runs (never the display) with a `keepawake` guard made and
+  dropped on a thread of its own: on Windows the guard belongs to the thread
+  that made it.
+
 ## End-to-end test
 
 `scripts/e2e.sh` runs the engine against the real server: it starts
