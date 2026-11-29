@@ -540,3 +540,28 @@ async fn unknown_kind_still_decodes() {
         (job, asset, object)
     );
 }
+
+#[tokio::test]
+async fn refusal_code_filter_edges() {
+    let token = "abcdefghij0123456789";
+    let s = serving("pair", json_answer(400, json!({"error": token}))).await;
+    let err = pair(&ok(&format!("{}#{token}", s.uri())))
+        .await
+        .unwrap_err();
+    assert!(matches!(&err, ApiError::Refused { status: 400, code } if code.is_empty()));
+    assert!(!all_text(&err).contains(token));
+
+    let s = serving("check-in", json_answer(400, json!({"error": ""}))).await;
+    assert!(matches!(
+        client(&s).check_in(&check()).await,
+        Err(ApiError::Refused { code, .. }) if code.is_empty()
+    ));
+
+    let longest = "a_1".repeat(21) + "z";
+    assert_eq!(longest.len(), 64);
+    let s = serving("check-in", json_answer(400, json!({"error": longest}))).await;
+    match client(&s).check_in(&check()).await {
+        Err(ApiError::Refused { code, .. }) => assert_eq!(code, longest),
+        other => panic!("unexpected {other:?}"),
+    }
+}

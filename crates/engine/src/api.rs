@@ -340,6 +340,7 @@ async fn send<B: Serialize>(
     server: &Url,
     route: &str,
     key: Option<&str>,
+    secret: &str,
     body: &B,
 ) -> Result<reqwest::Response, ApiError> {
     let url = server
@@ -350,15 +351,15 @@ async fn send<B: Serialize>(
         request = request.bearer_auth(key);
     }
     let response = request.send().await.map_err(unreachable)?;
-    answer(response).await.map_err(|e| match (e, key) {
-        // A code that is the key itself, echoed by something in between, is dropped.
-        (ApiError::Refused { status, code }, Some(key)) if code.contains(key) => {
+    answer(response).await.map_err(|e| match e {
+        // A code that holds the call's secret (the key, or on `pair` the token), echoed by something in between, is dropped.
+        ApiError::Refused { status, code } if !secret.is_empty() && code.contains(secret) => {
             ApiError::Refused {
                 status,
                 code: String::new(),
             }
         }
-        (e, _) => e,
+        e => e,
     })
 }
 
@@ -371,7 +372,15 @@ async fn decode<T: serde::de::DeserializeOwned>(
 /// Redeems the code's token for an API key.
 pub async fn pair(code: &PairingCode) -> Result<(Credentials, PairedTranscoder), ApiError> {
     let body = serde_json::json!({ "token": code.token });
-    let response = send(&http(REQUEST_LIMIT), &code.server, "pair", None, &body).await?;
+    let response = send(
+        &http(REQUEST_LIMIT),
+        &code.server,
+        "pair",
+        None,
+        &code.token,
+        &body,
+    )
+    .await?;
     let paired: Paired = decode(response).await?;
     Ok((
         Credentials {
@@ -412,6 +421,7 @@ impl Client {
             &self.credentials.server,
             route,
             Some(&self.credentials.key),
+            &self.credentials.key,
             body,
         )
         .await
