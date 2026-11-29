@@ -52,7 +52,7 @@
    "licence": "BSD-2-Clause",
    "source": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz",
    "linked": "libarchive-13.dll",
-   "note": "COPYING says a few files carry other permissive terms; their terms are not listed file by file.",
+   "note": "COPYING says a few files carry other permissive terms; those files were not checked one by one, so which they are and their terms are not listed.",
    "texts": [
     {
      "file": "archive/COPYING",
@@ -162,7 +162,7 @@
    "licence": "FTL",
    "source": "https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz",
    "linked": "libfreetype-6.dll",
-   "note": "The build recipe downloads it from a SourceForge mirror; download.savannah.gnu.org, FreeType's own release host, serves the same archive (the same SHA-256). FTL section 3 asks for a credit in the product's documentation: THIRD-PARTY.md gives it.",
+   "note": "The build recipe downloads it from a SourceForge mirror; download.savannah.gnu.org, FreeType's own release host, serves the same archive (the same SHA-256). FTL.TXT's section 2 asks that a binary's documentation say the software is based in part on the work of the FreeType Team, and its introduction suggests a credit line: THIRD-PARTY.md gives both.",
    "texts": [
     {
      "file": "freetype/LICENSE.TXT",
@@ -202,7 +202,7 @@
    "licence": "LGPL-2.1-or-later",
    "source": "https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz",
    "linked": "libglib-2.0-0.dll, libgobject-2.0-0.dll, libgio-2.0-0.dll, libgmodule-2.0-0.dll",
-   "note": "2.91.0 is from GLib's odd-numbered development series, not a stable release. COPYING and gmodule/COPYING are symbolic links in the archive to LICENSES/LGPL-2.1-or-later.txt, so their texts are that file's. The LICENSES/ folder (REUSE) is included whole: of its texts, LGPL-2.1-or-later concerns the library's code (and AFL-2.0 xdgmime, which is likely not compiled for Windows); the others cover tests, documentation and build files.",
+   "note": "2.91.0 is from GLib's odd-numbered development series, not a stable release. COPYING and gmodule/COPYING are symbolic links in the archive to LICENSES/LGPL-2.1-or-later.txt, so their texts are that file's. The LICENSES/ folder (REUSE) is included whole. Which of its texts concern the library's own code is as read from the files' headers, not stated by the project: LGPL-2.1-or-later (and AFL-2.0 for xdgmime, which is likely not compiled for Windows); the others appear to cover tests, documentation and build files.",
    "texts": [
     {
      "file": "glib/COPYING",
@@ -437,7 +437,7 @@
    "licence": "LGPL-2.0-or-later",
    "source": "https://github.com/frida/proxy-libintl/archive/0.5.tar.gz",
    "linked": "static into the DLLs that use gettext (glib and those above it); the recipe builds it with --default-library=static",
-   "note": "Statically linked LGPL code: for LGPL 2.x section 6, the object files or source needed to relink must be offered. The DLLs that contain it are glib's, themselves LGPL, so the source of those DLLs covers it.",
+   "note": "Statically linked LGPL code: it is linked into the DLLs that use gettext, glib's among them, which are themselves LGPL and whose sources are listed in this file.",
    "texts": [
     {
      "file": "proxy-libintl/COPYING",
@@ -590,7 +590,7 @@
    "licence": "Apache-2.0 WITH LLVM-exception",
    "source": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/llvm-project-23.1.5.src.tar.xz",
    "linked": "libc++.dll (libc++abi static inside it: LIBCXX_ENABLE_STATIC_ABI_LIBRARY), libunwind.dll; compiler-rt builtins static into every DLL and EXE",
-   "note": "Not listed in versions.json or the build's README table. MXE's llvm.mk builds compiler-rt's builtins and the runtimes libunwind, libcxxabi and libcxx for the target from this archive; libc++.dll's strings name llvm-project-23.1.5.src paths. The archive's checksum is the build recipe's. The LLVM exception means the runtime's licence terms do not attach to the programs linked with it; the licence text goes with libc++.dll and libunwind.dll, which are files of the bin folder. That the compiler-rt builtins are linked statically follows from llvm-mingw's default (--rtlib=compiler-rt); the binaries do not show it.",
+   "note": "Not listed in versions.json or the build's README table. MXE's llvm.mk builds compiler-rt's builtins and the runtimes libunwind, libcxxabi and libcxx for the target from this archive; libc++.dll's strings name llvm-project-23.1.5.src paths. The checksum is the build recipe's; the archive itself was not downloaded and checked. The LLVM exception means the runtime's licence terms do not attach to the programs linked with it; the licence text goes with libc++.dll and libunwind.dll, which are files of the bin folder. That the compiler-rt builtins are linked statically follows from llvm-mingw's default (--rtlib=compiler-rt); the binaries do not show it.",
    "texts": [
     {
      "file": "llvm/libcxx/LICENSE.TXT",
@@ -664,7 +664,7 @@
    "licence": "MIT OR Apache-2.0",
    "source": "https://static.rust-lang.org/dist/2026-11-05/rustc-nightly-src.tar.xz",
    "linked": "static into librsvg-2-2.dll (the recipe notes std is built from source with -Zbuild-std)",
-   "note": "Not listed in versions.json or the build's README table. The archive's checksum is the build recipe's, which equals the hash-sha256 of rustc-nightly-src.tar.xz in https://static.rust-lang.org/dist/2026-11-05/channel-rust-nightly.toml. The crates the standard library itself depends on (for Windows likely addr2line 0.27.1, gimli 0.34.0, object 0.39.1, adler2 2.0.1, miniz_oxide 0.9.1, cfg-if 1.0.4, hashbrown 0.17.1, foldhash 0.2.0, memchr 2.8.3 and rustc-demangle 0.1.28, by library/Cargo.lock at that commit), and the LLVM compiler-rt code in compiler_builtins, have no texts here.",
+   "note": "Not listed in versions.json or the build's README table. The checksum is the build recipe's, which equals the hash-sha256 of rustc-nightly-src.tar.xz in https://static.rust-lang.org/dist/2026-11-05/channel-rust-nightly.toml; the archive itself was not downloaded and checked. The crates the standard library itself depends on (for Windows likely addr2line 0.27.1, gimli 0.34.0, object 0.39.1, adler2 2.0.1, miniz_oxide 0.9.1, cfg-if 1.0.4, hashbrown 0.17.1, foldhash 0.2.0, memchr 2.8.3 and rustc-demangle 0.1.28, by library/Cargo.lock at that commit), and the LLVM compiler-rt code in compiler_builtins, have no texts here.",
    "texts": [
     {
      "file": "rust-std/COPYRIGHT",
@@ -2403,7 +2403,7 @@
      "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
     }
    ],
-   "note": "The crate ships no licence file, and its repository has none at that version; the text is the Mozilla Public License 2.0 as Mozilla publishes it, standing in for it. The crate's sources carry the MPL-2.0 notice."
+   "note": "The crate ships no licence file, and none was found in its repository at that version; the text is the Mozilla Public License 2.0 as Mozilla publishes it, standing in for it. The crate's sources carry the MPL-2.0 notice."
   },
   {
    "name": "serde",

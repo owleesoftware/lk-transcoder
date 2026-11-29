@@ -91,7 +91,7 @@
      "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
     }
    ],
-   "note": "Neither the crate nor its repository (servo/stylo at the commit the package records, 34d25f74) has a licence file; the text is the Mozilla Public License 2.0 as Mozilla publishes it, standing in for it. The crate's sources carry the MPL-2.0 notice, and its source is https://static.crates.io/crates/selectors/selectors-0.41.0.crate."
+   "note": "The crate ships no licence file, and none was found in its repository (servo/stylo at the commit the package records, 34d25f74); the text is the Mozilla Public License 2.0 as Mozilla publishes it, standing in for it. The crate's sources carry the MPL-2.0 notice, and its source is https://static.crates.io/crates/selectors/selectors-0.41.0.crate."
   }
  ],
  "npm_not_recorded_by_the_page_build": [

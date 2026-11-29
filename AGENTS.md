@@ -387,59 +387,57 @@ goes however the job ends. A job of a kind the app does not know is still
   libraries and their licences are listed in the build's repository (the
   table "libvips-web dependencies" of its `README.md` at the release's tag),
   and, with those it leaves out and their texts, in `third-party/libvips/`.
-- The installer carries `licences\` beside the app (the resource
-  `licences/` of `tauri.conf.json`, the tools being `tools/ffmpeg/` and
-  `tools/vips/`): `node scripts/licences.mjs` writes it into
-  `src-tauri/licences/` (ignored by git). It holds the app's `LICENSE` and
-  `LICENSE-EXCEPTION.md` (the additional permission, under the GPL's
-  section 7, to link Microsoft's Edge WebView2 Loader, which
-  `webview2-com-sys` links into the Windows app, whose source code Microsoft
-  does not publish and which is not part of Windows; Owlee Software Ltd
-  grants it as the copyright holder, and the README names it beside the
-  licence) and `THIRD-PARTY.md` (what is bundled, under which licence, and
-  where its source is), all three copied from the top of the repository so
-  that a build never installs a stale one; the tools' licence files; for
-  each build, `ffmpeg/` and
-  `libvips/`, `libraries/<name>/...` with the licence texts of every library
-  built into it (`libvips/libraries/crates/...` for the 127 crates inside
-  `librsvg-2-2.dll`) and a generated `LIBRARIES.txt` (each library's
-  version, licence, how it is linked, its source at that version, a note and
-  its texts; plain text, lines of at most 100 characters but an address);
-  the typefaces' licences (`typefaces/`); and a generated
-  `THIRD-PARTY-NOTICES.txt` (whose header names the copyright holder, the
-  licence, the exception, `THIRD-PARTY.md`, the builds' folders and
-  `typefaces/`) of every crate linked into the Windows app
-  (`cargo metadata --filter-platform x86_64-pc-windows-msvc`, normal
-  dependencies, no procedural macros), every npm package the page bundles
-  (the dependencies of `package.json` with theirs, and the packages of the
-  client build's modules, which the plugin in `vite.config.ts` writes to
-  `target/front-end-packages.json`) and the Rust standard library. It runs
-  in `beforeBuildCommand`, after `bun run build`, so `bun run tauri build`
-  and both workflows run it; it needs the tools fetched first. The same
-  input gives the same bytes (sorted, no dates). About 440 files and 6 MB;
-  the longest path, from the folder, is 92 characters.
+- The installer carries `licences\` beside the app (the resource `licences/`
+  of `tauri.conf.json`, the tools being `tools/ffmpeg/` and `tools/vips/`):
+  `node scripts/licences.mjs` writes it into `src-tauri/licences/` (ignored by
+  git). It holds the app's `LICENSE` and `LICENSE-EXCEPTION.md` (the
+  additional permission, under the GPL's section 7, to link Microsoft's Edge
+  WebView2 Loader, which `webview2-com-sys` links into the Windows app, whose
+  source code Microsoft does not publish and which is not part of Windows;
+  Owlee Software Ltd grants it as the copyright holder, and the README names
+  it beside the licence) and `THIRD-PARTY.md` (what is bundled, under which
+  licence, and where its source is), all three copied from the top of the
+  repository so that a build never installs a stale one; the tools' licence
+  files; for each build, `ffmpeg/` and `libvips/`, `libraries/<name>/...` with
+  the licence texts of every library built into it
+  (`libvips/libraries/crates/...` for the 127 crates inside `librsvg-2-2.dll`)
+  and a generated `LIBRARIES.txt` (each library's version, licence, how it is
+  linked, its source at that version, a note and its texts; plain text, lines
+  of at most 100 characters but an address); the typefaces' licences
+  (`typefaces/`); and a generated `THIRD-PARTY-NOTICES.txt` (whose header
+  names the copyright holder, the licence, the exception, `THIRD-PARTY.md`,
+  the builds' folders and `typefaces/`) of every crate linked into the Windows
+  app (`cargo metadata --filter-platform x86_64-pc-windows-msvc`, normal
+  dependencies, no procedural macros), every npm package the page bundles (the
+  dependencies of `package.json` with theirs, and the packages of the client
+  build's modules, which the plugin in `vite.config.ts` writes to
+  `target/front-end-packages.json`) and the Rust standard library. It runs in
+  `beforeBuildCommand`, after `bun run build`, so `bun run tauri build` and
+  both workflows run it; it needs the tools fetched first. The same input
+  gives the same bytes (sorted, no dates). About 440 files and 6 MB; the
+  longest path, from the folder, is 92 characters.
 - The libraries' lists and texts are kept in `third-party/`, byte for byte
   (`.gitattributes`: `-text`): `ffmpeg/libraries.json` and
   `libvips/libraries.json` (with `crates`), each `texts` entry naming its file
-  under `texts/`, where it was taken from and its SHA-256, and `app/extra.json`
-  with `app/texts/`: licence files in a crate's subfolders, the texts of
-  crates that ship none (with `webview2-com-sys`, Microsoft's `LICENSE.txt`
-  and `NOTICE.txt` of `Microsoft.Web.WebView2` 1.0.3800.47, whose
-  `WebView2LoaderStatic.lib` is, byte for byte, the crate's; a new `webview2-com-sys`
-  needs the SDK version its `update-bindings` names, checked the same way),
-  tailwindcss (its CSS is in the page; the plugin
+  under `texts/`, where it was taken from and its SHA-256, and
+  `app/extra.json` with `app/texts/`: licence files in a crate's subfolders,
+  the texts of crates that ship none (with `webview2-com-sys`, Microsoft's
+  `LICENSE.txt` and `NOTICE.txt` of `Microsoft.Web.WebView2` 1.0.3800.47,
+  whose `WebView2LoaderStatic.lib` is, byte for byte, the crate's; a new
+  `webview2-com-sys` needs the SDK version its `update-bindings` names,
+  checked the same way), tailwindcss (its CSS is in the page; the plugin
   records only JavaScript) and the Rust standard library of
-  `rust-toolchain.toml`. The `note`, `licence` and list fields are written
-  for the person who reads `LIBRARIES.txt`: impersonal, a fact or a plain
-  "not known"; a text, its `sha256` and its `from` are never edited. A test
-  checks that `LIBRARIES.txt` holds no working notes ("my reading", "HEAD
-  request" and the like) and that `THIRD-PARTY.md` states the credits
-  FreeType and the IJG (mozjpeg) ask for. A test checks every text against its SHA-256, and
-  the script checks them again as it copies. The script stops, naming it, at
-  a crate or npm package with no licence expression or no licence text from
-  any of these, at a library of a build with none, and at an entry of
-  `extra.json` for a crate or package the app does not have at that version,
-  or a standard library of another toolchain.
+  `rust-toolchain.toml`. The `note`, `licence` and list fields are written for
+  the person who reads `LIBRARIES.txt`: impersonal, a fact or a plain "not
+  known"; a text, its `sha256` and its `from` are never edited. A test checks
+  that `LIBRARIES.txt` holds no working notes ("my reading", "HEAD request"
+  and the like) and that `THIRD-PARTY.md` states the credits FreeType and the
+  IJG (mozjpeg) ask for. A test checks every text against its SHA-256, and the
+  script checks them again as it copies. The script stops, naming it, at a
+  crate or npm package with no licence expression or no licence text from any
+  of these, at a library of a build with none, and at an entry of `extra.json`
+  for a crate or package the app does not have at that version, or a standard
+  library of another toolchain.
 - `node scripts/fetch-tools.mjs` downloads each archive to a temporary
   directory and refuses it, naming it, when its SHA-256 is not the lock's;
   only when all match does it unpack the listed files (an entry with `..`,
@@ -456,18 +454,17 @@ goes however the job ends. A job of a kind the app does not know is still
   `hevc_nvenc`, `h264_qsv`, `hevc_qsv`, `h264_amf` and `hevc_amf`, and
   `ffprobe -version` and `vips --version` must answer. Its parsing is tested on a Mac
   (`scripts/check-tools.test.ts`); the real runs are the workflows'.
-- To move to a newer release of a tool: change its entry in
-  `tools.lock.json` (version, address, the SHA-256 worked out from the
-  downloaded file and compared with the publisher's own where there is one,
-  the paths inside the archive, listed with `unzip -l`), update
-  `THIRD-PARTY.md`, and change the build's list and texts in `third-party/`
-  with it: every library of the new build, its version, licence, how it is
-  linked, its source at that version and its texts with their SHA-256 (a
-  new Rust toolchain or a moved crate changes `app/extra.json` the same way;
-  the script refuses an entry left behind). Run
-  `node scripts/fetch-tools.mjs`, and open a pull
-  request: the `check` workflow runs `check-tools.mjs` and the tests against
-  the bundled libvips and FFmpeg on Windows.
+- To move to a newer release of a tool: change its entry in `tools.lock.json`
+  (version, address, the SHA-256 worked out from the downloaded file and
+  compared with the publisher's own where there is one, the paths inside the
+  archive, listed with `unzip -l`), update `THIRD-PARTY.md`, and change the
+  build's list and texts in `third-party/` with it: every library of the new
+  build, its version, licence, how it is linked, its source at that version
+  and its texts with their SHA-256 (a new Rust toolchain or a moved crate
+  changes `app/extra.json` the same way; the script refuses an entry left
+  behind). Run `node scripts/fetch-tools.mjs`, and open a pull request: the
+  `check` workflow runs `check-tools.mjs` and the tests against the bundled
+  libvips and FFmpeg on Windows.
 - The tools are run with no console window on Windows
   (`CREATE_NO_WINDOW` in `crates/engine/src/tools.rs`).
 
@@ -543,20 +540,19 @@ goes however the job ends. A job of a kind the app does not know is still
   it until a higher one is out.
 - The installer is not code-signed: Windows SmartScreen asks once
   ("Run anyway").
-- The installer's metadata (`bundle` in `tauri.conf.json`): `publisher`
-  "Owlee Software Ltd" (NSIS's manufacturer: the uninstall entry's
-  publisher and the registry key `Software\Owlee Software Ltd\Lightkeeper
-  Transcoder`, which keeps the install folder for the next installer),
-  `copyright` (the installer's branding text and its file's
-  `LegalCopyright`) and `license`. There is no `licenseFile`, so the
-  installer shows no licence page: that page's words ask the user to accept
-  the licence, which the GPL does not ask; the licence is installed in
-  `licences\` and Settings says where. The context compiled into the app
-  keeps neither `publisher` nor `copyright` (tauri-utils writes `None` for
-  them), so `builder_builds_its_context` reads the three from the file and
-  checks that `licenseFile` is absent. The
-  workspace's `Cargo.toml` (`authors`, inherited by both crates) and
-  `package.json` (`author`) name Owlee Software Ltd too.
+- The installer's metadata (`bundle` in `tauri.conf.json`): `publisher` "Owlee
+  Software Ltd" (NSIS's manufacturer: the uninstall entry's publisher and the
+  registry key `Software\Owlee Software Ltd\Lightkeeper Transcoder`, which
+  keeps the install folder for the next installer), `copyright` (the
+  installer's branding text and its file's `LegalCopyright`) and `license`.
+  There is no `licenseFile`, so the installer shows no licence page: that
+  page's words ask the user to accept the licence, which the GPL does not ask;
+  the licence is installed in `licences\` and Settings says where. The context
+  compiled into the app keeps neither `publisher` nor `copyright` (tauri-utils
+  writes `None` for them), so `builder_builds_its_context` reads the three
+  from the file and checks that `licenseFile` is absent. The workspace's
+  `Cargo.toml` (`authors`, inherited by both crates) and `package.json`
+  (`author`) name Owlee Software Ltd too.
 
 ## End-to-end test
 

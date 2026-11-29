@@ -156,7 +156,7 @@
    "licence": "curl AND ISC AND BSD-4-Clause-UC",
    "source": "https://github.com/curl/curl/tree/9637d6b8444ce4fdd8d58eb2cf7ec9a5770a82ac",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "Built by media-autobuild_suite with GnuTLS, nghttp2, brotli, libpsl and libidn2; the programs' strings agree (\"SSL certificate verified by GnuTLS\"). A commit of git master, not a release.",
+   "note": "media-autobuild_suite builds libcurl with GnuTLS (when --enable-gnutls), nghttp2, brotli, libpsl and libidn2, and the programs' strings agree (\"SSL certificate verified by GnuTLS\"); which revision of the suite the builder used is not published. A commit of git master, not a release.",
    "texts": [
     {
      "file": "curl/COPYING",
@@ -1082,7 +1082,7 @@
    "licence": "GPL-2.0-or-later",
    "source": "https://code.videolan.org/videolan/x264/-/tree/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build names no commit. x264's version.sh counts the commits of HEAD; the master commit with 3223 commits is 0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee (2025-09-10), the commit of the source address. x264 is also offered commercially; this build uses the GPL.",
+   "note": "The build names no commit: it gives x264's version only as its revision count, 3223 (x264's version.sh counts the commits of HEAD). The commit of the source address, 0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee (2025-09-10), was worked out from that count: it is the master commit with 3223 commits, and master's head on 2026-11-29. x264 is also offered commercially; this build uses the GPL.",
    "texts": [
     {
      "file": "x264/COPYING",
@@ -1176,7 +1176,7 @@
    "licence": "MIT",
    "source": "https://gitlab.freedesktop.org/pixman/pixman/-/tree/46655e15671e1ca62d699821d75a85d341d7229c",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "Built as cairo's meson subproject: cairo's subprojects/pixman.wrap at 07adef44b pins https://www.cairographics.org/releases/pixman-0.44.2.tar.gz by its SHA-256 (6349061c...), the archive of the source address.",
+   "note": "Built as cairo's meson subproject: cairo's subprojects/pixman.wrap at 07adef44b pins https://www.cairographics.org/releases/pixman-0.44.2.tar.gz by its SHA-256 (6349061c...), and the archive at the source address has that SHA-256.",
    "texts": [
     {
      "file": "pixman/COPYING",
@@ -1211,7 +1211,7 @@
    "licence": "ZPL-2.1 AND LicenseRef-MinGW-w64-public-domain AND MIT",
    "source": "https://github.com/mingw-w64/mingw-w64/tree/e3d18511f9759d455cae20c34703eea4a0723cf3",
    "linked": "static into ffmpeg.exe and ffprobe.exe",
-   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED: MSYS2 packages, release not known. The licence expression stands for the terms of COPYING.MinGW-w64-runtime.txt; the libvips build's list names the same texts LicenseRef-MinGW-w64-runtime.",
+   "note": "The build does not say which version of this library it contains; the source address and the licence texts are those of the version the address names, which may differ from the one built in. VERSION NOT PINNED: MSYS2 packages, release not known. The project gives no licence expression: the one here is read from COPYING.MinGW-w64-runtime.txt, and the libvips build's list names the same texts LicenseRef-MinGW-w64-runtime.",
    "texts": [
     {
      "file": "mingw-w64/COPYING",
