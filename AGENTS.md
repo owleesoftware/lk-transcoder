@@ -244,6 +244,12 @@ root: this repository is public and its build must never read a workspace's
 - `make_image` writes each encode to `work/next.<ext>` and renames the one it
   keeps to `work/out.<ext>`, so the quality search keeps its best file while it
   tries others; only `out.<ext>` is left.
+- `make_image` is bounded: a source of more than 300,000,000 pixels is
+  refused before it is decoded (a 69-byte PNG can claim 65535 by 65535),
+  each run of an image tool is killed after 10 minutes (`IMAGE_TOOL_LIMIT`,
+  a parameter of `tools::run`), the shrink makes at most 12 smaller tries,
+  each with the source's proportions (`fit`), and a result outside the
+  recipe's limits or larger than its source is an error, never sent.
 - libvips 8.18.7 reads a JPEG with an Ultra HDR gain map (as recent phones
   write) with `uhdrload`, ahead of `jpegload`. The app takes it as a JPEG.
   `keep=all` keeps the gain map, scaled, in a JPEG result, which `vipsheader`

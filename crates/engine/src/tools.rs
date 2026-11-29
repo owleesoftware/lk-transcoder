@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
@@ -62,12 +63,18 @@ pub struct Ran {
     pub stderr: String,
 }
 
+/// What a tool that ran past its limit ends with.
+const TOO_LONG: &str = "The tool took too long";
+
 /// Runs a program to its end with stdin closed. When cancel fires the child is killed
-/// and the answer is Err(JobError::Cancelled). On Windows the child gets no console window.
+/// and the answer is Err(JobError::Cancelled); when it runs longer than `limit`
+/// it is killed too, and the answer is `Encoder("The tool took too long")`. On
+/// Windows the child gets no console window.
 pub async fn run(
     program: &Path,
     args: &[OsString],
     cancel: &CancellationToken,
+    limit: Duration,
 ) -> Result<Ran, JobError> {
     let mut command = Command::new(program);
     command
@@ -108,6 +115,10 @@ pub async fn run(
             // `kill` waits for the child too, so no process is left.
             let _ = child.kill().await;
             Err(JobError::Cancelled)
+        }
+        () = tokio::time::sleep(limit) => {
+            let _ = child.kill().await;
+            Err(JobError::Encoder(TOO_LONG.to_owned()))
         }
     }
 }

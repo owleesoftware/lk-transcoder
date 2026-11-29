@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use engine::api::{ImageFormat, ImageSettings};
 use engine::error::JobError;
-use engine::image::{Made, make_image, read_facts};
+use engine::image::{IMAGE_TOOL_LIMIT, Made, make_image, read_facts};
 use engine::size::fit;
 use engine::tools::run;
 use support::{CAMERA, Pictures, header, pixel, profile_description};
@@ -453,7 +453,7 @@ async fn cancel_kills_the_tool() {
 #[tokio::test]
 async fn a_missing_tool_is_an_encoder_error() {
     let missing = Path::new("lk-no-such-tool");
-    match run(missing, &[], &CancellationToken::new()).await {
+    match run(missing, &[], &CancellationToken::new(), IMAGE_TOOL_LIMIT).await {
         Err(JobError::Encoder(detail)) => {
             assert!(detail.contains("lk-no-such-tool"), "{detail}");
         }
@@ -479,7 +479,12 @@ async fn run_keeps_a_bounded_part_of_large_output() {
     let args: Vec<OsString> = vec![flag.into(), script.into()];
     let ran = tokio::time::timeout(
         Duration::from_secs(20),
-        run(Path::new(shell), &args, &CancellationToken::new()),
+        run(
+            Path::new(shell),
+            &args,
+            &CancellationToken::new(),
+            IMAGE_TOOL_LIMIT,
+        ),
     )
     .await
     .expect("no deadlock")
@@ -489,4 +494,122 @@ async fn run_keeps_a_bounded_part_of_large_output() {
     assert!(ran.stderr.len() <= 1 << 20, "{}", ran.stderr.len());
     assert!(ran.stdout.starts_with('a'));
     assert!(ran.stderr.ends_with("the last line\n"), "the end is kept");
+}
+
+#[tokio::test]
+async fn a_picture_too_large_is_refused_before_it_is_decoded() {
+    let pics = Pictures::new();
+    let work = pics.subdir("work");
+    // 65535 by 65535: more than 300,000,000 pixels in 69 bytes.
+    let huge = pics.claims(65535, 65535);
+    let started = Instant::now();
+    let outcome = make(
+        &huge,
+        &settings(800, 800, 100_000, ImageFormat::Webp),
+        &work,
+    )
+    .await;
+    match outcome.result {
+        Err(JobError::Unsupported(detail)) => {
+            assert_eq!(detail, "The picture is too large (65535 by 65535)");
+        }
+        other => panic!("not refused: {other:?}"),
+    }
+    assert!(
+        outcome.progress.is_empty(),
+        "an encode ran: {:?}",
+        outcome.progress
+    );
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(
+        files_in(&work).is_empty(),
+        "left behind: {:?}",
+        files_in(&work)
+    );
+
+    // At the limit itself, 300,000,000 pixels, the picture is taken (and then
+    // fails to decode, its data being nothing).
+    let at_limit = pics.claims(20_000, 15_000);
+    let outcome = make(
+        &at_limit,
+        &settings(800, 800, 100_000, ImageFormat::Webp),
+        &work,
+    )
+    .await;
+    assert!(
+        !matches!(&outcome.result, Err(JobError::Unsupported(d)) if d.starts_with("The picture is too large")),
+        "{:?}",
+        outcome.result.err()
+    );
+}
+
+#[tokio::test]
+async fn the_shrink_stops_after_twelve_tries() {
+    let pics = Pictures::new();
+    let work = pics.subdir("work");
+    // Wide enough that twelve halvings leave more than a pixel, under a size
+    // nothing reaches.
+    let strip = pics.flat(16_000, 2);
+    let outcome = make(
+        &strip,
+        &settings(16_000, 16_000, 1, ImageFormat::Jpeg),
+        &work,
+    )
+    .await;
+    // Quality 90, quality 60, then twelve smaller tries: one progress value
+    // each, and no final 1.0.
+    assert_eq!(outcome.progress.len(), 14, "{:?}", outcome.progress);
+    match outcome.result {
+        Err(JobError::Encoder(detail)) => {
+            assert_eq!(detail, "Cannot fit 1 bytes after 12 smaller tries");
+        }
+        other => panic!("not an encoder error: {other:?}"),
+    }
+    assert!(
+        files_in(&work).is_empty(),
+        "left behind: {:?}",
+        files_in(&work)
+    );
+}
+
+#[tokio::test]
+async fn a_tool_that_takes_too_long_is_ended() {
+    // A tool that would sleep for 37 seconds; the limit is half a second.
+    let (program, args): (&str, Vec<OsString>) = if cfg!(windows) {
+        (
+            "powershell",
+            vec!["-Command".into(), "Start-Sleep -Seconds 37".into()],
+        )
+    } else {
+        ("sleep", vec!["37".into()])
+    };
+    let started = Instant::now();
+    let ran = tokio::time::timeout(
+        Duration::from_secs(20),
+        run(
+            Path::new(program),
+            &args,
+            &CancellationToken::new(),
+            Duration::from_millis(500),
+        ),
+    )
+    .await
+    .expect("the limit ends the tool");
+    match ran {
+        Err(JobError::Encoder(detail)) => assert_eq!(detail, "The tool took too long"),
+        other => panic!("{:?}", other.map(|r| r.ok)),
+    }
+    assert!(started.elapsed() >= Duration::from_millis(500));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    let needle = if cfg!(windows) {
+        "Start-Sleep -Seconds 37"
+    } else {
+        "sleep 37"
+    };
+    let left = support::children(&[needle]);
+    assert!(left.is_empty(), "still running: {left:?}");
 }

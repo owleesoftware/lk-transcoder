@@ -287,6 +287,30 @@ impl Pictures {
         out
     }
 
+    /// A PNG of 69 bytes whose header says it is `w` by `h` pixels: its data
+    /// is eight bytes of nothing, which `vipsheader` never reads.
+    pub fn claims(&self, w: u32, h: u32) -> PathBuf {
+        let chunk = |kind: &[u8], data: &[u8]| {
+            let mut typed = kind.to_vec();
+            typed.extend_from_slice(data);
+            let mut out = (data.len() as u32).to_be_bytes().to_vec();
+            out.extend_from_slice(&typed);
+            out.extend_from_slice(&crc32(&typed).to_be_bytes());
+            out
+        };
+        // Width, height, 8 bits, grey, then the default methods.
+        let mut ihdr = w.to_be_bytes().to_vec();
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 0, 0, 0, 0]);
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(chunk(b"IHDR", &ihdr));
+        png.extend(chunk(b"IDAT", &[0; 8]));
+        png.extend(chunk(b"IEND", &[]));
+        let path = self.name("png");
+        std::fs::write(&path, png).expect("written");
+        path
+    }
+
     /// A file of these bytes under this name.
     pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.dir.path().join(name);

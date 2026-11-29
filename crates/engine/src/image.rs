@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
@@ -17,6 +18,13 @@ const ACCEPTED: [&str; 5] = ["jpegload", "uhdrload", "pngload", "webpload", "tif
 /// The first quality tried, and the floor of the search.
 const TOP_QUALITY: u8 = 90;
 const FLOOR_QUALITY: u8 = 60;
+/// How long one run of an image tool may take.
+pub const IMAGE_TOOL_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// The most pixels (width times height) of a source the app decodes: a small
+/// file may claim 65535 by 65535, and every encode decodes it again.
+const MAX_PIXELS: u64 = 300_000_000;
+/// The most smaller tries of the shrink.
+const MAX_SHRINKS: u32 = 12;
 
 /// What `vipsheader` says of a file, as stored: orientation 1 when there is no tag.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,7 +132,7 @@ async fn field(
 ) -> Result<Option<String>, JobError> {
     let unreadable = || JobError::Unsupported(UNREADABLE.to_owned());
     let args = [OsString::from("-f"), OsString::from(name), vips_arg(file)];
-    let ran = run(&tools.vipsheader, &args, cancel).await?;
+    let ran = run(&tools.vipsheader, &args, cancel, IMAGE_TOOL_LIMIT).await?;
     if !ran.ok {
         let absent = format!("vips_image_get: field \"{name}\" not found");
         return if last_line(&ran.stderr) == absent {
@@ -173,13 +181,21 @@ pub async fn make_image(
     };
 
     let facts = read_facts(tools, &input, cancel).await?;
-    let (width, height) = facts.displayed();
-    let (width, height) = fit(width, height, settings.max_width, settings.max_height);
-    let (mut width, mut height) = if facts.turned() {
-        (height, width)
-    } else {
-        (width, height)
-    };
+    if u64::from(facts.width) * u64::from(facts.height) > MAX_PIXELS {
+        return Err(JobError::Unsupported(format!(
+            "The picture is too large ({} by {})",
+            facts.width, facts.height
+        )));
+    }
+    let source_sides = facts.displayed();
+    // As displayed; `encode` is given the sides as stored.
+    let mut sides = fit(
+        source_sides.0,
+        source_sides.1,
+        settings.max_width,
+        settings.max_height,
+    );
+    let stored = |(w, h): (u32, u32)| if facts.turned() { (h, w) } else { (w, h) };
 
     let mut encoder = Encoder {
         tools,
@@ -196,16 +212,16 @@ pub async fn make_image(
             .map_err(|e| JobError::Encoder(format!("Cannot keep the result: {e}")))
     };
 
-    if encoder.encode(TOP_QUALITY, width, height).await? <= max {
+    if encoder.encode(TOP_QUALITY, stored(sides)).await? <= max {
         keep()?;
     } else {
-        let mut size = encoder.encode(FLOOR_QUALITY, width, height).await?;
+        let mut size = encoder.encode(FLOOR_QUALITY, stored(sides)).await?;
         if size <= max {
             keep()?;
             let (mut low, mut high) = (FLOOR_QUALITY + 1, TOP_QUALITY - 1);
             while low <= high {
                 let quality = low + (high - low) / 2;
-                if encoder.encode(quality, width, height).await? <= max {
+                if encoder.encode(quality, stored(sides)).await? <= max {
                     keep()?;
                     low = quality + 1;
                 } else {
@@ -213,16 +229,22 @@ pub async fn make_image(
                 }
             }
         } else {
+            let mut shrinks = 0;
             loop {
-                if width == 1 && height == 1 {
+                if shrinks == MAX_SHRINKS {
+                    return Err(JobError::Encoder(format!(
+                        "Cannot fit {max} bytes after {MAX_SHRINKS} smaller tries"
+                    )));
+                }
+                if sides == (1, 1) {
                     return Err(JobError::Encoder(format!(
                         "Cannot fit {max} bytes, even at 1 pixel a side"
                     )));
                 }
                 let factor = ((max as f64 / size as f64).sqrt() * 0.95).clamp(0.5, 0.95);
-                width = ((f64::from(width) * factor).floor() as u32).max(1);
-                height = ((f64::from(height) * factor).floor() as u32).max(1);
-                size = encoder.encode(FLOOR_QUALITY, width, height).await?;
+                sides = smaller(source_sides, sides, factor);
+                shrinks += 1;
+                size = encoder.encode(FLOOR_QUALITY, stored(sides)).await?;
                 if size <= max {
                     keep()?;
                     break;
@@ -243,6 +265,12 @@ pub async fn make_image(
         .map_err(|e| JobError::Encoder(format!("Cannot read the result: {e}")))?
         .len();
     let (width, height) = made.displayed();
+    // It should never happen; checked, it is a promise of the code.
+    if !within((width, height), size, settings, source_sides) {
+        return Err(JobError::Encoder(
+            "The result is outside its limits".to_owned(),
+        ));
+    }
     progress(1.0);
     leftovers.0.retain(|p| p != &out);
     Ok(Made {
@@ -279,7 +307,7 @@ struct Encoder<'a> {
 
 impl Encoder<'_> {
     /// Writes `next` at this quality and size, and answers its size in bytes.
-    async fn encode(&mut self, quality: u8, width: u32, height: u32) -> Result<u64, JobError> {
+    async fn encode(&mut self, quality: u8, (width, height): (u32, u32)) -> Result<u64, JobError> {
         let options = match self.format {
             ImageFormat::Jpeg => {
                 format!("Q={quality},keep=all,optimize_coding,background=255 255 255")
@@ -300,7 +328,7 @@ impl Encoder<'_> {
             OsString::from("force"),
             OsString::from("--no-rotate"),
         ];
-        let ran = run(&self.tools.vips, &args, self.cancel).await?;
+        let ran = run(&self.tools.vips, &args, self.cancel, IMAGE_TOOL_LIMIT).await?;
         if !ran.ok {
             let line = last_line(&ran.stderr);
             return Err(JobError::Encoder(if line.is_empty() {
@@ -315,5 +343,70 @@ impl Encoder<'_> {
         self.count += 1;
         (self.progress)(1.0 - 0.5f32.powi(self.count));
         Ok(size)
+    }
+}
+
+/// The next smaller size of the shrink, as displayed: each side of `current`
+/// times `factor`, then the source's proportions inside that.
+fn smaller(source: (u32, u32), current: (u32, u32), factor: f64) -> (u32, u32) {
+    let side = |n: u32| ((f64::from(n) * factor).floor() as u32).max(1);
+    fit(source.0, source.1, side(current.0), side(current.1))
+}
+
+/// Whether a result, as displayed, is inside the recipe's limits and no larger
+/// than its source.
+fn within(made: (u32, u32), bytes: u64, settings: &ImageSettings, source: (u32, u32)) -> bool {
+    // `fit` takes a limit of 0 as 1.
+    made.0 <= settings.max_width.max(1)
+        && made.1 <= settings.max_height.max(1)
+        && made.0 <= source.0
+        && made.1 <= source.1
+        && bytes <= settings.max_bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(max_width: u32, max_height: u32, max_bytes: u64) -> ImageSettings {
+        ImageSettings {
+            max_width,
+            max_height,
+            max_bytes,
+            format: ImageFormat::Webp,
+        }
+    }
+
+    #[test]
+    fn the_shrink_keeps_the_proportions() {
+        // Each side floored on its own would give 1 by 500.
+        assert_eq!(smaller((3, 1000), (3, 1000), 0.5), (1, 333));
+        assert_eq!(smaller((3000, 2000), (1200, 800), 0.5), (600, 400));
+        assert_eq!(smaller((3000, 2000), (999, 666), 0.9), (898, 599));
+        // A side at 1 stays at 1, and the other still shrinks.
+        assert_eq!(smaller((1, 65535), (1, 65535), 0.5), (1, 32767));
+        assert_eq!(smaller((5, 5), (1, 1), 0.5), (1, 1));
+        for (w, h) in [(4000, 3000), (3000, 4000), (16_000, 2), (7, 9001)] {
+            let (mut cw, mut ch) = (w, h);
+            for _ in 0..12 {
+                (cw, ch) = smaller((w, h), (cw, ch), 0.7);
+                let drift = (f64::from(cw) * f64::from(h) / f64::from(w) - f64::from(ch)).abs();
+                assert!(drift <= 1.0 || cw == 1 || ch == 1, "{w}x{h} -> {cw}x{ch}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_result_outside_its_limits_is_seen() {
+        let limits = settings(800, 600, 100_000);
+        assert!(within((800, 533), 100_000, &limits, (3000, 2000)));
+        assert!(within((300, 200), 1, &limits, (300, 200)));
+        // Wider, taller or larger than the recipe allows.
+        assert!(!within((801, 533), 1_000, &limits, (3000, 2000)));
+        assert!(!within((800, 601), 1_000, &limits, (3000, 2000)));
+        assert!(!within((800, 533), 100_001, &limits, (3000, 2000)));
+        // Larger than its source, on either side.
+        assert!(!within((301, 200), 1_000, &limits, (300, 200)));
+        assert!(!within((300, 201), 1_000, &limits, (300, 200)));
     }
 }
