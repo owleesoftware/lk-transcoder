@@ -1,0 +1,410 @@
+mod support;
+
+use std::ffi::OsString;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use engine::api::{ImageFormat, ImageSettings};
+use engine::error::JobError;
+use engine::image::{Made, make_image, read_facts};
+use engine::size::fit;
+use engine::tools::{Tools, run};
+use support::{CAMERA, Pictures, header, pixel, profile_description};
+use tokio_util::sync::CancellationToken;
+
+const FORMATS: [ImageFormat; 3] = [ImageFormat::Jpeg, ImageFormat::Webp, ImageFormat::Avif];
+
+fn settings(max_width: u32, max_height: u32, max_bytes: u64, format: ImageFormat) -> ImageSettings {
+    ImageSettings {
+        max_width,
+        max_height,
+        max_bytes,
+        format,
+    }
+}
+
+/// What a run of `make_image` gave, with every progress value it reported.
+struct Outcome {
+    result: Result<Made, JobError>,
+    progress: Vec<f32>,
+}
+
+impl Outcome {
+    fn made(self) -> (Made, Vec<f32>) {
+        match self.result {
+            Ok(made) => (made, self.progress),
+            Err(e) => panic!("make_image failed: {e:?}"),
+        }
+    }
+
+    /// The encodes: every call before the final 1.0.
+    fn encodes(progress: &[f32]) -> usize {
+        progress.len() - 1
+    }
+}
+
+async fn make(source: &Path, settings: &ImageSettings, work: &Path) -> Outcome {
+    let seen = Mutex::new(Vec::new());
+    let progress = |p: f32| seen.lock().unwrap().push(p);
+    let result = make_image(
+        &Tools::on_path(),
+        source,
+        settings,
+        work,
+        &progress,
+        &CancellationToken::new(),
+    )
+    .await;
+    Outcome {
+        result,
+        progress: seen.into_inner().unwrap(),
+    }
+}
+
+fn files_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .expect("the work directory")
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn loader(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Jpeg => "jpegload",
+        ImageFormat::Webp => "webpload",
+        ImageFormat::Avif => "heifload",
+    }
+}
+
+fn content_type(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::Webp => "image/webp",
+        ImageFormat::Avif => "image/avif",
+    }
+}
+
+/// The result is in the format, its sizes are what `Made` says, and it is the
+/// only file left in `work`.
+fn check_made(made: &Made, format: ImageFormat, work: &Path) {
+    let fields = header(&made.path);
+    assert_eq!(fields["vips-loader"], loader(format));
+    if format == ImageFormat::Avif {
+        assert_eq!(fields["heif-compression"], "av1");
+    }
+    assert_eq!(made.content_type, content_type(format));
+    assert_eq!(made.size, std::fs::metadata(&made.path).unwrap().len());
+    assert_eq!(made.path.parent(), Some(work));
+    assert_eq!(
+        files_in(work),
+        vec![
+            made.path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        ]
+    );
+}
+
+fn progress_is_regular(progress: &[f32]) {
+    let n = Outcome::encodes(progress);
+    for (i, p) in progress[..n].iter().enumerate() {
+        let want = 1.0 - 0.5f32.powi(i as i32 + 1);
+        assert!((p - want).abs() < 1e-6, "progress {i}: {p} not {want}");
+    }
+    assert_eq!(progress[n], 1.0);
+}
+
+#[test]
+fn fit_table() {
+    assert_eq!(fit(4000, 3000, 2048, 2048), (2048, 1536));
+    assert_eq!(fit(3000, 4000, 2048, 2048), (1536, 2048));
+    assert_eq!(fit(800, 600, 2048, 2048), (800, 600));
+    assert_eq!(fit(4000, 3000, 1000, 100), (133, 100));
+    assert_eq!(fit(65535, 1, 100, 100), (100, 1));
+    assert_eq!(fit(1, 65535, 100, 100), (1, 100));
+    assert_eq!(fit(5, 5, 1, 1), (1, 1));
+}
+
+#[tokio::test]
+async fn image_fits_every_limit() {
+    let pics = Pictures::new();
+    let flat = pics.flat(3000, 2000);
+    let photo = pics.photo(3000, 2000);
+    let small = pics.photo(300, 200);
+
+    for format in FORMATS {
+        let work = pics.subdir(&format!("work-{format:?}"));
+
+        // It fits at once: one encode, at quality 90.
+        let (made, progress) = make(&flat, &settings(1200, 1200, 5_000_000, format), &work)
+            .await
+            .made();
+        check_made(&made, format, &work);
+        assert_eq!((made.width, made.height), (1200, 800), "{format:?} flat");
+        assert!(made.size <= 5_000_000);
+        assert_eq!(progress, vec![0.5, 1.0], "{format:?}: one encode");
+
+        // The quality search: two encodes, then at most five more.
+        let (made, progress) = make(&photo, &settings(1200, 1200, 400_000, format), &work)
+            .await
+            .made();
+        check_made(&made, format, &work);
+        assert_eq!((made.width, made.height), (1200, 800), "{format:?} photo");
+        assert!(made.size <= 400_000, "{format:?}: {} bytes", made.size);
+        assert!(Outcome::encodes(&progress) <= 7, "{format:?}: {progress:?}");
+        progress_is_regular(&progress);
+
+        // The shrink: smaller sides, the same proportions.
+        let (made, progress) = make(&photo, &settings(1200, 1200, 20_000, format), &work)
+            .await
+            .made();
+        check_made(&made, format, &work);
+        assert!(made.size <= 20_000, "{format:?}: {} bytes", made.size);
+        assert!(made.width < 1200 && made.height < 800, "{format:?} shrunk");
+        let proportional = made.width as f64 * 2000.0 / 3000.0;
+        assert!(
+            (proportional - made.height as f64).abs() <= 1.0,
+            "{format:?}: {} by {}",
+            made.width,
+            made.height
+        );
+        progress_is_regular(&progress);
+
+        // Never enlarged.
+        let (made, _) = make(&small, &settings(1200, 1200, 5_000_000, format), &work)
+            .await
+            .made();
+        check_made(&made, format, &work);
+        assert_eq!((made.width, made.height), (300, 200), "{format:?} small");
+    }
+}
+
+#[tokio::test]
+async fn image_that_cannot_fit() {
+    let pics = Pictures::new();
+    let photo = pics.photo(64, 64);
+    let work = pics.subdir("work");
+    let outcome = make(&photo, &settings(64, 64, 10, ImageFormat::Avif), &work).await;
+    match outcome.result {
+        Err(JobError::Encoder(detail)) => {
+            assert_eq!(detail, "Cannot fit 10 bytes, even at 1 pixel a side");
+        }
+        other => panic!("not an encoder error: {other:?}"),
+    }
+    assert!(
+        files_in(&work).is_empty(),
+        "left behind: {:?}",
+        files_in(&work)
+    );
+}
+
+#[tokio::test]
+async fn image_keeps_what_it_had() {
+    let pics = Pictures::new();
+    let source = pics.with_orientation(&pics.with_p3(&pics.photo(4000, 3000)), 6);
+    let before = header(&source);
+    assert_eq!(
+        (before["width"].as_str(), before["height"].as_str()),
+        ("4000", "3000")
+    );
+    assert_eq!(before["orientation"], "6");
+    assert!(before["exif-ifd0-Model"].starts_with(CAMERA));
+    let description = profile_description(&source);
+    assert!(
+        description.contains("P3"),
+        "the source's profile: {description}"
+    );
+
+    let work = pics.subdir("work");
+    let (made, _) = make(
+        &source,
+        &settings(1000, 1000, 5_000_000, ImageFormat::Jpeg),
+        &work,
+    )
+    .await
+    .made();
+    check_made(&made, ImageFormat::Jpeg, &work);
+    let after = header(&made.path);
+    assert_eq!(
+        (after["width"].as_str(), after["height"].as_str()),
+        ("1000", "750"),
+        "stored as the source was"
+    );
+    assert_eq!(after["orientation"], "6");
+    assert_eq!((made.width, made.height), (750, 1000), "as displayed");
+    assert_eq!(after["exif-ifd0-Model"], before["exif-ifd0-Model"]);
+    assert_eq!(profile_description(&made.path), description);
+}
+
+#[tokio::test]
+async fn odd_images() {
+    let pics = Pictures::new();
+    let work = pics.subdir("work");
+    let jpeg = settings(1000, 1000, 5_000_000, ImageFormat::Jpeg);
+    let webp = settings(1000, 1000, 5_000_000, ImageFormat::Webp);
+
+    // Transparency laid on white.
+    let alpha = pics.with_alpha(400, 300);
+    assert_eq!(pixel(&alpha, 0, 0)[3], 0.0, "the source is clear there");
+    let (made, _) = make(&alpha, &jpeg, &work).await.made();
+    check_made(&made, ImageFormat::Jpeg, &work);
+    assert_eq!(header(&made.path)["bands"], "3");
+    let white = pixel(&made.path, 0, 0);
+    assert!(white.iter().all(|v| *v >= 250.0), "not white: {white:?}");
+    std::fs::remove_file(&made.path).unwrap();
+
+    // CMYK and 16 bits: written, 8 bits.
+    let (made, _) = make(&pics.cmyk(400, 300), &webp, &work).await.made();
+    check_made(&made, ImageFormat::Webp, &work);
+    assert_eq!(header(&made.path)["format"], "uchar");
+    std::fs::remove_file(&made.path).unwrap();
+    let (made, _) = make(&pics.sixteen_bit(400, 300), &jpeg, &work).await.made();
+    check_made(&made, ImageFormat::Jpeg, &work);
+    assert_eq!(header(&made.path)["format"], "uchar");
+    std::fs::remove_file(&made.path).unwrap();
+
+    // An animation: its first frame.
+    let animated = pics.animated();
+    assert_eq!(header(&animated)["n-pages"], "3");
+    let (made, _) = make(&animated, &jpeg, &work).await.made();
+    check_made(&made, ImageFormat::Jpeg, &work);
+    let fields = header(&made.path);
+    assert_eq!((made.width, made.height), (64, 48));
+    assert_eq!(
+        (fields["width"].as_str(), fields["height"].as_str()),
+        ("64", "48")
+    );
+    assert!(!fields.contains_key("n-pages") || fields["n-pages"] == "1");
+
+    // Not images.
+    std::fs::remove_file(&made.path).unwrap();
+    for file in [
+        pics.file("empty.jpg", b""),
+        pics.file("p.jpg", b"not a picture, only words\n"),
+    ] {
+        match make(&file, &jpeg, &work).await.result {
+            Err(JobError::Unsupported(detail)) => {
+                assert_eq!(detail, "Not an image the app can read", "{file:?}");
+            }
+            other => panic!("{file:?}: {other:?}"),
+        }
+        assert!(files_in(&work).is_empty());
+    }
+    match make(&pics.gif(40, 30), &jpeg, &work).await.result {
+        Err(JobError::Unsupported(detail)) => {
+            assert_eq!(
+                detail,
+                "Not a JPEG, PNG, WebP, TIFF or AVIF image (gifload)"
+            );
+        }
+        other => panic!("a GIF: {other:?}"),
+    }
+    assert!(files_in(&work).is_empty());
+}
+
+#[tokio::test]
+async fn awkward_paths() {
+    let pics = Pictures::new();
+    let photo = pics.photo(300, 200);
+    let dir = pics.subdir("a dir, with [brackets] é");
+    let work = pics.subdir("work [1], é");
+    let jpeg = settings(100, 100, 5_000_000, ImageFormat::Jpeg);
+    for name in ["a [1].jpg", "b [2]", "-c.jpg", "d[Q=1]"] {
+        let source = dir.join(name);
+        std::fs::copy(&photo, &source).unwrap();
+        let (made, _) = make(&source, &jpeg, &work).await.made();
+        check_made(&made, ImageFormat::Jpeg, &work);
+        assert_eq!((made.width, made.height), (100, 66), "{name}");
+        assert!(source.exists(), "{name}: the original is left alone");
+        std::fs::remove_file(&made.path).unwrap();
+    }
+    let facts = read_facts(
+        &Tools::on_path(),
+        &dir.join("a [1].jpg"),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            facts.loader.as_str(),
+            facts.width,
+            facts.height,
+            facts.orientation
+        ),
+        ("jpegload", 300, 200, 1)
+    );
+}
+
+#[tokio::test]
+async fn cancel_kills_the_tool() {
+    let pics = Pictures::new();
+    let photo = pics.photo(6000, 4000);
+    let work = pics.subdir("work");
+    let cancel = CancellationToken::new();
+    let fire = cancel.clone();
+    let fired = std::sync::Arc::new(Mutex::new(None));
+    let at = fired.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        *at.lock().unwrap() = Some(Instant::now());
+        fire.cancel();
+    });
+    let result = make_image(
+        &Tools::on_path(),
+        &photo,
+        &settings(4000, 4000, 1_000, ImageFormat::Avif),
+        &work,
+        &|_| {},
+        &cancel,
+    )
+    .await;
+    let ended = Instant::now();
+    assert!(matches!(result, Err(JobError::Cancelled)), "{result:?}");
+    let fired = fired.lock().unwrap().expect("the cancel fired");
+    assert!(
+        ended - fired < Duration::from_secs(1),
+        "{:?}",
+        ended - fired
+    );
+    assert!(
+        files_in(&work).is_empty(),
+        "left behind: {:?}",
+        files_in(&work)
+    );
+}
+
+#[tokio::test]
+async fn a_missing_tool_is_an_encoder_error() {
+    let missing = Path::new("lk-no-such-tool");
+    match run(missing, &[], &CancellationToken::new()).await {
+        Err(JobError::Encoder(detail)) => {
+            assert!(detail.contains("lk-no-such-tool"), "{detail}");
+        }
+        other => panic!("{:?}", other.map(|r| r.ok)),
+    }
+}
+
+#[tokio::test]
+async fn run_keeps_a_bounded_part_of_large_output() {
+    // Five megabytes on each output: read while waiting, so the child never blocks.
+    let script = "head -c 5000000 /dev/zero | tr '\\0' a; head -c 5000000 /dev/zero | tr '\\0' b >&2; echo; echo 'the last line' >&2";
+    let args: Vec<OsString> = vec!["-c".into(), script.into()];
+    let ran = tokio::time::timeout(
+        Duration::from_secs(20),
+        run(Path::new("/bin/sh"), &args, &CancellationToken::new()),
+    )
+    .await
+    .expect("no deadlock")
+    .expect("ran");
+    assert!(ran.ok);
+    assert!(ran.stdout.len() <= 1 << 20, "{}", ran.stdout.len());
+    assert!(ran.stderr.len() <= 1 << 20, "{}", ran.stderr.len());
+    assert!(ran.stdout.starts_with('a'));
+    assert!(ran.stderr.ends_with("the last line\n"), "the end is kept");
+}

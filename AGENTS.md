@@ -30,9 +30,12 @@ All five before every commit:
 - `bun run test`
 
 They need Rust (the version in `rust-toolchain.toml`, installed by `rustup`)
-and bun on the path. Tests that run libvips will need `vips` and `vipsheader`
-on the path (`brew install vips` on a Mac). Every test runs on a Mac and none
-reaches the network.
+and bun on the path. The image tests run libvips: they need `vips` and
+`vipsheader` on the path (`brew install vips` on a Mac) and fail, never skip,
+without them. They make their own pictures; the one kept file is
+`crates/engine/tests/fixtures/animated.webp` (three frames of noise, made with
+`vips` and `img2webp`). Every test runs on a Mac and none reaches the
+network.
 
 ## Run
 
@@ -49,6 +52,17 @@ reaches the network.
   other. Do not move one to SvelteKit 3 or TypeScript 7 alone.
 - The icons in `src-tauri/icons/` are placeholders (a flat colour); the real
   icon is still to come.
+- libvips (8.18.7) reads options from square brackets at the end of a file
+  name, and splits them off twice, so a file whose name ends in `]` cannot be
+  named to `vips` or `vipsheader` at all (not even with `[]` added).
+  `make_image` hard-links such a source into `work` as `source` (a copy when
+  the link fails) and removes it at the end. A `[` elsewhere in a path is fine.
+- `make_image` writes each encode to `work/next.<ext>` and renames the one it
+  keeps to `work/out.<ext>`, so the quality search keeps its best file while it
+  tries others; only `out.<ext>` is left.
+- libvips 8.18.7 lists `uhdrload` for `.jpg` files, ahead of `jpegload`. A
+  JPEG it takes (one with an Ultra HDR gain map; not tried here) is not among
+  the accepted loaders, so it would be `unsupported_input`.
 
 ## Guardrails
 

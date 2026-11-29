@@ -3,6 +3,10 @@
 
 pub mod api;
 pub mod code;
+pub mod error;
+pub mod image;
+pub mod size;
+pub mod tools;
 
 /// The version of the app, the package version of this workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
