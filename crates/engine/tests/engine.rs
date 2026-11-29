@@ -1760,3 +1760,183 @@ async fn a_tool_that_vanishes_stops_the_asking() {
     }
     h.stop().await;
 }
+
+// `stop_if_idle`, with check-ins the test answers itself: each one sent
+// hands the test the sender of its answer, and the engine waits for it.
+
+type Reply = Result<CheckInAnswer, ApiError>;
+
+/// Check-ins held until the test answers them.
+struct Held {
+    out: tokio::sync::mpsc::UnboundedSender<tokio::sync::oneshot::Sender<Reply>>,
+}
+
+impl CheckInCall for Held {
+    fn check_in<'a>(&'a self, _body: &'a CheckIn) -> CheckInFuture<'a> {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let _ = self.out.send(reply);
+        Box::pin(async move {
+            answer
+                .await
+                .unwrap_or_else(|_| Err(ApiError::Unreachable("the test went".into())))
+        })
+    }
+}
+
+/// A job that runs until it is cancelled.
+struct UntilCancelled;
+
+impl JobCall for UntilCancelled {
+    fn run<'a>(
+        &'a self,
+        _ctx: &'a JobContext,
+        _job: &'a Job,
+        _progress: &'a Progress,
+        cancel: &'a CancellationToken,
+        _waits: &'a Waits,
+    ) -> JobFuture<'a> {
+        Box::pin(async move {
+            cancel.cancelled().await;
+            engine::job::Outcome::Cancelled
+        })
+    }
+}
+
+/// An engine whose check-ins the test answers, a minute apart once answered;
+/// answers it and the receiver of its check-ins.
+fn held_engine(
+    dir: &Path,
+    gpu: GpuSearch,
+) -> (
+    Handle,
+    tokio::sync::mpsc::UnboundedReceiver<tokio::sync::oneshot::Sender<Reply>>,
+) {
+    let (out, check_ins) = tokio::sync::mpsc::unbounded_channel();
+    let mut config = config_at("http://127.0.0.1:9/", dir);
+    config.check_in_every = Duration::from_secs(60);
+    let h = Engine::start_with(
+        config,
+        Arc::new(FakeHost::default()),
+        Tuning {
+            waits: waits(),
+            check_in: Some(Arc::new(Held { out })),
+            job: Some(Arc::new(UntilCancelled)),
+            gpu,
+        },
+    )
+    .expect("the engine starts");
+    (h, check_ins)
+}
+
+/// The next check-in sent, within a generous bound.
+async fn next_check_in(
+    check_ins: &mut tokio::sync::mpsc::UnboundedReceiver<tokio::sync::oneshot::Sender<Reply>>,
+) -> tokio::sync::oneshot::Sender<Reply> {
+    tokio::time::timeout(Duration::from_secs(10), check_ins.recv())
+        .await
+        .expect("a check-in within 10 seconds")
+        .expect("the engine runs")
+}
+
+fn nothing() -> Reply {
+    Ok(CheckInAnswer {
+        name: NAME.into(),
+        cancelled: false,
+        job: None,
+    })
+}
+
+/// `stop_if_idle` asked while a check-in is out: it waits for the answer
+/// (no check-in is sent meanwhile), then answers what `answer` brings.
+async fn stop_with_a_check_in_out(answer: Reply) -> (Handle, bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (h, mut check_ins) = held_engine(dir.path(), GpuSearch::Found(None));
+    let out = next_check_in(&mut check_ins).await;
+    let h = Arc::new(h);
+    let stopping = tokio::spawn({
+        let h = h.clone();
+        async move { h.stop_if_idle().await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!stopping.is_finished(), "it waits for the check-in out");
+    assert!(check_ins.try_recv().is_err(), "no check-in meanwhile");
+    let _ = out.send(answer);
+    let stopped = tokio::time::timeout(Duration::from_secs(10), stopping)
+        .await
+        .expect("stop_if_idle answers within 10 seconds")
+        .unwrap();
+    let h = Arc::into_inner(h).expect("the only handle");
+    (h, stopped)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_if_idle_with_nothing_out_ends_the_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let (h, mut check_ins) = held_engine(dir.path(), GpuSearch::Found(None));
+    let _ = next_check_in(&mut check_ins).await.send(nothing());
+    until(&h, Duration::from_secs(10), "online", |s| {
+        s.connection == Connection::Online
+    })
+    .await;
+    let stopped = tokio::time::timeout(Duration::from_secs(10), h.stop_if_idle())
+        .await
+        .expect("stop_if_idle answers");
+    assert!(stopped);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_if_idle_waits_for_a_check_in_that_brings_nothing() {
+    let (h, stopped) = stop_with_a_check_in_out(nothing()).await;
+    assert!(stopped);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_if_idle_with_a_job_arriving_leaves_the_job_running() {
+    let job = Ok(CheckInAnswer {
+        name: NAME.into(),
+        cancelled: false,
+        job: Some(a_job(1)),
+    });
+    let (h, stopped) = stop_with_a_check_in_out(job).await;
+    assert!(!stopped, "a job came: the loop goes on");
+    let s = until(&h, Duration::from_secs(10), "the job in hand", |s| {
+        s.job.is_some()
+    })
+    .await;
+    assert_eq!(s.job.unwrap().id, Uuid::from_u128(1));
+    // Asked again with the job in hand: no.
+    assert!(!h.stop_if_idle().await);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_if_idle_answers_when_the_check_in_out_is_refused_its_key() {
+    let (h, stopped) = stop_with_a_check_in_out(Err(ApiError::Unauthorized)).await;
+    assert!(stopped, "no job: the loop has ended");
+    assert_eq!(h.status().borrow().connection, Connection::Unauthorized);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_if_idle_answers_when_the_check_in_out_is_unreachable() {
+    let (h, stopped) =
+        stop_with_a_check_in_out(Err(ApiError::Unreachable("no answer".into()))).await;
+    assert!(stopped);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_if_idle_during_the_gpu_search_ends_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (h, mut check_ins) = held_engine(dir.path(), GpuSearch::Never);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(h.status().borrow().looking_for_gpu);
+    let stopped = tokio::time::timeout(Duration::from_secs(10), h.stop_if_idle())
+        .await
+        .expect("stop_if_idle answers during the search");
+    assert!(stopped);
+    assert!(check_ins.try_recv().is_err(), "no check-in was sent");
+    h.stop().await;
+}

@@ -447,7 +447,9 @@ impl Handle {
     /// A check-in that is out is waited for first, and none is sent
     /// meanwhile: when its answer brings a job, the job is started as usual
     /// and the loop goes on (`false`). Nothing is cancelled either way. Once
-    /// this answers `true`, `stop` ends nothing but the finished loop.
+    /// this answers `true`, `stop` ends nothing but the finished loop. A
+    /// check-in refused its key ends the loop too (`true`), its status left
+    /// `Unauthorized`.
     pub async fn stop_if_idle(&self) -> bool {
         let (reply, ended) = oneshot::channel();
         if self.commands.send(Command::StopIfIdle(reply)).is_err() {
@@ -455,6 +457,13 @@ impl Handle {
         }
         // A loop that ended without answering (refused its key) holds no job.
         ended.await.unwrap_or(true)
+    }
+
+    /// What `stop` does first, without waiting: the job in hand is cancelled
+    /// and the loop ends, and a `stop_if_idle` waiting answers. A quit asks
+    /// it before it waits for anything.
+    pub fn ask_to_stop(&self) {
+        self.shutdown.cancel();
     }
 
     /// Cancels the job in hand, which then reports nothing, and waits for the
@@ -744,6 +753,12 @@ impl Loop {
         drop(in_flight);
         self.end_job(&mut in_hand).await;
         self.publish(|s| s.connection = Connection::Unauthorized);
+        // A stop that waited for the check-in refused: no job is in hand
+        // now, so the loop ends, as a stop asked from here on would.
+        if let Some(reply) = idle_stop.take() {
+            let _ = reply.send(true);
+            return;
+        }
         loop {
             tokio::select! {
                 biased;

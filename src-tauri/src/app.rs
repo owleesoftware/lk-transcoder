@@ -43,6 +43,12 @@ use crate::store::CredentialStore;
 const CHECK_IN_EVERY: Duration = Duration::from_secs(5);
 /// How often folders of one's own that did not pass are looked at again.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// The last resort of a quit: how long it waits for the engine to stop and
+/// for whatever holds `lifecycle` to let go, before the app ends anyway.
+const QUIT_LIMIT: Duration = Duration::from_secs(10);
+
+/// The notice of Connect after the server refused the key.
+const UNAUTHORIZED: &str = "unauthorized";
 
 /// A future of the toolbox, boxed.
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -661,10 +667,28 @@ impl App {
 
     /// Stops the engine: the job in hand is cancelled and reports nothing. A
     /// download or a probe of the tools under way ends at once.
+    ///
+    /// Everything is cancelled before anything is waited for: the download
+    /// and the probe (`closing`), and the engine, whose loop then ends and
+    /// answers a `stop_if_idle` that a holder of `lifecycle` waits on. In the
+    /// ordinary case that holder lets go at once, and the engine is stopped
+    /// and awaited, and a download's part folder removed, well within the
+    /// bound.
     pub async fn quit(&self) {
         self.inner.closing.cancel();
-        let _turn = self.inner.lifecycle.lock().await;
-        self.inner.stop_engine().await;
+        if let Some(running) = self.inner.running().as_ref() {
+            running.handle.ask_to_stop();
+        }
+        let ordinary = async {
+            let _turn = self.inner.lifecycle.lock().await;
+            self.inner.stop_engine().await;
+        };
+        // The last resort, never the ordinary way out: a wait that would not
+        // end (a bug yet to be found) must not trap the window. After
+        // `QUIT_LIMIT` the quit returns and the app ends, the engine's lock
+        // and the tools' part folder left to the next start, which cleans
+        // both up.
+        let _ = tokio::time::timeout(QUIT_LIMIT, ordinary).await;
     }
 }
 
@@ -870,7 +894,12 @@ impl Inner {
                     self.show_connect(Some("data_dir"));
                 }
             }
-            Ok(None) => self.show_connect(None),
+            // A key refused while the tools were changed was forgotten then:
+            // Connect still says why.
+            Ok(None) => {
+                let refused = self.view.borrow().notice.as_deref() == Some(UNAUTHORIZED);
+                self.show_connect(refused.then_some(UNAUTHORIZED));
+            }
             // The entry is there but cannot be read: a new code replaces it.
             Err(_) => self.show_connect(Some("unreadable")),
         }
@@ -880,21 +909,26 @@ impl Inner {
     /// again; the gate says "checking" meanwhile. Only an engine with no job
     /// is stopped: a check-in that is out is waited for, and when it brings
     /// a job the engine goes on, nothing is cancelled, and this answers
-    /// `false`.
+    /// `false`. When that check-in (or an earlier one) was refused the key,
+    /// the key is forgotten and Connect says so, as `unauthorized` does.
     async fn leave_work(&self) -> bool {
         let Some(handle) = self.running().as_ref().map(|r| r.handle.clone()) else {
             return true;
         };
         let idle = handle.stop_if_idle().await;
+        let refused = handle.status().borrow().connection == Connection::Unauthorized;
         drop(handle);
         if !idle {
             return false;
         }
         self.stop_engine().await;
+        if refused {
+            let _ = self.store.clear();
+        }
         self.publish(|view| {
             view.screen = Screen::Connect;
             view.status = None;
-            view.notice = None;
+            view.notice = refused.then(|| UNAUTHORIZED.to_owned());
             view.tools.state = ToolsState::Checking;
         });
         true
@@ -1049,7 +1083,7 @@ impl Inner {
         // `forward` is the task running this: it ends when this returns.
         stop(running.handle).await;
         let _ = self.store.clear();
-        self.show_connect(Some("unauthorized"));
+        self.show_connect(Some(UNAUTHORIZED));
     }
 
     /// The tools of the engine `run` are gone and it has no job in hand: it

@@ -848,6 +848,9 @@ struct FakeToolbox {
     probed: AtomicUsize,
     /// The next probes that wait for their cancel.
     hangs: AtomicUsize,
+    /// Every probe from now on waits for ever, its cancel unheard: a holder
+    /// of `lifecycle` that never lets go.
+    stuck: AtomicBool,
     /// Whether the data folder's lock was held, as each fetch found it.
     locked: Mutex<Vec<bool>>,
     /// Each fetch's `fresh`.
@@ -868,6 +871,7 @@ impl FakeToolbox {
             probes: Mutex::new(Vec::new()),
             probed: AtomicUsize::new(0),
             hangs: AtomicUsize::new(0),
+            stuck: AtomicBool::new(false),
             locked: Mutex::new(Vec::new()),
             fresh: Mutex::new(Vec::new()),
             real,
@@ -930,7 +934,11 @@ impl Toolbox for FakeToolbox {
             .into_iter()
             .find(|(dir, _)| tools.ffmpeg.starts_with(dir) || tools.vips.starts_with(dir))
             .map_or(Ok(()), |(_, answer)| answer);
+        let stuck = self.stuck.load(Ordering::SeqCst);
         Box::pin(async move {
+            if stuck {
+                std::future::pending::<()>().await;
+            }
             if hangs {
                 cancel.cancelled().await;
                 return Err(Missing::DoesNotRun {
@@ -1681,4 +1689,100 @@ async fn a_change_of_folders_clears_a_failed_download() {
     assert_eq!(tools["state"], "ready");
     assert_eq!(tools["downloadFailed"], false);
     app.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_refused_while_the_tools_are_changed_goes_back_to_connect() {
+    for action in ["download", "folders"] {
+        let w = world().await;
+        w.store
+            .save(&Credentials {
+                server: Url::parse(&w.server.uri()).unwrap(),
+                key: KEY.into(),
+                account: ACCOUNT.into(),
+            })
+            .unwrap();
+        // The first check-in is held open by the server, and refuses the key.
+        w.check_ins(|_| {
+            ResponseTemplate::new(401)
+                .set_body_json(json!({ "error": "unauthorized" }))
+                .set_delay(Duration::from_millis(1500))
+        })
+        .await;
+        let toolbox = Arc::new(FakeToolbox::with(Ends::Fetched, true));
+        let app = w.gated(toolbox.clone());
+        app.start().await;
+        let out = tokio::time::timeout(Duration::from_secs(30), async {
+            while w.requests_to(CHECK_IN).await == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(out.is_ok(), "{action}: the check-in is out");
+
+        // The command arrives while the check-in is out, as a command of
+        // the window: a task of its own, never dropped.
+        let mine = w.dir.path().to_string_lossy().into_owned();
+        let command = tokio::spawn({
+            let app = app.clone();
+            async move {
+                match action {
+                    "download" => app.fetch_tools().await,
+                    _ => app.set_tools_dirs(Some(mine), None).await,
+                }
+            }
+        });
+        let answered = tokio::time::timeout(Duration::from_secs(20), command).await;
+        assert_eq!(
+            answered.expect("the command answers").unwrap(),
+            Ok(()),
+            "{action}"
+        );
+        let view = until(&app, "Connect, saying why", |v| {
+            v.screen == Screen::Connect && v.notice.as_deref() == Some("unauthorized")
+        })
+        .await;
+        assert!(view.status.is_none(), "{action}");
+        assert_eq!(state_of(&view), "ready", "{action}: the tools pass");
+        assert!(w.stored().is_none(), "{action}: the key is forgotten");
+        // The refused key is never sent again.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(w.requests_to(CHECK_IN).await, 1, "{action}");
+        tokio::time::timeout(Duration::from_secs(20), app.quit())
+            .await
+            .expect("quit returns");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quit_returns_while_something_never_lets_go() {
+    let w = world().await;
+    w.paired().await;
+    let toolbox = Arc::new(FakeToolbox::with(Ends::Fetched, true));
+    toolbox.stuck.store(true, Ordering::SeqCst);
+    let app = w.gated(toolbox.clone());
+    // The look of the start holds `lifecycle` for ever, deaf to its cancel.
+    let starting = tokio::spawn({
+        let app = app.clone();
+        async move { app.start().await }
+    });
+    let probed = tokio::time::timeout(Duration::from_secs(20), async {
+        while toolbox.probed.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(probed.is_ok(), "the look has begun");
+    let started = std::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(30), app.quit())
+        .await
+        .expect("quit returns, past its bound");
+    // The bound is the last resort: 10 seconds.
+    assert!(
+        started.elapsed() >= Duration::from_secs(9),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(!starting.is_finished(), "the holder never let go");
+    starting.abort();
 }
