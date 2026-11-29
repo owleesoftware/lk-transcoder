@@ -209,6 +209,7 @@ fn body_of(request: &Request) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn image_job_from_source_to_done() {
+    let _encodes = support::heavy().await;
     let w = world().await;
     let photo = w.pics.photo(1600, 1200);
     let the_job = w.original(&photo, webp(1_000_000)).await;
@@ -269,6 +270,7 @@ async fn image_job_from_source_to_done() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn video_job_from_source_to_done() {
+    let _encodes = support::heavy().await;
     let clips = clips::Clips::new();
 
     // H.264 inside 320 by 320 at quality 60: the 640 by 360 clip becomes 320 by 180.
@@ -451,6 +453,7 @@ async fn a_video_without_room_for_its_encode_is_no_space() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn job_failures_are_reported() {
+    let _encodes = support::heavy().await;
     let failed = |reason: &str, detail: &str| Outcome::Failed {
         reason: reason.into(),
         detail: detail.into(),
@@ -594,6 +597,7 @@ async fn away(w: &World, action: &str, statuses: &[u16]) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_server_away_then_back_ends_in_done() {
+    let _encodes = support::heavy().await;
     let w = world().await;
     away(&w, "source", &[503, 503, 429]).await;
     away(&w, "output", &[502, 408]).await;
@@ -622,6 +626,8 @@ async fn the_server_away_then_back_ends_in_done() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_done_whose_answer_was_lost_is_not_reported() {
+    // Its bound is the client's 300 milliseconds: no encode runs beside it.
+    let _encodes = support::alone().await;
     // The first `done` is answered after the client's limit; the second finds the job DONE.
     let w = world_with(1 << 40, Duration::from_millis(300)).await;
     Mock::given(method("POST"))
@@ -782,6 +788,7 @@ async fn a_refused_source_is_reported() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_that_cannot_be_read_fails_the_job() {
+    let _encodes = support::heavy().await;
     let unreadable = "The server's answer cannot be read";
     // `output`: asked once (each call would reserve an object), then reported.
     let w = world().await;

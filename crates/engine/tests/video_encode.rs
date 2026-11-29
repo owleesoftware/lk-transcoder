@@ -334,7 +334,6 @@ fn audio_packets(file: &Path) -> String {
     ])
 }
 
-/// The time of each video packet, in order of presentation.
 /// The time of each displayed frame of the first real video stream, from
 /// the first: the muxer moves a result's start to zero, so the times relative
 /// to the first frame are what is kept, not the absolute start. A packet an

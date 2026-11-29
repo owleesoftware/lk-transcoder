@@ -58,13 +58,23 @@ is kept, only the small probe answers under `crates/engine/tests/fixtures/`.
 The tests of one binary run at once, and on a Windows runner (four cores)
 one test's encodes ate another's time bound. So a test that encodes holds
 a lock of the binary for its whole length (`support::heavy` and
-`support::alone`, an async `RwLock`): every test of `tests/engine.rs` that
-encodes takes it `alone`, so those run one at a time, and so does each
-test whose assertion is a tool killed within a second (`cancel_kills_the_tool`,
-`cancel_kills_the_encode`, `find_gpu_on_a_machine_without_one`); the other
-tests that encode in `tests/image.rs`, `tests/video_encode.rs` and
-`tests/video_gpu.rs` take it `heavy`, beside one another but never beside
-those. Tests that run no encode take nothing.
+`support::alone`, an async `RwLock`), in five test files: every test of
+`tests/engine.rs` that encodes takes it `alone`, so those run one at a time,
+and so does each test whose assertion is a time bound of two seconds or
+less on a child process (`cancel_kills_the_tool` in `tests/image.rs`,
+`cancel_kills_the_encode` in `tests/video_encode.rs`,
+`find_gpu_on_a_machine_without_one` and `a_tool_that_goes_quiet_is_ended`
+in `tests/video_gpu.rs`, `a_done_whose_answer_was_lost_is_not_reported` in
+`tests/job.rs`, under a client limit of 300 milliseconds); the other tests
+that encode in `tests/image.rs`, `tests/job.rs`, `tests/video_encode.rs`
+and `tests/video_gpu.rs` take it `heavy`, beside one another but never
+beside those. The other files rely on being alone in their binary: each
+test file is a binary of its own, and `cargo test` runs one binary after
+another, so no lock is needed across them. `tests/video_probe.rs` makes
+clips in one test (`refusals_name_what_was_found`), which asserts no time;
+`tests/e2e.rs` is one ignored test that `scripts/e2e.sh` runs by itself;
+`tests/api.rs`, `cache.rs`, `download.rs` and `upload.rs` encode nothing.
+Tests that run no encode take nothing.
 
 ## The key and the app layer
 
@@ -76,8 +86,9 @@ those. Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: seven commands (`view`, `connect`, `set_paused`,
-  `clear_cache`, `disconnect`, `quit`, `keep_working`), the update's two
+  the thin layer: eight commands (`view`, `connect`, `set_paused`,
+  `set_force_software`, `clear_cache`, `disconnect`, `quit`,
+  `keep_working`), the update's two
   (`update_check`, `update_install`, from `src-tauri/src/update.rs`), the
   events `view` and `close-asked`, and the window's close. Each command has
   its own permission (`src-tauri/build.rs`); `capabilities/default.json`
@@ -160,8 +171,10 @@ goes however the job ends. A job of a kind the app does not know is still
   first rule broken, in this order:
   1. no answer, no format or no video stream: "Not a video the app can read";
   2. the container, named first: "Not an MP4 or MOV file (matroska,webm)"
-     (after it, a side outside 2 to 65535, no duration or a rotation that is
-     not a number is "Not a video the app can read" too);
+     (after it, a side outside 2 to 65535, no duration, a rotation that is
+     not a number, a video stream without a codec name or a pixel format,
+     and an audio stream without a codec name are "Not a video the app can
+     read" too, each where its rule is read);
   3. "2 video streams";
   4. "Video codec vp9";
   5. a turn that is not a quarter: "Rotation 45 degrees";
@@ -216,17 +229,18 @@ goes however the job ends. A job of a kind the app does not know is still
   time relative to the first frame, and the step between the video and the
   audio stays; the muxer moves the start to zero, so the absolute start time
   is not kept, and packets an edit list hides are not encoded (the tests
-  compare displayed frames, never packets). A colour tag given only as an
-  output option, on frames that carry none, is not written: the frame's own
-  tag wins; the decoded frames carry the source's tags, so the options
-  change nothing for a source that has them.
+  compare displayed frames, never packets). The four colour options are
+  the tags the probe read. When the stream's own colour tags disagree with
+  the container's (its `colr` box), the options make FFmpeg convert the
+  pixels, not only tag them. Such files are rare; this is recorded as
+  known, not fixed.
 - **The check of the result** (`check_result`), before anything is sent:
   an MP4 (not a MOV, told by its brand) with one video stream in the codec
   asked for, of the target size and the source's rotation, inside the
-  recipe's limits and no larger than the source, with audio when the source
-  had it, and lasting the source's video stream's own duration (else the
-  container's) within one second, or a tenth of it when that is less, never
-  under a tenth of a second. The plan said one second; it is tighter
+  recipe's limits and no larger than the source, lasting the source's video
+  stream's own duration (else the container's) within one second, or a
+  tenth of it when that is less, never under a tenth of a second, and with
+  audio when the source had it (checked in that order). The plan said one second; it is tighter
   because an encrypted MP4 probes as plain H.264 and encodes to half its
   length, which on a 2-second clip is within a second. An MP4 cut off after
   its index encodes with exit 0 to a shorter result too (ffprobe still
