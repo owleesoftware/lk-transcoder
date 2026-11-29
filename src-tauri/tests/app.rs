@@ -15,6 +15,7 @@ use engine::host::Host;
 use engine::settings::Limits;
 use engine::toolbox::{self, FetchError, Missing, Own, Pin};
 use engine::tools::Tools;
+use engine::video::{GpuFound, Skipped};
 use lk_transcoder_lib::app::{App, BoxFuture, Downloads, Screen, ToolSource, Toolbox, View};
 use lk_transcoder_lib::host::SystemHost;
 use lk_transcoder_lib::store::{CredentialStore, Keyring, Memory, StoreError};
@@ -674,6 +675,41 @@ async fn the_software_switch_is_kept() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(forced(&again.view().borrow()), Some(true));
     again.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_view_says_why_a_gpu_is_not_used() {
+    let w = world().await;
+    w.pairs().await;
+    w.check_ins(|_| answer(None)).await;
+    let app = App::new_with(
+        w.store.clone(),
+        Arc::new(PlentyOfSpace),
+        support::tools(),
+        w.dir.path().to_owned(),
+        "0.1.0".into(),
+        GpuSearch::Answered(GpuFound {
+            encoder: None,
+            skipped: vec![Skipped {
+                name: "NVENC".to_owned(),
+                reason: "The minimum required Nvidia driver for nvenc is 610.00 or newer"
+                    .to_owned(),
+            }],
+        }),
+    );
+    app.start().await;
+    assert_eq!(app.connect(&w.code()).await, Ok(()));
+    let view = until(&app, "the name", |v| {
+        v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
+    })
+    .await;
+    app.quit().await;
+    let shown: Value = serde_json::from_str(&json(&view)).unwrap();
+    assert_eq!(shown["status"]["gpu"], Value::Null);
+    assert_eq!(
+        shown["status"]["gpuSkipped"],
+        json!([{ "name": "NVENC", "reason": "The minimum required Nvidia driver for nvenc is 610.00 or newer" }])
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

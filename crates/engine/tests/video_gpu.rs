@@ -22,9 +22,11 @@ use engine::settings::{self, JobLimits, Limits, Settings};
 use engine::tools::Tools;
 use engine::tools::run_lines;
 use engine::video::{
-    Encoder, TRIAL_LIMIT, VideoFacts, encode_args, find_gpu, make_video, rate_factor, video_target,
+    Encoder, GpuFound, Skipped, TRIAL_LIMIT, VideoFacts, encode_args, find_gpu, make_video,
+    rate_factor, video_target,
 };
 use serde_json::{Value, json};
+use support::{Answer, stand_in_answering};
 use tokio_util::sync::CancellationToken;
 
 fn settings(codec: Codec, quality: u8) -> VideoSettings {
@@ -137,24 +139,39 @@ async fn find_gpu_on_a_machine_without_one() {
     let _encodes = support::alone().await;
     let _clips = Clips::new();
     let tools = clips::tools();
+    let data = tempfile::tempdir().expect("a data folder");
+    let search = |tools: Tools, cancel: CancellationToken| {
+        let data = data.path().to_owned();
+        async move { find_gpu(&tools, &data, &cancel, TRIAL_LIMIT).await }
+    };
     let started = Instant::now();
-    assert_eq!(find_gpu(&tools, &CancellationToken::new()).await, None);
+    let found = search(tools.clone(), CancellationToken::new()).await;
+    assert_eq!(found.encoder, None);
+    // Each kind tried says why it is not used, in the tool's own words.
+    let names: Vec<&str> = found.skipped.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["NVENC", "Quick Sync", "AMF"], "{found:?}");
+    assert!(
+        found.skipped.iter().all(|s| !s.reason.is_empty()),
+        "{found:?}"
+    );
     let took = started.elapsed();
     assert!(took < TRIAL_LIMIT * 3, "the search took {took:?}");
-    println!("find_gpu took {took:?}");
+    println!("find_gpu took {took:?}: {:?}", found.skipped);
 
     // A program that refuses the trial's arguments works no better.
     let refusing = Tools {
         ffmpeg: tools.ffprobe.clone(),
         ..tools.clone()
     };
-    assert_eq!(find_gpu(&refusing, &CancellationToken::new()).await, None);
+    let found = search(refusing, CancellationToken::new()).await;
+    assert_eq!(found.encoder, None);
+    assert_eq!(found.skipped.len(), 3, "{found:?}");
 
     // A cancel ends it at once, before a trial and during one.
     let cancel = CancellationToken::new();
     cancel.cancel();
     let started = Instant::now();
-    assert_eq!(find_gpu(&tools, &cancel).await, None);
+    assert_eq!(search(tools.clone(), cancel).await.encoder, None);
     assert!(started.elapsed() < Duration::from_millis(100));
     let cancel = CancellationToken::new();
     let firing = {
@@ -165,9 +182,181 @@ async fn find_gpu_on_a_machine_without_one() {
         })
     };
     let started = Instant::now();
-    assert_eq!(find_gpu(&tools, &cancel).await, None);
+    assert_eq!(search(tools.clone(), cancel).await.encoder, None);
     assert!(started.elapsed() < Duration::from_secs(1));
     firing.await.unwrap();
+}
+
+/// What FFmpeg 9.1 writes under `-v error` for NVENC's trial on an NVIDIA
+/// driver older than its headers ask (an RTX 4080 SUPER on driver 581.15).
+const NVENC_OLD_DRIVER: &str = "[h264_nvenc @ 000001dc250200c0] Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0
+[h264_nvenc @ 000001dc250200c0] The minimum required Nvidia driver for nvenc is 610.00 or newer
+[vost#0:0/h264_nvenc @ 000001dc2501ebc0] [enc:h264_nvenc @ 000001dc2520d800] Error while opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height.
+[vf#0:0 @ 000001dc2521e700] Error sending frames to consumers: Function not implemented
+[vf#0:0 @ 000001dc2521e700] Task finished with error: Function not implemented
+[out#0/mp4 @ 000001dc255928c0] Nothing was written into output file, because at least one of its streams received no packets.
+";
+
+/// What it writes for Quick Sync's trial on a PC without an Intel GPU.
+const QSV_NO_INTEL: &str = "[h264_qsv @ 0x7fa1c8f04a80] Error creating a MFX session: -9.
+[h264_qsv @ 0x7fa1c8f04a80] The current mfx implementation is not supported, try next mfx implementation.
+[h264_qsv @ 0x7fa1c8f04a80] Error creating a MFX session: -9.
+[vost#0:0/h264_qsv @ 0x7fa1c8f04600] [enc:h264_qsv @ 0x7fa1c8f05000] Error while opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height.
+";
+
+const NVENC_REASON: &str = "Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0 The minimum required Nvidia driver for nvenc is 610.00 or newer";
+
+fn answer<'a>(word: &'a str, stderr: &'a str, code: i32) -> Answer<'a> {
+    Answer {
+        word,
+        stderr,
+        code,
+        wait_secs: 0,
+    }
+}
+
+/// The search with a stand-in FFmpeg that answers each trial by its encoder.
+async fn search_with(answers: &[Answer<'_>], limit: Duration) -> (GpuFound, tempfile::TempDir) {
+    let data = tempfile::tempdir().expect("a data folder");
+    let ffmpeg = data
+        .path()
+        .join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+    stand_in_answering(&ffmpeg, answers);
+    let tools = Tools {
+        ffmpeg,
+        ..Tools::on_path()
+    };
+    let found = find_gpu(&tools, data.path(), &CancellationToken::new(), limit).await;
+    (found, data)
+}
+
+fn skipped(name: &str, reason: &str) -> Skipped {
+    Skipped {
+        name: name.to_owned(),
+        reason: reason.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn find_gpu_says_why_each_kind_before_the_one_taken_is_not_used() {
+    let _tools = support::heavy().await;
+    let (found, _data) = search_with(
+        &[
+            answer("h264_nvenc", NVENC_OLD_DRIVER, 1),
+            answer("h264_qsv", QSV_NO_INTEL, 1),
+            answer("h264_amf", "", 0),
+        ],
+        TRIAL_LIMIT,
+    )
+    .await;
+    assert_eq!(found.encoder, Some(Encoder::Amf));
+    assert_eq!(
+        found.skipped,
+        [
+            skipped("NVENC", NVENC_REASON),
+            skipped("Quick Sync", "Error creating a MFX session: -9."),
+        ]
+    );
+
+    // The first kind passes: nothing failed before it, and no other is tried.
+    let (found, _data) = search_with(
+        &[
+            answer("h264_nvenc", "", 0),
+            answer("h264_qsv", QSV_NO_INTEL, 1),
+            answer("h264_amf", QSV_NO_INTEL, 1),
+        ],
+        TRIAL_LIMIT,
+    )
+    .await;
+    assert_eq!(found.encoder, Some(Encoder::Nvenc));
+    assert_eq!(found.skipped, []);
+
+    // All fail: none found, three reasons.
+    let (found, _data) = search_with(
+        &[
+            answer("h264_nvenc", NVENC_OLD_DRIVER, 1),
+            answer("h264_qsv", QSV_NO_INTEL, 1),
+            answer(
+                "h264_amf",
+                "[h264_amf @ 0x6000] DLL amfrt64.dll failed to open\n[vost#0:0/h264_amf @ 0x6001] Error while opening encoder\n",
+                1,
+            ),
+        ],
+        TRIAL_LIMIT,
+    )
+    .await;
+    assert_eq!(found.encoder, None);
+    assert_eq!(
+        found.skipped,
+        [
+            skipped("NVENC", NVENC_REASON),
+            skipped("Quick Sync", "Error creating a MFX session: -9."),
+            skipped("AMF", "DLL amfrt64.dll failed to open"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_trial_ended_by_its_limit_says_so() {
+    let _tools = support::heavy().await;
+    let started = Instant::now();
+    let (found, _data) = search_with(
+        &[
+            Answer {
+                word: "h264_nvenc",
+                stderr: "",
+                code: 0,
+                wait_secs: 60,
+            },
+            answer("h264_qsv", "", 0),
+        ],
+        // Short beside the stand-in's minute, and long enough that a freshly
+        // built program on a loaded machine starts and ends within it.
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(
+        started.elapsed() < Duration::from_secs(40),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(found.encoder, Some(Encoder::Qsv));
+    assert_eq!(
+        found.skipped,
+        [skipped("NVENC", "The trial did not finish in 20 seconds")]
+    );
+}
+
+#[tokio::test]
+async fn a_reason_is_cut_and_never_names_the_data_folder() {
+    let _tools = support::heavy().await;
+    let long = format!("[h264_nvenc @ 0x1] {}\n", "x".repeat(2_000));
+    let data = tempfile::tempdir().expect("a data folder");
+    let library = data.path().join("tools").join("nvcuda.dll");
+    let naming = format!("[h264_qsv @ 0x2] Cannot load {}\n", library.display());
+    let ffmpeg = data
+        .path()
+        .join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+    stand_in_answering(
+        &ffmpeg,
+        &[
+            answer("h264_nvenc", &long, 1),
+            answer("h264_qsv", &naming, 1),
+            answer("h264_amf", "", 0),
+        ],
+    );
+    let tools = Tools {
+        ffmpeg,
+        ..Tools::on_path()
+    };
+    let found = find_gpu(&tools, data.path(), &CancellationToken::new(), TRIAL_LIMIT).await;
+    assert_eq!(found.encoder, Some(Encoder::Amf));
+    assert_eq!(found.skipped[0].reason, "x".repeat(300));
+    let sep = std::path::MAIN_SEPARATOR;
+    assert_eq!(
+        found.skipped[1].reason,
+        format!("Cannot load <data folder>{sep}tools{sep}nvcuda.dll")
+    );
 }
 
 /// What a run of `make_video` gave, with every progress value it reported.

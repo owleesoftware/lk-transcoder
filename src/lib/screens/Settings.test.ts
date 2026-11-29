@@ -20,6 +20,7 @@ const status: Status = {
 	gpu: null,
 	lookingForGpu: false,
 	gpuGivenUp: false,
+	gpuSkipped: [],
 	forceSoftware: false,
 	limits: {},
 	toolsMissing: false
@@ -121,6 +122,65 @@ describe('settings_screen_words', () => {
 		expect(body).toContain('QSV found on this PC');
 		expect(body).not.toContain('failed');
 		expect(body).not.toContain('times in a row');
+	});
+
+	const NVENC_REASON =
+		'Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0 The minimum required Nvidia driver for nvenc is 610.00 or newer';
+	const SKIPPED = [
+		{ name: 'NVENC', reason: NVENC_REASON },
+		{ name: 'Quick Sync', reason: 'Error creating a MFX session: -9.' }
+	];
+
+	/** Each line under the encoder line that says why a kind is not used, whole. */
+	function skippedLines(body: string): string[] {
+		return [...body.matchAll(/<p[^>]*>[^<]* is not used: [^<]*<\/p>/g)].map((m) => m[0]);
+	}
+
+	test('why each GPU encoder before the one found is not used, under the encoder line', () => {
+		const body = page(appWith(fake(true).backend, { ...status, gpu: 'AMF', gpuSkipped: SKIPPED }));
+		const lines = skippedLines(body);
+		expect(lines).toHaveLength(2);
+		expect(lines[0]).toContain(`NVENC is not used: ${NVENC_REASON}`);
+		expect(lines[1]).toContain('Quick Sync is not used: Error creating a MFX session: -9.');
+		for (const line of lines) {
+			// Quieter than the encoder line, and wrapped at any width.
+			expect(line).toContain('text-muted');
+			expect(line).toContain('[overflow-wrap:anywhere]');
+		}
+		const found = body.indexOf('AMF found on this PC');
+		expect(found).toBeGreaterThan(-1);
+		expect(body.indexOf('NVENC is not used')).toBeGreaterThan(found);
+		expect(body.indexOf('Quick Sync is not used')).toBeGreaterThan(body.indexOf('NVENC is not used'));
+		expect(body.indexOf('Quick Sync is not used')).toBeLessThan(body.indexOf('role="switch"'));
+	});
+
+	test('no GPU encoder found: the line stays and the reasons follow it', () => {
+		const body = page(
+			appWith(fake(true).backend, {
+				...status,
+				gpuSkipped: [...SKIPPED, { name: 'AMF', reason: 'DLL amfrt64.dll failed to open' }]
+			})
+		);
+		const none = body.indexOf('No GPU encoder found. Videos are encoded in software.');
+		expect(none).toBeGreaterThan(-1);
+		const lines = skippedLines(body);
+		expect(lines).toHaveLength(3);
+		expect(lines[2]).toContain('AMF is not used: DLL amfrt64.dll failed to open');
+		expect(body.indexOf('NVENC is not used')).toBeGreaterThan(none);
+	});
+
+	test('no line when nothing failed before the choice', () => {
+		const body = page(appWith(fake(true).backend, { ...status, gpu: 'NVENC' }));
+		expect(body).not.toContain('is not used');
+	});
+
+	test('the reasons stay with the switch on', () => {
+		const body = page(
+			appWith(fake(true).backend, { ...status, gpu: 'AMF', gpuSkipped: SKIPPED, forceSoftware: true })
+		);
+		expect(theSwitch(body)).toContain('aria-checked="true"');
+		expect(skippedLines(body)).toHaveLength(2);
+		expect(body).toContain(`NVENC is not used: ${NVENC_REASON}`);
 	});
 
 	test('the switch is named and says its state', () => {

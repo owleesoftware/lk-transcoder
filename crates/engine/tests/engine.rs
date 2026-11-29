@@ -16,7 +16,7 @@ use engine::engine::{
 use engine::host::Host;
 use engine::job::{JobContext, Progress, Stage, Waits};
 use engine::settings::{Limits, Settings};
-use engine::video::Encoder;
+use engine::video::{Encoder, GpuFound, Skipped};
 use serde_json::{Value, json};
 use support::Pictures;
 use tokio_util::sync::CancellationToken;
@@ -1368,6 +1368,7 @@ async fn status_says_the_gpu() {
     assert_eq!(shown["gpu"], "NVENC");
     assert_eq!(shown["lookingForGpu"], false);
     assert_eq!(shown["forceSoftware"], true);
+    assert_eq!(shown["gpuSkipped"], json!([]));
 
     h.set_force_software(false);
     let s = until(&h, Duration::from_secs(5), "the switch off", |s| {
@@ -1394,6 +1395,59 @@ async fn status_says_the_gpu() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn status_says_why_a_gpu_is_not_used() {
+    let w = world().await;
+    w.check_ins(|_, _| answer(None, false)).await;
+    // The switch on changes nothing of it: it is about the PC.
+    engine::settings::save(
+        w.dir.path(),
+        &Settings {
+            force_software: true,
+            ..Settings::default()
+        },
+    )
+    .unwrap();
+    let skipped = vec![
+        Skipped {
+            name: "NVENC".to_owned(),
+            reason: "The minimum required Nvidia driver for nvenc is 610.00 or newer".to_owned(),
+        },
+        Skipped {
+            name: "Quick Sync".to_owned(),
+            reason: "Error creating a MFX session: -9.".to_owned(),
+        },
+    ];
+    let h = Engine::start_with(
+        w.config(),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            gpu: GpuSearch::Answered(GpuFound {
+                encoder: Some(Encoder::Amf),
+                skipped: skipped.clone(),
+            }),
+            ..Tuning::default()
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "online", |s| {
+        s.connection == Connection::Online
+    })
+    .await;
+    h.stop().await;
+    assert_eq!(s.gpu.as_deref(), Some("AMF"));
+    assert_eq!(s.gpu_skipped, skipped);
+    let shown = serde_json::to_value(&s).unwrap();
+    assert_eq!(
+        shown["gpuSkipped"],
+        json!([
+            { "name": "NVENC", "reason": "The minimum required Nvidia driver for nvenc is 610.00 or newer" },
+            { "name": "Quick Sync", "reason": "Error creating a MFX session: -9." },
+        ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn stop_ends_the_gpu_search() {
     let w = world().await;
     w.check_ins(|_, _| answer(None, false)).await;
@@ -1416,6 +1470,7 @@ async fn stop_ends_the_gpu_search() {
     assert_eq!(s.connection, Connection::Connecting);
     assert_eq!(s.gpu, None);
     assert!(s.looking_for_gpu);
+    assert!(s.gpu_skipped.is_empty());
     assert!(w.check_in_bodies().await.is_empty());
     // A command is still served meanwhile.
     assert_eq!(

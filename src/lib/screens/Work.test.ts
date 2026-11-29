@@ -31,6 +31,7 @@ const status: Status = {
 	gpu: 'NVENC',
 	lookingForGpu: false,
 	gpuGivenUp: false,
+	gpuSkipped: [],
 	forceSoftware: false,
 	limits: {},
 	toolsMissing: false

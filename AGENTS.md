@@ -366,6 +366,34 @@ goes however the job ends. A job of a kind the app does not know is still
   -qp_i <n> -qp_p <n>`, plus `-qp_b <n>` for H.264 only (FFmpeg 9.1's
   `hevc_amf` has no `qp_b`), with `nv12`. A full-range source (`yuvj420p`)
   is always encoded in software, which keeps its range.
+- **Why a GPU encoder is not used.** For each kind tried and not taken
+  because its trial failed, `find_gpu` keeps a reason (`GpuFound::skipped`):
+  the trial's error output under `-v error` with FFmpeg's `[name @ address] `
+  prefixes taken off, its first line and after it any line that names a
+  "minimum required" driver, joined by a space, cut to 300 characters, the
+  data folder's path taken out as in a failure's detail; a trial ended by its
+  limit says "The trial did not finish in 20 seconds". Kinds after the one
+  taken are not tried and have no reason. The status (and so the view)
+  carries them as `gpuSkipped`, a list of `{ name, reason }` in the order
+  tried (`name` is "NVENC", "Quick Sync" or "AMF"), empty when nothing failed
+  before the choice and while the search runs; the switch "Always encode in
+  software" changes nothing of it (it is about the PC). Settings shows one
+  line for each under the encoder line, "<name> is not used: <reason>", in
+  the muted style, wrapped; "No GPU encoder found. Videos are encoded in
+  software." stays when none works, and the reasons follow it. The reason is
+  the tool's own English, shown as it is.
+- **Found on real hardware** (2026-11-29, a PC with an NVIDIA RTX 4080 SUPER
+  on driver 581.15 and an AMD Radeon integrated GPU, v0.1.0): the pinned
+  FFmpeg 9.1 build is compiled against NVENC API 13.1 and needs NVIDIA
+  driver 610.00 or newer for NVENC ("Driver does not support the required
+  nvenc API version. Required: 13.1 Found: 13.0"); on an older driver every
+  NVENC run fails, and v0.1.0 passed over it without a word and took AMF.
+  AMF's rows were proven on the Radeon integrated GPU that day, for H.264
+  and HEVC, with the app's exact arguments (every result passed
+  `check_result`); NVENC's and Quick Sync's are still proven only as lists.
+  AMF at a fixed QP makes files 1.7 to 4.7 times the size of the software
+  encode at the same number (some larger than their source); recorded, not
+  changed here, nor the order of the encoders.
 - **A failed encode.** FFmpeg 9.1's last line of a failed encode is always
   "Conversion failed!", so the detail is the tool's first error line (cut to
   200 characters), at `-v error` the cause: x265 refusing a 2 by 2 HEVC
@@ -453,7 +481,10 @@ goes however the job ends. A job of a kind the app does not know is still
 - The GPU arguments were checked against FFmpeg's source and as lists in the
   tests; no machine of the tests has such a GPU (the Mac's FFmpeg has none
   of the three encoders, the Windows runner's has them and no hardware), so
-  only a PC with such a GPU proves them.
+  only a PC with such a GPU proves them (AMF's were, above). The tests of
+  the reasons run a stand-in FFmpeg of their own (`stand_in_answering` in
+  `crates/engine/tests/support/mod.rs`, built with `rustc`), which answers
+  each trial by its encoder.
 
 ## The tools
 

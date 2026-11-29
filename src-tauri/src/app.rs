@@ -1077,7 +1077,7 @@ impl Inner {
             },
             self.host.clone(),
             Tuning {
-                gpu: self.gpu_search,
+                gpu: self.gpu_search.clone(),
                 ..Tuning::default()
             },
         )?;

@@ -61,6 +61,12 @@ export function parseLimit(typed: string): number | null | undefined {
 	return n >= 1 && n <= MAX_LIMIT ? n : undefined;
 }
 
+/** A GPU encoder whose trial failed: `name` is `NVENC`, `Quick Sync` or `AMF`; `reason` the tool's own words. */
+export interface GpuSkipped {
+	name: string;
+	reason: string;
+}
+
 /** The engine's status, as it sends it. */
 export interface Status {
 	name: string | null;
@@ -78,6 +84,8 @@ export interface Status {
 	lookingForGpu: boolean;
 	/** The GPU failed `limits.gpuFailures` encodes in a row: videos are made in software until the app starts again. */
 	gpuGivenUp: boolean;
+	/** Each GPU encoder tried before the one found (all three when none works) and why it is not used, in the order tried; empty while it is looked for. */
+	gpuSkipped: GpuSkipped[];
 	/** The switch "Always encode in software". */
 	forceSoftware: boolean;
 	/** The limits of the device; one that is absent is no limit. */

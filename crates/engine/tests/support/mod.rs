@@ -101,15 +101,46 @@ pub fn stand_in(dir: &Path, name: &str, says: &str) -> PathBuf {
 /// It is built with `rustc`, which every machine that builds the tests has,
 /// so it is a real program on each system and no shell is involved.
 pub fn stand_in_at(program: &Path, stdout: &str, stderr: &str, code: i32) {
-    let source = tempfile::tempdir().expect("a temporary directory");
-    let main = source.path().join("main.rs");
-    std::fs::write(
-        &main,
-        format!(
+    build_stand_in(
+        program,
+        &format!(
             "fn main() {{\n    print!(\"{{}}\", {stdout:?});\n    eprint!(\"{{}}\", {stderr:?});\n    std::process::exit({code});\n}}\n"
         ),
-    )
-    .expect("written");
+    );
+}
+
+/// What a stand-in of `stand_in_answering` does when one of its arguments
+/// is `word`: waits `wait_secs` seconds, prints `stderr` on its error output
+/// and ends with `code`.
+pub struct Answer<'a> {
+    pub word: &'a str,
+    pub stderr: &'a str,
+    pub code: i32,
+    pub wait_secs: u64,
+}
+
+/// A program of the test's own at `program` that answers by its arguments:
+/// the first of `answers` whose word is one of them; given none, it ends
+/// with 1 and says nothing. Built with `rustc`, as `stand_in_at`.
+pub fn stand_in_answering(program: &Path, answers: &[Answer]) {
+    let mut main = String::from(
+        "fn main() {\n    let args: Vec<String> = std::env::args().collect();\n    let has = |w: &str| args.iter().any(|a| a == w);\n",
+    );
+    for a in answers {
+        main.push_str(&format!(
+            "    if has({:?}) {{\n        std::thread::sleep(std::time::Duration::from_secs({}));\n        eprint!(\"{{}}\", {:?});\n        std::process::exit({});\n    }}\n",
+            a.word, a.wait_secs, a.stderr, a.code
+        ));
+    }
+    main.push_str("    std::process::exit(1);\n}\n");
+    build_stand_in(program, &main);
+}
+
+/// Builds the program `main` (a whole `main.rs`) at `program` with `rustc`.
+fn build_stand_in(program: &Path, main_rs: &str) {
+    let source = tempfile::tempdir().expect("a temporary directory");
+    let main = source.path().join("main.rs");
+    std::fs::write(&main, main_rs).expect("written");
     let out = Command::new("rustc")
         .arg("--edition=2024")
         .arg("-o")

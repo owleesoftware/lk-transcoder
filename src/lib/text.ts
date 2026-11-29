@@ -84,6 +84,7 @@ export const text = {
 		gpuGivenUp: (name: string, times: number) =>
 			`${name} found on this PC, but it failed ${times} times in a row. Videos are encoded in software until the app is started again.`,
 		noGpu: 'No GPU encoder found. Videos are encoded in software.',
+		gpuSkipped: (name: string, reason: string) => `${name} is not used: ${reason}`,
 		lookingForGpu: 'Looking for a GPU encoder…',
 		forceSoftware: 'Always encode in software',
 		softwareFailed: 'The setting could not be saved. Try again.',
