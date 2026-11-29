@@ -118,6 +118,8 @@ export type ToolsView = (ToolsState | { state: 'ready' }) & {
 	pins: Pin[];
 	ffmpegDir: string | null;
 	vipsDir: string | null;
+	/** The last download, asked for with working tools in place, failed: those are still used. */
+	downloadFailed: boolean;
 };
 
 /** The folder of a pin's tool. */
@@ -164,10 +166,10 @@ export interface Backend {
 	quit(): Promise<void>;
 	/** The question on close was answered "Keep working". */
 	keepWorking(): Promise<void>;
-	/** Downloads the tools; resolves (with `null`) when the download has ended. */
+	/** Downloads the tools; resolves when the download has ended: `null`, or `job` when it was refused for a job in hand. */
 	fetchTools(): Promise<string | null>;
 	cancelFetchTools(): Promise<void>;
-	/** Keeps both folders (`null`: the download); `null` once kept, else the word `folder` or `settings`. */
+	/** Keeps both folders (`null`: the download); `null` once kept, else the word `folder`, `settings` or `job`. */
 	setToolsDirs(ffmpegDir: string | null, vipsDir: string | null): Promise<string | null>;
 	/** The system's folder picker: the folder chosen, or `null`. */
 	chooseFolder(): Promise<string | null>;
@@ -184,7 +186,7 @@ export class AppState {
 	required = $state<string | null>(null);
 	installing = $state(false);
 	installFailed = $state(false);
-	view = $state<View | null>(null);
+	#view = $state<View | null>(null);
 	tab = $state<Tab>('work');
 	code = $state('');
 	connecting = $state(false);
@@ -214,15 +216,16 @@ export class AppState {
 	#dirDrafts = $state<Partial<Record<DirKey, string>>>({});
 	/** The word the last save of the folders answered. */
 	dirsError = $state<string | null>(null);
-	/** The most of the download shown: the percent never goes back. */
-	#percentShown = 0;
+	/** The percent of the download shown: it never goes back. */
+	#percent = $state(0);
 	/** The bytes the last view said a download fetches. */
 	#toolsBytes = $state(0);
 	/** A download asked for has not answered yet. */
 	#fetching = $state(false);
 	/** A change of the folders has not answered yet (the gate looks meanwhile). */
 	#savingDirs = $state(false);
-
+	/** A change of the tools was refused for a job in hand. */
+	#refused = $state(false);
 
 	#backend: Backend;
 	#heard = false;
@@ -268,9 +271,27 @@ export class AppState {
 		}
 		if (view.status?.forceSoftware === this.#forceSoftware) this.#forceSoftware = null;
 		if (view.status && sameLimits(allLimits(view.status.limits), this.#limits)) this.#limits = null;
-		if (view.tools.state === 'missing') this.#toolsBytes = view.tools.bytes;
-		if (view.tools.state === 'downloading') this.#toolsBytes = view.tools.total;
 		this.view = view;
+	}
+
+	get view(): View | null {
+		return this.#view;
+	}
+
+	/** Takes a view in, with what the Tools screen keeps of it. */
+	set view(view: View | null) {
+		const tools = view?.tools;
+		if (tools?.state === 'downloading') {
+			const now = tools.total > 0 ? Math.min(100, Math.floor((tools.done * 100) / tools.total)) : 100;
+			const before = this.#view?.tools.state === 'downloading' ? this.#percent : 0;
+			this.#percent = Math.max(before, now);
+			this.#toolsBytes = tools.total;
+		} else {
+			this.#percent = 0;
+		}
+		if (tools?.state === 'missing') this.#toolsBytes = tools.bytes;
+		if (!view?.status?.job) this.#refused = false;
+		this.#view = view;
 	}
 
 	/** What the window shows: the update check, then Update required, then the tools, then Connect or Work. */
@@ -289,14 +310,7 @@ export class AppState {
 
 	/** The whole percent of the download, at most 100, never less than shown before. */
 	get toolsPercent(): number {
-		const tools = this.tools;
-		if (tools?.state !== 'downloading') {
-			this.#percentShown = 0;
-			return 0;
-		}
-		const now = tools.total > 0 ? Math.min(100, Math.floor((tools.done * 100) / tools.total)) : 100;
-		this.#percentShown = Math.max(this.#percentShown, now);
-		return this.#percentShown;
+		return this.#percent;
 	}
 
 	/** A download or a look is under way: Download, Try again and Download again wait. */
@@ -305,6 +319,14 @@ export class AppState {
 		return this.#fetching || this.#savingDirs || state === 'checking' || state === 'downloading';
 	}
 
+	/** A job is in hand: the tools are left as they are until it has finished. */
+	get toolsHeld(): boolean {
+		return Boolean(this.status?.job) || this.#refused;
+	}
+
+	get toolsHeldMessage(): string {
+		return this.toolsHeld ? text.settings.toolsHeld : '';
+	}
 
 	/** What Download fetches, in decimal megabytes; after a failure, what the last download was to fetch. */
 	get toolsMegabytes(): number {
@@ -381,7 +403,8 @@ export class AppState {
 			const word = await this.#backend.setToolsDirs(next.ffmpegDir, next.vipsDir);
 			// Saved, the view says the folder; refused, the field goes back.
 			delete this.#dirDrafts[key];
-			this.dirsError = word;
+			if (word === 'job') this.#refused = true;
+			else this.dirsError = word;
 		} finally {
 			this.#savingDirs = false;
 		}
@@ -398,7 +421,7 @@ export class AppState {
 		if (this.toolsBusy) return;
 		this.#fetching = true;
 		try {
-			await this.#backend.fetchTools();
+			if ((await this.#backend.fetchTools()) === 'job') this.#refused = true;
 		} finally {
 			this.#fetching = false;
 		}

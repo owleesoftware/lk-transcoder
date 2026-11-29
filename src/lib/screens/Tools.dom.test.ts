@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 function viewOf(state: object): View {
-	const tools = { pins: PINS, ffmpegDir: null, vipsDir: null, ...state } as ToolsView;
+	const tools = { pins: PINS, ffmpegDir: null, vipsDir: null, downloadFailed: false, ...state } as ToolsView;
 	return { screen: 'connect', status: null, version: '0.1.0', notice: null, tools };
 }
 

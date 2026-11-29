@@ -52,9 +52,9 @@ export const backend: Backend = {
 		try {
 			await invoke('fetch_tools');
 			return null;
-		} catch {
-			// The view says how it ended.
-			return null;
+		} catch (word) {
+			// Anything but a job in hand: the view says how it ended.
+			return word === 'job' ? 'job' : null;
 		}
 	},
 	cancelFetchTools: () => invoke('cancel_fetch_tools'),
@@ -63,7 +63,7 @@ export const backend: Backend = {
 			await invoke('set_tools_dirs', { ffmpegDir, vipsDir });
 			return null;
 		} catch (word) {
-			return word === 'folder' ? 'folder' : 'settings';
+			return word === 'folder' || word === 'job' ? word : 'settings';
 		}
 	},
 	// The page gives no path: the folder comes back from the system's picker.

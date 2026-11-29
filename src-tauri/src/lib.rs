@@ -108,7 +108,7 @@ async fn show_licences(handle: AppHandle) -> Result<(), String> {
 }
 
 /// Downloads the tools; returns when the download has ended (its progress
-/// is in the view).
+/// is in the view). The error is the word `job`: a job is in hand.
 #[tauri::command]
 async fn fetch_tools(app: State<'_, App>) -> Result<(), String> {
     app.fetch_tools().await
@@ -120,7 +120,7 @@ fn cancel_fetch_tools(app: State<'_, App>) {
 }
 
 /// Keeps the folders of one's own copy of the tools (`null` or empty is the
-/// app's download); the error is the word `folder` or `settings`.
+/// app's download); the error is the word `folder`, `settings` or `job`.
 #[tauri::command]
 async fn set_tools_dirs(
     app: State<'_, App>,

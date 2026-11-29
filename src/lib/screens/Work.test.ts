@@ -17,7 +17,7 @@ function done(file: string, encoder?: string): Finished {
 	};
 }
 
-const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null };
+const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null, downloadFailed: false };
 
 const status: Status = {
 	name: 'Studio PC',

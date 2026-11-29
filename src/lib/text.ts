@@ -69,6 +69,8 @@ export const text = {
 		downloaded: (name: string, version: string) => `${name} ${version}, downloaded`,
 		fromFolder: (name: string, folder: string) => `${name} from ${folder}`,
 		downloadAgain: 'Download again',
+		toolsHeld: 'The tools can be changed when the job in hand has finished.',
+		downloadFailed: 'The download failed. The copies already here are still used.',
 		encoder: 'Video encoder',
 		gpuFound: (name: string) => `${name} found on this PC`,
 		gpuGivenUp: (name: string, times: number) =>

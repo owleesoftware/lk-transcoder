@@ -298,12 +298,17 @@ pub enum FetchError {
 /// in all, never fewer than it was last given. Removes other folders under
 /// `<data_dir>/tools` once ready.
 ///
+/// `fresh` downloads them again even when the copy there is ready by its
+/// `ready.json` (a file of the right size may still be broken); the copy
+/// there is replaced only once the new one is whole.
+///
 /// The caller must hold the data folder's lock (the one `Engine::start`
 /// takes): two fetches into one folder would write each other's part folder,
 /// and the files unpacked would no longer be the bytes that were hashed.
 pub async fn fetch(
     data_dir: &Path,
     own: &Own,
+    fresh: bool,
     host: &dyn Host,
     version: &str,
     progress: &(dyn Fn(u64, u64) + Sync),
@@ -313,6 +318,7 @@ pub async fn fetch(
         &pins(),
         data_dir,
         own,
+        fresh,
         host,
         version,
         progress,
@@ -325,7 +331,8 @@ pub async fn fetch(
 /// `fetch` of these pins, with these waits: the tests give their own.
 ///
 /// When every pin wanted is ready (listed in `ready.json` with the same
-/// SHA-256, each of its files there with its size), nothing is asked.
+/// SHA-256, each of its files there with its size), nothing is asked, unless
+/// `fresh`.
 /// Otherwise every pin wanted is fetched again: the volume must first have
 /// twice each archive's size and its `unpacked` bytes free, else `NoSpace`
 /// before any request; then, with the archives downloaded, the size of the
@@ -335,6 +342,7 @@ pub async fn fetch_from(
     pins: &[Pin],
     data_dir: &Path,
     own: &Own,
+    fresh: bool,
     host: &dyn Host,
     version: &str,
     progress: &(dyn Fn(u64, u64) + Sync),
@@ -348,7 +356,7 @@ pub async fn fetch_from(
     let id = lock_id();
     let home = tools_dir.join(&id);
     let wanted = wanted(pins, own);
-    if is_ready(&home, &wanted) {
+    if !fresh && is_ready(&home, &wanted) {
         remove_others(&tools_dir, &id);
         return Ok(());
     }

@@ -193,10 +193,15 @@ impl World {
     }
 
     async fn fetch(&self, own: &Own, host: &dyn Host) -> Result<(), FetchError> {
+        self.fetch_fresh(own, false, host).await
+    }
+
+    async fn fetch_fresh(&self, own: &Own, fresh: bool, host: &dyn Host) -> Result<(), FetchError> {
         toolbox::fetch_from(
             &self.pins,
             self.data(),
             own,
+            fresh,
             host,
             VERSION,
             &|_, _| {},
@@ -310,6 +315,7 @@ async fn a_download_is_checked_and_unpacked() {
         &w.pins,
         w.data(),
         &Own::default(),
+        false,
         &roomy(),
         VERSION,
         &|so_far, all| seen.lock().unwrap().push((so_far, all)),
@@ -432,6 +438,7 @@ async fn a_wrong_archive_is_never_unpacked() {
             &pins,
             data.path(),
             &Own::default(),
+            false,
             &roomy(),
             VERSION,
             &|_, _| {},
@@ -488,6 +495,7 @@ async fn unpacking_stays_in_its_folder() {
             &pins,
             &data,
             &Own::default(),
+            false,
             &roomy(),
             VERSION,
             &|_, _| {},
@@ -572,6 +580,7 @@ async fn one_file_is_never_written_twice() {
             &pins,
             data.path(),
             &Own::default(),
+            false,
             &roomy(),
             VERSION,
             &|_, _| {},
@@ -596,6 +605,7 @@ async fn plain_http_only_for_a_loopback_pin() {
             &pins,
             data.path(),
             &Own::default(),
+            false,
             &roomy(),
             VERSION,
             &|_, _| {},
@@ -681,6 +691,7 @@ async fn a_cancelled_download_leaves_nothing() {
         &pins,
         data.path(),
         &Own::default(),
+        false,
         &roomy(),
         VERSION,
         &|so_far, _| {
@@ -713,6 +724,7 @@ async fn a_cancelled_download_leaves_nothing() {
         &pins,
         data.path(),
         &Own::default(),
+        false,
         &roomy(),
         VERSION,
         &|so_far, _| seen.lock().unwrap().push(so_far),
@@ -876,6 +888,7 @@ async fn earlier_copies_are_removed_once_ready() {
         &wrong,
         w.data(),
         &Own::default(),
+        false,
         &roomy(),
         VERSION,
         &|_, _| {},
@@ -904,6 +917,7 @@ async fn fetches_the_pinned_tools_for_real() {
     let fetched = toolbox::fetch(
         data.path(),
         &Own::default(),
+        false,
         &roomy(),
         engine::VERSION,
         &|so_far, all| *seen.lock().unwrap() = (so_far, all),
@@ -962,4 +976,39 @@ fn the_folders_of_ones_own_survive() {
         assert_eq!(read.vips_dir, None, "{text}");
         assert_eq!(std::fs::read(&file).unwrap(), text.as_bytes());
     }
+}
+
+#[tokio::test]
+async fn a_fresh_fetch_replaces_a_ready_copy_that_does_not_run() {
+    // Before the first process is started.
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    assert_eq!(w.fetch(&Own::default(), &roomy()).await, Ok(()));
+    let tools = toolbox::locate(w.data(), &Own::default());
+    // Broken, at the size `ready.json` lists: the copy still reads as ready.
+    std::fs::write(&tools.ffmpeg, b"\0\0\0\0\0\0").unwrap();
+    assert!(matches!(
+        toolbox::probe(&tools, &CancellationToken::new()).await,
+        Err(Missing::DoesNotRun { tool, .. }) if tool == "ffmpeg"
+    ));
+    assert_eq!(w.fetch(&Own::default(), &roomy()).await, Ok(()));
+    assert_eq!(
+        w.paths_asked().await,
+        ["/ffmpeg.zip", "/vips.zip"],
+        "nothing asked again"
+    );
+    assert_eq!(std::fs::read(&tools.ffmpeg).unwrap(), b"\0\0\0\0\0\0");
+
+    // Asked for afresh: both archives again, and the copy replaced.
+    assert_eq!(w.fetch_fresh(&Own::default(), true, &roomy()).await, Ok(()));
+    assert_eq!(
+        w.paths_asked().await,
+        ["/ffmpeg.zip", "/vips.zip", "/ffmpeg.zip", "/vips.zip"]
+    );
+    assert_eq!(std::fs::read(&tools.ffmpeg).unwrap(), b"ffmpeg");
+    let left: Vec<String> = std::fs::read_dir(w.tools_dir())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, [toolbox::lock_id()]);
 }

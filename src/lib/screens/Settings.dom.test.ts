@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { AppState, type Backend, type Limits, type Status, type ToolsView, type View } from '$lib/app.svelte';
 import Settings from './Settings.svelte';
 
-const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null };
+const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null, downloadFailed: false };
 
 const status: Status = {
 	name: 'Studio PC',

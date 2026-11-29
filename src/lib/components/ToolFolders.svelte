@@ -7,7 +7,7 @@
 	// The two folders of one's own copy of the tools, on the Tools screen and
 	// in Settings: each typed (saved when the field is left, or on Enter),
 	// chosen with the system's picker, or emptied for the download.
-	let { app }: { app: AppState } = $props();
+	let { app, disabled = false }: { app: AppState; disabled?: boolean } = $props();
 
 	function onkeydown(key: DirKey, event: KeyboardEvent) {
 		if (event.key === 'Enter') void app.commitDir(key);
@@ -24,6 +24,7 @@
 				autocomplete="off"
 				autocapitalize="off"
 				spellcheck={false}
+				{disabled}
 				value={app.dirText(key)}
 				status={app.dirsMessage ? 'error' : undefined}
 				aria-describedby="tools-dirs-message tools-dirs-hint"
@@ -32,11 +33,13 @@
 				onkeydown={(event) => onkeydown(key, event)}
 			/>
 			<div class="mt-2 flex flex-wrap gap-2">
-				<Button variant="secondary" size="compact" onclick={() => app.chooseFolder(key)}>{text.tools.choose}</Button>
+				<Button variant="secondary" size="compact" {disabled} onclick={() => app.chooseFolder(key)}
+					>{text.tools.choose}</Button
+				>
 				<Button
 					variant="secondary"
 					size="compact"
-					disabled={!app.tools?.[key]}
+					disabled={disabled || !app.tools?.[key]}
 					onclick={() => app.useDownload(key)}>{text.tools.useDownload}</Button
 				>
 			</div>

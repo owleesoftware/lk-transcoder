@@ -850,8 +850,8 @@ struct FakeToolbox {
     hangs: AtomicUsize,
     /// Whether the data folder's lock was held, as each fetch found it.
     locked: Mutex<Vec<bool>>,
-    /// How many fetches were made.
-    fetched: AtomicUsize,
+    /// Each fetch's `fresh`.
+    fresh: Mutex<Vec<bool>>,
     /// The tools of the tests' environment, which run, in place of the
     /// located files.
     real: bool,
@@ -869,7 +869,7 @@ impl FakeToolbox {
             probed: AtomicUsize::new(0),
             hangs: AtomicUsize::new(0),
             locked: Mutex::new(Vec::new()),
-            fetched: AtomicUsize::new(0),
+            fresh: Mutex::new(Vec::new()),
             real,
         }
     }
@@ -885,7 +885,7 @@ impl FakeToolbox {
     }
 
     fn fetches(&self) -> usize {
-        self.fetched.load(Ordering::SeqCst)
+        self.fresh.lock().unwrap().len()
     }
 }
 
@@ -946,13 +946,14 @@ impl Toolbox for FakeToolbox {
         &'a self,
         data_dir: &'a Path,
         own: &'a Own,
+        fresh: bool,
         _host: &'a dyn Host,
         _version: &'a str,
         progress: &'a (dyn Fn(u64, u64) + Sync),
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), FetchError>> {
         Box::pin(async move {
-            self.fetched.fetch_add(1, Ordering::SeqCst);
+            self.fresh.lock().unwrap().push(fresh);
             // Another lock of the data folder is refused while the gate holds it.
             let held = matches!(
                 engine::engine::lock_data_dir(data_dir),
@@ -1033,7 +1034,7 @@ async fn a_start_without_the_tools_asks_for_them_and_starts_no_engine() {
         tools,
         json!({
             "state": "missing", "reason": null, "name": null,
-            "bytes": FFMPEG_BYTES + VIPS_BYTES,
+            "bytes": FFMPEG_BYTES + VIPS_BYTES, "downloadFailed": false,
             "pins": [
                 { "name": "ffmpeg", "version": "1.0", "licence": "GNU GPL, version 3 or later",
                   "from": "example.org/ffmpeg/ffmpeg-1.0.zip" },
@@ -1494,5 +1495,99 @@ async fn the_totals_are_those_of_the_pins_wanted() {
     for view in &downloading {
         assert_eq!(view["total"], VIPS_BYTES, "{view}");
     }
+    app.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn download_again_downloads_and_keeps_the_copies_when_it_fails() {
+    let w = world().await;
+    w.paired().await;
+    let toolbox = FakeToolbox::new(Ends::Fetched);
+    let app = w.gated(toolbox.clone());
+    app.start().await;
+    app.fetch_tools().await.unwrap();
+    until(&app, "the name", |v| {
+        v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
+    })
+    .await;
+    assert_eq!(*toolbox.fresh.lock().unwrap(), [false]);
+    assert_eq!(tools_of(&app.view().borrow())["downloadFailed"], false);
+
+    // Download again, which fails: the copies here are used again.
+    toolbox.ends(Ends::Fails(FetchError::Unreachable("no".into())));
+    app.fetch_tools().await.unwrap();
+    assert_eq!(*toolbox.fresh.lock().unwrap(), [false, true], "afresh");
+    let view = until(&app, "the engine again", |v| {
+        v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
+    })
+    .await;
+    let tools = tools_of(&view);
+    assert_eq!(tools["state"], "ready");
+    assert_eq!(tools["downloadFailed"], true);
+
+    // One that succeeds says nothing more.
+    toolbox.ends(Ends::Fetched);
+    app.fetch_tools().await.unwrap();
+    let view = until(&app, "the engine once more", |v| {
+        v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
+    })
+    .await;
+    assert_eq!(tools_of(&view)["downloadFailed"], false);
+    app.quit().await;
+
+    // A downloaded tool that does not start: Download fetches afresh.
+    let home = w.dir.path().join("tools").join(toolbox::lock_id());
+    toolbox.answer(
+        &home,
+        Err(Missing::DoesNotRun {
+            tool: "ffmpeg".into(),
+            detail: "It ended with an error".into(),
+        }),
+    );
+    let again = w.gated(toolbox.clone());
+    again.start().await;
+    let tools = tools_of(&again.view().borrow());
+    assert_eq!(
+        (&tools["state"], &tools["reason"]),
+        (&json!("missing"), &json!("tool"))
+    );
+    toolbox.answer(&home, Ok(()));
+    again.fetch_tools().await.unwrap();
+    assert_eq!(toolbox.fresh.lock().unwrap().last(), Some(&true));
+    again.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tools_are_left_alone_while_a_job_is_in_hand() {
+    let w = world().await;
+    let pics = Pictures::new();
+    let job = w.long_job(&pics).await;
+    w.store
+        .save(&Credentials {
+            server: Url::parse(&w.server.uri()).unwrap(),
+            key: KEY.into(),
+            account: ACCOUNT.into(),
+        })
+        .unwrap();
+    w.check_ins(move |n| answer((n == 0).then(|| job.clone())))
+        .await;
+    let toolbox = Arc::new(FakeToolbox::with(Ends::Fetched, true));
+    let app = w.gated(toolbox.clone());
+    app.start().await;
+    until(&app, "the encode", encoding).await;
+
+    assert_eq!(app.fetch_tools().await, Err("job".to_owned()));
+    let mine = w.dir.path().to_string_lossy().into_owned();
+    assert_eq!(
+        app.set_tools_dirs(Some(mine), None).await,
+        Err("job".to_owned())
+    );
+    assert_eq!(toolbox.fetches(), 0);
+    assert!(
+        !w.dir.path().join("settings.json").exists(),
+        "nothing saved"
+    );
+    assert!(app.busy(), "the job goes on");
+    assert_eq!(app.view().borrow().screen, Screen::Work);
     app.quit().await;
 }

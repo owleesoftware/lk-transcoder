@@ -30,17 +30,22 @@
 					</p>
 				{/each}
 			</div>
-			<ToolFolders {app} />
+			<ToolFolders {app} disabled={app.toolsHeld} />
 			{#if downloads}
 				<div>
 					<Button
 						variant="secondary"
 						size="compact"
-						disabled={app.toolsBusy}
+						disabled={app.toolsBusy || app.toolsHeld}
 						onclick={() => app.fetchTools()}>{text.settings.downloadAgain}</Button
 					>
 				</div>
 			{/if}
+			<!-- Always in the page, read out politely when their sentence comes. -->
+			<p id="tools-held" role="status" class="text-sm text-muted">{app.toolsHeldMessage}</p>
+			<p id="tools-download-failed" role="status" class="text-sm font-bold text-warning-ink">
+				{app.tools?.downloadFailed ? text.settings.downloadFailed : ''}
+			</p>
 		</section>
 	{/if}
 

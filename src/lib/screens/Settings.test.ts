@@ -6,7 +6,7 @@ import Settings from './Settings.svelte';
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
-const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null };
+const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null, downloadFailed: false };
 
 const status: Status = {
 	name: 'Studio PC',
@@ -361,11 +361,33 @@ describe('settings_screen_tools', () => {
 		expect(body).not.toContain('Download again');
 	});
 
-	test('nothing under way: Download again can be pressed', () => {
+	test('a job in hand: nothing of the tools can be changed, and the line says why', () => {
+		const job = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+		const app = withTools(fake(true).backend, {});
+		app.view = { ...app.view!, status: { ...status, job } };
+		const body = page(app);
+		expect(body).toMatch(/role="status"[^>]*>\s*The tools can be changed when the job in hand has finished\./);
+		for (const id of ['tools-ffmpegDir', 'tools-vipsDir']) {
+			expect(body.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))![0]).toMatch(DISABLED);
+		}
+		for (const name of ['Choose folder…', 'Use the downloaded copy', 'Download again']) {
+			const buttons = [...body.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].filter((b) => b[1].trim() === name);
+			expect(buttons.length, name).toBeGreaterThan(0);
+			for (const button of buttons) expect(button[0], name).toMatch(DISABLED);
+		}
+	});
+
+	test('no job in hand: the line is empty and Download again can be pressed', () => {
 		const body = page(withTools(fake(true).backend, {}));
 		expect(body).not.toContain('The tools can be changed');
 		const again = body.match(/<button[^>]*>\s*Download again\s*<\/button>/)![0];
 		expect(again).not.toMatch(DISABLED);
+	});
+
+	test('a download again that failed, with the copies in place used', () => {
+		const body = page(withTools(fake(true).backend, { downloadFailed: true }));
+		expect(body).toContain('The download failed. The copies already here are still used.');
+		expect(page(withTools(fake(true).backend, {}))).not.toContain('The download failed.');
 	});
 
 	test('Download again downloads', () => {
@@ -394,7 +416,10 @@ describe('settings_screen_tools', () => {
 		invoke.mockResolvedValueOnce(null);
 		expect(await backend.fetchTools()).toBeNull();
 		expect(invoke).toHaveBeenLastCalledWith('fetch_tools');
-
+		invoke.mockRejectedValueOnce('job');
+		expect(await backend.fetchTools()).toBe('job');
+		invoke.mockRejectedValueOnce('job');
+		expect(await backend.setToolsDirs('C:\\f', null)).toBe('job');
 		invoke.mockResolvedValueOnce(null);
 		await backend.cancelFetchTools();
 		expect(invoke).toHaveBeenLastCalledWith('cancel_fetch_tools');

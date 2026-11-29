@@ -145,6 +145,20 @@ Tests that run no encode take nothing.
   `src/lib/backend.ts` is the only module that imports `@tauri-apps/api`.
 - Every word and sentence is in `src/lib/text.ts`; sizes are in decimal
   units.
+- The view's `tools` is the gate (`ToolsView` in `src-tauri/src/app.rs`,
+  `src/lib/app.svelte.ts`): `state` (`checking`, `missing`, `downloading`,
+  `failed`, `ready`; anything but `ready` shows the Tools screen before
+  Connect or Work), `pins`, `ffmpegDir`, `vipsDir` and `downloadFailed` (a
+  download asked for with working tools in place failed, and those are still
+  used). Two things differ from the plan's type: `missing.reason` is a word
+  (`file`, `tool`, `encoder`, or `null` when the download is simply not
+  there) with `name` beside it (the file's name, the tool or the encoder),
+  and `failed.reason` may also be `busy` (another copy of the app holds the
+  data folder). A folder that is not a whole path is refused with the word
+  `folder`, which the page says as "Enter the whole path of a folder, or
+  leave it empty." While a job is in hand, `fetch_tools` and
+  `set_tools_dirs` answer `job` and change nothing, and Settings disables
+  them.
 - Settings ends with the version and the app's notices: the copyright line
   ("Copyright (C) 2026 Owlee Software Ltd"), that it is free software under
   the GPL, version 3 or later, with no warranty, and where the licences are,

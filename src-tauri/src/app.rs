@@ -70,18 +70,21 @@ pub trait Toolbox: Send + Sync {
         Box::pin(toolbox::probe(tools, cancel))
     }
 
-    /// Called with the data folder's lock held.
+    /// Called with the data folder's lock held. `fresh` downloads again even
+    /// a copy that reads as ready.
+    #[allow(clippy::too_many_arguments)]
     fn fetch<'a>(
         &'a self,
         data_dir: &'a Path,
         own: &'a Own,
+        fresh: bool,
         host: &'a dyn Host,
         version: &'a str,
         progress: &'a (dyn Fn(u64, u64) + Sync),
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), FetchError>> {
         Box::pin(toolbox::fetch(
-            data_dir, own, host, version, progress, cancel,
+            data_dir, own, fresh, host, version, progress, cancel,
         ))
     }
 
@@ -142,6 +145,9 @@ pub struct ToolsView {
     /// As the person gave them; `None` is the app's own download.
     pub ffmpeg_dir: Option<String>,
     pub vips_dir: Option<String>,
+    /// The last download, asked for with working tools in place, failed:
+    /// those tools are still used.
+    pub download_failed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -261,6 +267,25 @@ fn folder(given: Option<String>) -> Result<Option<PathBuf>, String> {
     }
 }
 
+/// Whether the gate found the app's own copy there but not working: a tool
+/// of the download that does not start, or a downloaded FFmpeg without an
+/// encoder. A download asked for then is made afresh.
+fn download_broken(state: &ToolsState, own: &Own) -> bool {
+    let ToolsState::Missing {
+        reason: Some(reason),
+        name,
+        ..
+    } = state
+    else {
+        return false;
+    };
+    match (*reason, name.as_deref()) {
+        ("tool", Some("vips" | "vipsheader")) => own.vips_dir.is_none(),
+        ("tool", Some(_)) | ("encoder", _) => own.ffmpeg_dir.is_none(),
+        _ => false,
+    }
+}
+
 /// The engine that runs, with the task that copies its status into the view.
 struct Running {
     /// Which start this is: a status of an engine since stopped is never shown.
@@ -347,6 +372,7 @@ impl App {
                 pins,
                 ffmpeg_dir: shown(&kept.ffmpeg_dir),
                 vips_dir: shown(&kept.vips_dir),
+                download_failed: false,
             },
         });
         App {
@@ -421,7 +447,10 @@ impl App {
     /// on. Returns when the download has ended; its progress is in the view.
     ///
     /// One download at a time: a call while one is under way starts nothing
-    /// and returns when that one ends.
+    /// and returns when that one ends. Asked for while the files are there
+    /// (from Work, or when the app's own copy did not run), it downloads
+    /// them afresh; when that fails, the copy in place is used again. The
+    /// error is the word `job`: a job is in hand, and nothing changed.
     pub async fn fetch_tools(&self) -> Result<(), String> {
         let ToolSource::Toolbox(toolbox) = &self.inner.source else {
             return Ok(());
@@ -430,6 +459,7 @@ impl App {
             let mut fetching = self.inner.fetching();
             match fetching.as_ref() {
                 Some(under_way) => Err(under_way.ended.clone()),
+                None if self.inner.job_in_hand() => return Err("job".to_owned()),
                 None => {
                     let cancel = self.inner.closing.child_token();
                     let (ended, waits) = watch::channel(false);
@@ -456,12 +486,39 @@ impl App {
         if cancel.is_cancelled() {
             return Ok(());
         }
+        if self.inner.job_in_hand() {
+            return Err("job".to_owned());
+        }
+        let state = self.inner.view.borrow().tools.state.clone();
+        let own = self.inner.own();
+        let in_place = state == ToolsState::Ready;
+        let fresh = in_place || download_broken(&state, &own);
+        self.inner
+            .publish(|view| view.tools.download_failed = false);
         self.inner.leave_work().await;
-        match self.inner.fetch(toolbox.as_ref(), &cancel).await {
+        match self
+            .inner
+            .fetch(toolbox.as_ref(), &own, fresh, &cancel)
+            .await
+        {
             Ok(()) | Err(Failure::Fetch(FetchError::Cancelled)) => {
                 self.inner.look_and_go_on().await
             }
-            Err(failure) => self.inner.set_state(failed(&failure)),
+            Err(failure) => {
+                // The copy in place, which worked, is still there.
+                let kept = if in_place {
+                    self.inner.look().await
+                } else {
+                    None
+                };
+                match kept {
+                    Some(tools) => {
+                        self.inner.publish(|view| view.tools.download_failed = true);
+                        self.inner.go_on(tools);
+                    }
+                    None => self.inner.set_state(failed(&failure)),
+                }
+            }
         }
         Ok(())
     }
@@ -489,11 +546,17 @@ impl App {
         if kept.ffmpeg_dir == ffmpeg_dir && kept.vips_dir == vips_dir && self.inner.is_running() {
             return Ok(());
         }
+        if self.inner.job_in_hand() {
+            return Err("job".to_owned());
+        }
         // A probe or a download of the folders before ends at once: they are
         // no longer the ones asked for.
         self.inner.probing().cancel();
         self.cancel_fetch_tools();
         let _turn = self.inner.lifecycle.lock().await;
+        if self.inner.job_in_hand() {
+            return Err("job".to_owned());
+        }
         let saved = {
             // Held while saving, as the other settings are, so that a change
             // of one of them meanwhile is not lost.
@@ -639,6 +702,13 @@ impl Inner {
 
     fn is_running(&self) -> bool {
         self.running().is_some()
+    }
+
+    /// Whether the engine that runs has a job in hand.
+    fn job_in_hand(&self) -> bool {
+        self.running()
+            .as_ref()
+            .is_some_and(|r| r.handle.status().borrow().job.is_some())
     }
 
     /// Publishes a change of the view, when it changes something.
@@ -818,10 +888,11 @@ impl Inner {
     async fn fetch(
         &self,
         toolbox: &dyn Toolbox,
+        own: &Own,
+        fresh: bool,
         cancel: &CancellationToken,
     ) -> Result<(), Failure> {
-        let own = self.own();
-        let total = self.bytes_wanted(&own);
+        let total = self.bytes_wanted(own);
         self.set_state(ToolsState::Downloading { done: 0, total });
         // The lock the engine takes as it starts: no engine and no other copy
         // of the app uses the folder while the files are written.
@@ -844,7 +915,8 @@ impl Inner {
         toolbox
             .fetch(
                 &self.data_dir,
-                &own,
+                own,
+                fresh,
                 self.host.as_ref(),
                 &self.version,
                 &progress,
@@ -987,8 +1059,10 @@ async fn stop(handle: Arc<Handle>) {
 }
 
 /// Copies each status of the engine `run` into the view while it is the
-/// engine that runs, and turns an `unauthorized` into Connect.
+/// engine that runs, and turns an `unauthorized` into Connect. Tools that are
+/// gone are looked at once when the engine says so, not at each status.
 async fn forward(inner: std::sync::Weak<Inner>, run: u64, mut status: watch::Receiver<Status>) {
+    let mut missing = false;
     loop {
         let current = status.borrow_and_update().clone();
         let Some(app) = inner.upgrade() else {
@@ -1010,8 +1084,13 @@ async fn forward(inner: std::sync::Weak<Inner>, run: u64, mut status: watch::Rec
             if running.as_ref().map(|r| r.run) != Some(run) {
                 return;
             }
-            let gone = current.tools_missing.then(|| app.gone());
-            app.show_work(current, gone);
+            let turned = match (missing, current.tools_missing) {
+                (false, true) => Some(app.gone()),
+                (true, false) => Some(ToolsState::Ready),
+                _ => None,
+            };
+            missing = current.tools_missing;
+            app.show_work(current, turned);
         }
         drop(app);
         if status.changed().await.is_err() {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { AppState, type Backend, type Status, type ToolsView, type View } from './app.svelte';
 
-const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null };
+const READY: ToolsView = { state: 'ready', pins: [], ffmpegDir: null, vipsDir: null, downloadFailed: false };
 
 const status: Status = {
 	name: 'Studio PC',
@@ -224,7 +224,7 @@ const PINS = [
 ];
 
 function toolsView(state: object, dirs: Partial<ToolsView> = {}): View {
-	const tools = { pins: PINS, ffmpegDir: null, vipsDir: null, ...state, ...dirs } as ToolsView;
+	const tools = { pins: PINS, ffmpegDir: null, vipsDir: null, downloadFailed: false, ...state, ...dirs } as ToolsView;
 	return { ...connectView, tools };
 }
 
@@ -405,5 +405,31 @@ describe('tools_held_and_busy', () => {
 		expect(app.toolsBusy).toBe(true);
 		await saving;
 		expect(app.toolsBusy).toBe(false);
+	});
+
+	test('a job in hand holds the tools, and says so', () => {
+		const app = new AppState(fake(connectView).backend);
+		app.view = { ...workView, tools: { ...READY, pins: PINS } };
+		expect(app.toolsHeld).toBe(false);
+		expect(app.toolsHeldMessage).toBe('');
+		const job = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+		app.view = { ...workView, status: { ...status, job }, tools: { ...READY, pins: PINS } };
+		expect(app.toolsHeld).toBe(true);
+		expect(app.toolsHeldMessage).toBe('The tools can be changed when the job in hand has finished.');
+	});
+
+	test('a command refused for a job in hand says so too', async () => {
+		const f = fake({ ...workView, tools: { ...READY, pins: PINS } }, null, async () => null, 'job', null, 'job');
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.fetchTools();
+		expect(app.toolsHeldMessage).toBe('The tools can be changed when the job in hand has finished.');
+		app.editDir('vipsDir', 'C:\\v');
+		await app.commitDir('vipsDir');
+		expect(app.dirText('vipsDir')).toBe('');
+		expect(app.dirsMessage).toBe('');
+		// The job ends: the tools can be changed again.
+		f.sendView({ ...workView, tools: { ...READY, pins: PINS } });
+		expect(app.toolsHeld).toBe(false);
 	});
 });

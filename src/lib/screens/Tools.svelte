@@ -33,7 +33,7 @@
 			</div>
 			<Button variant="secondary" onclick={() => app.cancelFetchTools()}>{text.tools.cancel}</Button>
 		{:else}
-			<Button disabled={app.toolsBusy} onclick={() => app.fetchTools()}>
+			<Button disabled={app.toolsBusy || app.toolsHeld} onclick={() => app.fetchTools()}>
 				{tools.state === 'failed' ? text.tools.tryAgain : text.tools.download}
 			</Button>
 		{/if}
@@ -41,6 +41,7 @@
 	<!-- Why the tools are not ready. Always in the page (empty, it takes no
 	     room) and only its text changes, so that it is read out when it comes. -->
 	<p id="tools-message" role="alert" class="text-sm font-bold text-error-ink">{app.toolsMessage}</p>
+	<p id="tools-held" role="status" class="text-sm text-muted">{app.toolsHeldMessage}</p>
 	{#if tools && tools.state !== 'checking' && !downloading}
 		<div class="flex flex-col gap-4">
 			<div>
@@ -54,7 +55,7 @@
 			</div>
 			<div id="tools-folders">
 				{#if app.foldersOpen}
-					<ToolFolders {app} />
+					<ToolFolders {app} disabled={app.toolsHeld} />
 				{/if}
 			</div>
 		</div>
