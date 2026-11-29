@@ -96,8 +96,15 @@ afterEach(async () => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-/** Serves the two archives and writes a lock naming them, with `wrong` given a wrong checksum. */
-function setUp(wrong?: 'vips' | 'ffmpeg', extra: Record<string, string> = {}) {
+/**
+ * Serves the two archives and writes a lock naming them, with `wrong` given a
+ * wrong checksum; `keys` are added to each archive of the lock.
+ */
+function setUp(
+	wrong?: 'vips' | 'ffmpeg',
+	extra: Record<string, string> = {},
+	keys: (archive: Buffer) => Record<string, unknown> = () => ({})
+) {
 	const ffmpeg = zip({
 		'ffmpeg-1.0/bin/ffmpeg.exe': 'ffmpeg',
 		'ffmpeg-1.0/bin/ffprobe.exe': 'ffprobe',
@@ -124,6 +131,7 @@ function setUp(wrong?: 'vips' | 'ffmpeg', extra: Record<string, string> = {}) {
 				version: '1.0',
 				url: `${base}/ffmpeg.zip`,
 				sha256: wrong === 'ffmpeg' ? zero : sha256(ffmpeg),
+				...keys(ffmpeg),
 				files: {
 					'ffmpeg-1.0/bin/ffmpeg.exe': 'ffmpeg/ffmpeg.exe',
 					'ffmpeg-1.0/bin/ffprobe.exe': 'ffmpeg/ffprobe.exe',
@@ -135,6 +143,7 @@ function setUp(wrong?: 'vips' | 'ffmpeg', extra: Record<string, string> = {}) {
 				version: '1.0',
 				url: `${base}/vips.zip`,
 				sha256: wrong === 'vips' ? zero : sha256(vips),
+				...keys(vips),
 				files: { 'vips-dev/bin/': 'vips/bin/', 'vips-dev/LICENSE': 'licences/libvips/LICENSE' }
 			}
 		]
@@ -219,6 +228,27 @@ describe('fetch_tools_checks_before_copying', () => {
 		expect(code).toBe(1);
 		expect(stderr).toContain('ffmpeg');
 		expect(requests).toEqual(['/ffmpeg.zip']);
+	});
+
+	test('the size and the licence of each archive are taken, and a wrong size is refused', async () => {
+		const right = setUp(undefined, {}, (archive) => ({ size: archive.length, licence: 'GNU GPL' }));
+		const taken = await run(right);
+		expect(taken.stderr).toBe('');
+		expect(taken.code).toBe(0);
+
+		rmSync(join(root, 'tools'), { recursive: true, force: true });
+		const wrong = setUp(undefined, {}, (archive) => ({ size: archive.length + 1, licence: 'GNU GPL' }));
+		const refused = await run(wrong);
+		expect(refused.code).toBe(1);
+		expect(refused.stderr).toContain('ffmpeg');
+		expect(refused.stderr).toContain('bytes');
+		expect(tree(join(root, 'tools'))).toEqual([]);
+
+		for (const bad of [{ size: 0 }, { size: 1.5 }, { size: '12' }, { licence: '' }, { licence: 3 }]) {
+			const { code, stderr } = await run(setUp(undefined, {}, () => bad));
+			expect(code, JSON.stringify(bad)).toBe(1);
+			expect(stderr).toContain('ffmpeg');
+		}
 	});
 
 	test('a refusal leaves the tools already in place as they were', async () => {

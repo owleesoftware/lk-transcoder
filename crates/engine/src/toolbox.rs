@@ -1,0 +1,1037 @@
+//! FFmpeg and libvips, fetched by the app itself: the pins of
+//! `tools.lock.json` (compiled in), where each tool is taken from, the
+//! download of each archive with its SHA-256 checked as it arrives, the
+//! unpacking of only the files the pin names, and the probe that says the
+//! tools work.
+//!
+//! The tools live in `<data_dir>/tools/<lock id>/` as `ffmpeg/ffmpeg.exe`,
+//! `ffmpeg/ffprobe.exe`, `vips/bin/…` and `licences/…`, with `ready.json`
+//! written last. That folder is made under `<lock id>.part/` beside it and
+//! becomes visible by one rename once every file is in it. A tool may instead
+//! be taken from a folder of one's own, which is never downloaded into.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use reqwest::redirect::Policy;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
+use tokio_util::sync::CancellationToken;
+
+use crate::download::Pacing;
+use crate::error::JobError;
+use crate::host::Host;
+use crate::tools::{self, Tools};
+
+/// The pins, as the build scripts read them too.
+const LOCK: &str = include_str!("../../../tools.lock.json");
+/// The folder of the data directory that holds the tools.
+const TOOLS: &str = "tools";
+/// Written last into a finished folder: every file unpacked, with its size.
+const READY: &str = "ready.json";
+/// Tries of one archive's download, as an original has.
+const TRIES: u32 = 3;
+/// The redirects a download follows (GitHub sends each release asset on).
+const REDIRECTS: usize = 10;
+/// The encoders `ffmpeg -encoders` must list.
+const ENCODERS: [&str; 2] = ["libx264", "libx265"];
+
+/// One archive of `tools.lock.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pin {
+    /// `"ffmpeg"` or `"libvips"`.
+    pub name: &'static str,
+    pub version: String,
+    /// Where the archive is downloaded from: `https` only.
+    pub url: String,
+    /// The archive's SHA-256, 64 hex digits.
+    pub sha256: String,
+    /// The archive's size in bytes.
+    pub size: u64,
+    /// The words shown to the user for the build's licence.
+    pub licence: String,
+    /// A path inside the archive and where it goes under the tools' folder;
+    /// a path ending in `/` is a whole folder.
+    pub files: Vec<(String, String)>,
+}
+
+#[derive(Deserialize)]
+struct Lock {
+    archives: Vec<Archive>,
+}
+
+#[derive(Deserialize)]
+struct Archive {
+    name: String,
+    version: String,
+    url: String,
+    sha256: String,
+    size: u64,
+    licence: String,
+    files: BTreeMap<String, String>,
+}
+
+/// The pins of `tools.lock.json`, as compiled in.
+pub fn pins() -> Vec<Pin> {
+    let lock: Lock = serde_json::from_str(LOCK).expect("tools.lock.json is a lock of archives");
+    lock.archives
+        .into_iter()
+        .map(|archive| Pin {
+            name: match archive.name.as_str() {
+                "ffmpeg" => "ffmpeg",
+                "libvips" => "libvips",
+                other => panic!("tools.lock.json pins {other}, which the app does not run"),
+            },
+            version: archive.version,
+            url: archive.url,
+            sha256: archive.sha256,
+            size: archive.size,
+            licence: archive.licence,
+            files: archive.files.into_iter().collect(),
+        })
+        .collect()
+}
+
+/// The first 12 hex digits of the SHA-256 of `tools.lock.json` as compiled
+/// in: the name of the tools' folder, so that new pins are a new folder.
+pub fn lock_id() -> String {
+    hex(&Sha256::digest(LOCK.as_bytes()))[..12].to_owned()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The folders of one's own copy of the tools; `None` is the app's download.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Own {
+    /// Holds `ffmpeg.exe` and `ffprobe.exe`.
+    pub ffmpeg_dir: Option<PathBuf>,
+    /// Holds `vips.exe` and `vipsheader.exe`.
+    pub vips_dir: Option<PathBuf>,
+}
+
+impl Own {
+    /// Whether `pin`'s tool is taken from a folder of one's own, and so not
+    /// downloaded.
+    fn covers(&self, pin: &Pin) -> bool {
+        match pin.name {
+            "ffmpeg" => self.ffmpeg_dir.is_some(),
+            "libvips" => self.vips_dir.is_some(),
+            _ => false,
+        }
+    }
+}
+
+/// Why the tools are not ready.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Missing {
+    /// This program is not there.
+    File(PathBuf),
+    /// This tool cannot be started, or ends with an error: what it said, or
+    /// what the system said, with the data folder's path taken out.
+    DoesNotRun { tool: String, detail: String },
+    /// FFmpeg does not list this encoder.
+    Encoder(String),
+}
+
+/// The tools' own folder in `data_dir`.
+fn home(data_dir: &Path) -> PathBuf {
+    data_dir.join(TOOLS).join(lock_id())
+}
+
+/// Where each tool is taken from: a folder of one's own when set, else
+/// `<data_dir>/tools/<lock_id>`.
+pub fn locate(data_dir: &Path, own: &Own) -> Tools {
+    let mut tools = Tools::in_dir(&home(data_dir));
+    if let Some(dir) = &own.ffmpeg_dir {
+        tools = tools.with_ffmpeg_in(dir);
+    }
+    if let Some(dir) = &own.vips_dir {
+        tools = tools.with_vips_in(dir);
+    }
+    tools
+}
+
+/// Each tool's name, program and the argument that asks its version.
+fn programs(tools: &Tools) -> [(&'static str, &Path, &'static str); 4] {
+    [
+        ("ffmpeg", &tools.ffmpeg, "-version"),
+        ("ffprobe", &tools.ffprobe, "-version"),
+        ("vips", &tools.vips, "--version"),
+        ("vipsheader", &tools.vipsheader, "--version"),
+    ]
+}
+
+/// Every file there (cheap: no tool is run). Used before each check-in. A
+/// bare name (the tests' tools on the path) is found by the system when it
+/// runs, so there is nothing to look at for it.
+pub fn present(tools: &Tools) -> Result<(), Missing> {
+    for (_, program, _) in programs(tools) {
+        let bare = program
+            .parent()
+            .is_none_or(|parent| parent.as_os_str().is_empty());
+        if !bare && !program.is_file() {
+            return Err(Missing::File(program.to_path_buf()));
+        }
+    }
+    Ok(())
+}
+
+/// `present`, then the four version runs and the encoders line. No run has a
+/// time limit; a cancel ends it.
+pub async fn probe(tools: &Tools, cancel: &CancellationToken) -> Result<(), Missing> {
+    present(tools)?;
+    for (tool, program, flag) in programs(tools) {
+        answer(tool, program, &[flag], cancel).await?;
+    }
+    let listed = answer(
+        "ffmpeg",
+        &tools.ffmpeg,
+        &["-hide_banner", "-encoders"],
+        cancel,
+    )
+    .await?;
+    for encoder in ENCODERS {
+        let found = listed
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some(encoder));
+        if !found {
+            return Err(Missing::Encoder(encoder.to_owned()));
+        }
+    }
+    Ok(())
+}
+
+/// What `program` wrote on its standard output, when it ended with 0.
+async fn answer(
+    tool: &str,
+    program: &Path,
+    args: &[&str],
+    cancel: &CancellationToken,
+) -> Result<String, Missing> {
+    let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let does_not_run = |detail: String| Missing::DoesNotRun {
+        tool: tool.to_owned(),
+        detail: match data_dir_of(program) {
+            Some(data_dir) => crate::job::without_data_dir(&detail, data_dir),
+            None => detail,
+        },
+    };
+    match tools::run(program, &args, cancel, None).await {
+        Ok(ran) if ran.ok => Ok(ran.stdout),
+        Ok(ran) => {
+            let line = tools::last_line(&ran.stderr);
+            Err(does_not_run(if line.is_empty() {
+                "It ended with an error".to_owned()
+            } else {
+                line
+            }))
+        }
+        Err(JobError::Cancelled) => Err(does_not_run("The check was stopped".to_owned())),
+        // The system's own words: "Cannot run ffmpeg: <why>".
+        Err(JobError::Encoder(detail)) => Err(does_not_run(detail)),
+        Err(other) => Err(does_not_run(other.to_string())),
+    }
+}
+
+/// The data directory of a program the app downloaded, which sits under
+/// `<data_dir>/tools/<lock_id>/`; none for a folder of one's own.
+fn data_dir_of(program: &Path) -> Option<&Path> {
+    let id = lock_id();
+    program
+        .ancestors()
+        .find(|dir| {
+            dir.file_name().is_some_and(|name| name == id.as_str())
+                && dir
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|name| name == TOOLS)
+        })
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+}
+
+/// How a fetch ended when the tools are not in place.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FetchError {
+    /// The data folder's volume has `has` bytes free, and the download needs `needs`.
+    #[error("needs {needs} bytes free, has {has}")]
+    NoSpace { needs: u64, has: u64 },
+    /// The archive could not be had, three times: why, with no address.
+    #[error("the download failed: {0}")]
+    Unreachable(String),
+    /// What came, three times, was not the pinned archive (another SHA-256 or
+    /// another size). It was deleted and never unpacked.
+    #[error("the download is not the pinned archive")]
+    NotTheFile,
+    /// The archive could not be unpacked, or names a path that is refused.
+    #[error("the archive cannot be unpacked: {0}")]
+    Unpack(String),
+    #[error("the download was cancelled")]
+    Cancelled,
+}
+
+/// Downloads and unpacks the pins whose tool is not a folder of one's own,
+/// into `<data_dir>/tools/<lock_id>`; `progress` gets bytes so far and bytes
+/// in all. Removes other folders under `<data_dir>/tools` once ready.
+pub async fn fetch(
+    data_dir: &Path,
+    own: &Own,
+    host: &dyn Host,
+    version: &str,
+    progress: &(dyn Fn(u64, u64) + Sync),
+    cancel: &CancellationToken,
+) -> Result<(), FetchError> {
+    fetch_from(
+        &pins(),
+        data_dir,
+        own,
+        host,
+        version,
+        progress,
+        cancel,
+        &Pacing::default(),
+    )
+    .await
+}
+
+/// `fetch` of these pins, with these waits: the tests give their own.
+///
+/// When every pin wanted is ready (listed in `ready.json` with the same
+/// SHA-256, each of its files there with its size), nothing is asked.
+/// Otherwise every pin wanted is fetched again: the volume must first have
+/// twice the archives' sizes free (an archive and its files), else `NoSpace`
+/// before any request; then, with the archives downloaded, the size of the
+/// files to unpack, read from the archives.
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_from(
+    pins: &[Pin],
+    data_dir: &Path,
+    own: &Own,
+    host: &dyn Host,
+    version: &str,
+    progress: &(dyn Fn(u64, u64) + Sync),
+    cancel: &CancellationToken,
+    pacing: &Pacing,
+) -> Result<(), FetchError> {
+    if cancel.is_cancelled() {
+        return Err(FetchError::Cancelled);
+    }
+    let tools_dir = data_dir.join(TOOLS);
+    let id = lock_id();
+    let home = tools_dir.join(&id);
+    let wanted: Vec<&Pin> = pins.iter().filter(|pin| !own.covers(pin)).collect();
+    if is_ready(&home, &wanted) {
+        remove_others(&tools_dir, &id);
+        return Ok(());
+    }
+    for pin in &wanted {
+        check_pin(pin)?;
+    }
+
+    let needs = wanted
+        .iter()
+        .map(|pin| pin.size)
+        .fold(0u64, u64::saturating_add)
+        .saturating_mul(2);
+    std::fs::create_dir_all(&tools_dir)
+        .map_err(|_| FetchError::Unpack("The tools' folder cannot be made".into()))?;
+    // A volume whose free space cannot be read is taken as full.
+    let has = host.free_space(&tools_dir).unwrap_or(0);
+    if has < needs {
+        let _ = std::fs::remove_dir(&tools_dir);
+        return Err(FetchError::NoSpace { needs, has });
+    }
+
+    let part = tools_dir.join(format!("{id}.part"));
+    let _ = std::fs::remove_dir_all(&part);
+    let made = match std::fs::create_dir(&part) {
+        Ok(()) => {
+            let fetching = Fetching {
+                wanted: &wanted,
+                part: &part,
+                home: &home,
+                id: &id,
+                host,
+                progress,
+                cancel,
+                pacing,
+            };
+            fetching.run(version).await
+        }
+        Err(_) => Err(FetchError::Unpack(
+            "The tools' folder cannot be made".into(),
+        )),
+    };
+    let _ = std::fs::remove_dir_all(&part);
+    match made {
+        Ok(()) => {
+            remove_others(&tools_dir, &id);
+            Ok(())
+        }
+        Err(error) => {
+            // Only when empty: earlier copies stay.
+            let _ = std::fs::remove_dir(&tools_dir);
+            Err(error)
+        }
+    }
+}
+
+/// A pin's address and paths, checked before anything is asked.
+fn check_pin(pin: &Pin) -> Result<(), FetchError> {
+    let secure = url::Url::parse(&pin.url).is_ok_and(|url| allowed(&url));
+    if !secure {
+        return Err(FetchError::Unreachable(format!(
+            "The address of {} is not https",
+            pin.name
+        )));
+    }
+    for (from, to) in &pin.files {
+        if !inside(from) || !inside(to) || from.ends_with('/') != to.ends_with('/') {
+            return Err(FetchError::Unpack(format!(
+                "The lock maps {from} of {} to {to}, which is not a path inside the tools",
+                pin.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// `https`, or plain `http` to the machine itself (the tests' servers), as
+/// the build script takes it.
+fn allowed(url: &url::Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => matches!(url.host_str(), Some("127.0.0.1" | "localhost")),
+        _ => false,
+    }
+}
+
+/// A relative path with `/` that stays inside the folder it is relative to
+/// and names a file Windows can make: no part is empty, `.` or `..`, holds a
+/// `:`, ends in a dot or a space, or is a name Windows reserves (`CON`,
+/// `NUL`, `COM1`…, with any extension). A folder's path may end in `/`.
+fn inside(path: &str) -> bool {
+    if path.is_empty() || path.contains('\\') || path.contains('\0') || path.starts_with('/') {
+        return false;
+    }
+    let path = path.strip_suffix('/').unwrap_or(path);
+    path.split('/').all(|part| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && !part.contains(':')
+            && !part.ends_with('.')
+            && !part.ends_with(' ')
+            && !reserved(part)
+    })
+}
+
+/// A device name of Windows, whatever its case and extension.
+fn reserved(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part).to_ascii_lowercase();
+    let mut chars = stem.chars();
+    let head: String = chars.by_ref().take(3).collect();
+    let rest: Vec<char> = chars.collect();
+    match (head.as_str(), rest.as_slice()) {
+        ("con" | "prn" | "aux" | "nul", []) => true,
+        ("com" | "lpt", [c]) => c.is_ascii_digit() || matches!(c, '¹' | '²' | '³'),
+        _ => false,
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Ready {
+    lock: String,
+    archives: Vec<ReadyArchive>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ReadyArchive {
+    name: String,
+    version: String,
+    sha256: String,
+    files: Vec<ReadyFile>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ReadyFile {
+    path: String,
+    size: u64,
+}
+
+/// Whether `home` holds every pin of `wanted`, by its `ready.json`: the same
+/// SHA-256, each file listed there with its size.
+fn is_ready(home: &Path, wanted: &[&Pin]) -> bool {
+    let ready: Option<Ready> = std::fs::read(home.join(READY))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let archives = ready.map(|r| r.archives).unwrap_or_default();
+    wanted.iter().all(|pin| {
+        archives.iter().any(|archive| {
+            archive.name == pin.name
+                && archive.sha256 == pin.sha256
+                && !archive.files.is_empty()
+                && archive.files.iter().all(|file| {
+                    inside(&file.path)
+                        && std::fs::metadata(at(home, &file.path))
+                            .is_ok_and(|m| m.is_file() && m.len() == file.size)
+                })
+        })
+    })
+}
+
+/// `relative`, a path with `/`, under `dir`.
+fn at(dir: &Path, relative: &str) -> PathBuf {
+    let mut path = dir.to_path_buf();
+    path.extend(relative.split('/').filter(|part| !part.is_empty()));
+    path
+}
+
+/// Removes everything under `tools_dir` but the folder `id`: earlier copies,
+/// and what a fetch cut short left.
+fn remove_others(tools_dir: &Path, id: &str) {
+    let Ok(entries) = std::fs::read_dir(tools_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name() == id {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(&path);
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// One fetch's work, inside its part folder.
+struct Fetching<'a> {
+    wanted: &'a [&'a Pin],
+    part: &'a Path,
+    home: &'a Path,
+    id: &'a str,
+    host: &'a dyn Host,
+    progress: &'a (dyn Fn(u64, u64) + Sync),
+    cancel: &'a CancellationToken,
+    pacing: &'a Pacing,
+}
+
+impl Fetching<'_> {
+    /// Downloads every archive, then unpacks them into `<part>/<id>`, writes
+    /// `ready.json` and renames that folder to `home`.
+    async fn run(&self, version: &str) -> Result<(), FetchError> {
+        let http = client(version)?;
+        let all = self
+            .wanted
+            .iter()
+            .map(|pin| pin.size)
+            .fold(0u64, u64::saturating_add);
+        let mut done = 0u64;
+        let mut archives = Vec::new();
+        for pin in self.wanted {
+            let file = self.part.join(format!("{}.zip", pin.name));
+            self.download(&http, pin, &file, done, all).await?;
+            done = done.saturating_add(pin.size);
+            archives.push(((*pin).clone(), file));
+        }
+
+        // What each archive gives, read from its central directory.
+        let listed = archives.clone();
+        let plans = blocking(move || {
+            listed
+                .iter()
+                .map(|(pin, file)| plan(pin, file))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .await?;
+        let needs = plans
+            .iter()
+            .flatten()
+            .map(|chosen| chosen.entry.size)
+            .fold(0u64, u64::saturating_add);
+        let has = self.host.free_space(self.part).unwrap_or(0);
+        if has < needs {
+            return Err(FetchError::NoSpace { needs, has });
+        }
+
+        let tree = self.part.join(self.id);
+        let into = tree.clone();
+        let cancel = self.cancel.clone();
+        let id = self.id.to_owned();
+        blocking(move || {
+            let mut ready = Ready {
+                lock: id,
+                archives: Vec::new(),
+            };
+            for ((pin, file), chosen) in archives.iter().zip(&plans) {
+                let files = unpack(pin, file, chosen, &into, &cancel)?;
+                ready.archives.push(ReadyArchive {
+                    name: pin.name.to_owned(),
+                    version: pin.version.clone(),
+                    sha256: pin.sha256.clone(),
+                    files,
+                });
+            }
+            let json = serde_json::to_vec_pretty(&ready).map_err(|_| cannot_write())?;
+            std::fs::write(into.join(READY), json).map_err(|_| cannot_write())
+        })
+        .await?;
+
+        // One rename makes the finished folder visible; the one it replaces
+        // goes with the part folder.
+        if self.home.exists() {
+            std::fs::rename(self.home, self.part.join("earlier"))
+                .map_err(|_| FetchError::Unpack("The earlier tools cannot be moved".into()))?;
+        }
+        std::fs::rename(&tree, self.home)
+            .map_err(|_| FetchError::Unpack("The tools cannot be put in place".into()))
+    }
+
+    /// Up to three tries of `pin`'s archive into `file`; each failed try
+    /// deletes what it wrote.
+    async fn download(
+        &self,
+        http: &reqwest::Client,
+        pin: &Pin,
+        file: &Path,
+        done: u64,
+        all: u64,
+    ) -> Result<(), FetchError> {
+        let mut last = FetchError::Unreachable("The download did not start".into());
+        for attempt in 0..TRIES {
+            if attempt > 0 {
+                let wait = self.pacing.retry_unit * attempt;
+                tokio::select! {
+                    () = self.cancel.cancelled() => return Err(FetchError::Cancelled),
+                    () = tokio::time::sleep(wait) => {}
+                }
+            }
+            let Err(error) = self.try_once(http, pin, file, done, all).await else {
+                return Ok(());
+            };
+            // Deleted before any answer, `NotTheFile` among them.
+            let _ = tokio::fs::remove_file(file).await;
+            if error == FetchError::Cancelled {
+                return Err(error);
+            }
+            last = error;
+        }
+        Err(last)
+    }
+
+    async fn try_once(
+        &self,
+        http: &reqwest::Client,
+        pin: &Pin,
+        file: &Path,
+        done: u64,
+        all: u64,
+    ) -> Result<(), FetchError> {
+        let idle = self.pacing.idle_limit;
+        let response = tokio::select! {
+            () = self.cancel.cancelled() => return Err(FetchError::Cancelled),
+            r = tokio::time::timeout(idle, http.get(&pin.url).send()) => r,
+        };
+        let mut response = match response {
+            Err(_) => return Err(went_quiet()),
+            Ok(Err(error)) => return Err(FetchError::Unreachable(transport(error))),
+            Ok(Ok(response)) => response,
+        };
+        if !response.status().is_success() {
+            return Err(FetchError::Unreachable(format!(
+                "The server answered {}",
+                response.status().as_u16()
+            )));
+        }
+
+        let mut out = tokio::fs::File::create(file)
+            .await
+            .map_err(|_| cannot_write())?;
+        let mut hash = Sha256::new();
+        let mut received: u64 = 0;
+        loop {
+            let chunk = tokio::select! {
+                () = self.cancel.cancelled() => return Err(FetchError::Cancelled),
+                c = tokio::time::timeout(idle, response.chunk()) => c,
+            };
+            match chunk {
+                Err(_) => return Err(went_quiet()),
+                Ok(Err(_)) => {
+                    return Err(FetchError::Unreachable(format!(
+                        "The download stopped after {received} of {} bytes",
+                        pin.size
+                    )));
+                }
+                Ok(Ok(None)) => break,
+                Ok(Ok(Some(chunk))) => {
+                    received = received.saturating_add(chunk.len() as u64);
+                    if received > pin.size {
+                        return Err(FetchError::NotTheFile);
+                    }
+                    hash.update(&chunk);
+                    out.write_all(&chunk).await.map_err(|_| cannot_write())?;
+                    (self.progress)(done + received, all);
+                }
+            }
+        }
+        out.flush().await.map_err(|_| cannot_write())?;
+        drop(out);
+        if received != pin.size || hex(&hash.finalize()) != pin.sha256 {
+            return Err(FetchError::NotTheFile);
+        }
+        Ok(())
+    }
+}
+
+/// The client of the downloads: no key, no cookie, no referrer, the app's
+/// `User-Agent`, and redirects followed only to an address `allowed` takes.
+fn client(version: &str) -> Result<reqwest::Client, FetchError> {
+    reqwest::Client::builder()
+        .redirect(Policy::custom(|attempt| {
+            if attempt.previous().len() >= REDIRECTS {
+                attempt.error("too many redirects")
+            } else if allowed(attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .referer(false)
+        .user_agent(format!("lk-transcoder/{version}"))
+        .build()
+        .map_err(|_| FetchError::Unreachable("The download cannot start".into()))
+}
+
+fn went_quiet() -> FetchError {
+    FetchError::Unreachable("The server sent no byte for too long".into())
+}
+
+fn cannot_write() -> FetchError {
+    FetchError::Unpack("The tools cannot be written".into())
+}
+
+/// What a failure to send says, with no address and no cause's text.
+fn transport(error: reqwest::Error) -> String {
+    let error = error.without_url();
+    if error.is_connect() {
+        "The server could not be reached"
+    } else if error.is_timeout() {
+        "The server did not answer in time"
+    } else if error.is_redirect() {
+        "The server sent the download on too many times"
+    } else {
+        "The request failed"
+    }
+    .into()
+}
+
+/// `work` on a thread where blocking is allowed.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, FetchError> + Send + 'static,
+) -> Result<T, FetchError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|_| Err(FetchError::Unpack("The unpacking stopped".into())))
+}
+
+/// One entry of a zip archive's central directory.
+#[derive(Debug, Clone)]
+struct Entry {
+    name: String,
+    method: u16,
+    crc: u32,
+    packed: u64,
+    size: u64,
+    offset: u64,
+}
+
+/// An entry the pin names, and where it goes.
+#[derive(Debug, Clone)]
+struct Chosen {
+    entry: Entry,
+    path: String,
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn unreadable(pin: &Pin, why: impl std::fmt::Display) -> FetchError {
+    FetchError::Unpack(format!("The archive of {} cannot be read: {why}", pin.name))
+}
+
+/// The entries of the archive at `file` (no Zip64, no encryption, every name
+/// a path that stays inside), and of them those the pin names, each with the
+/// path it goes to.
+fn plan(pin: &Pin, file: &Path) -> Result<Vec<Chosen>, FetchError> {
+    let entries = entries(pin, file)?;
+    let mut chosen = Vec::new();
+    for (from, to) in &pin.files {
+        let folder = from.ends_with('/');
+        let picked: Vec<&Entry> = entries
+            .iter()
+            .filter(|entry| {
+                if folder {
+                    entry.name.starts_with(from.as_str()) && !entry.name.ends_with('/')
+                } else {
+                    entry.name == *from
+                }
+            })
+            .collect();
+        if picked.is_empty() {
+            return Err(FetchError::Unpack(format!(
+                "The archive of {} has no {from}, which the lock names",
+                pin.name
+            )));
+        }
+        for entry in picked {
+            let path = if folder {
+                format!("{to}{}", &entry.name[from.len()..])
+            } else {
+                to.clone()
+            };
+            if !inside(&path) {
+                return Err(FetchError::Unpack(format!(
+                    "{path} of {} is not inside the tools",
+                    pin.name
+                )));
+            }
+            chosen.push(Chosen {
+                entry: entry.clone(),
+                path,
+            });
+        }
+    }
+    Ok(chosen)
+}
+
+/// The central directory of a zip archive, read from its end.
+fn entries(pin: &Pin, path: &Path) -> Result<Vec<Entry>, FetchError> {
+    let broken = |why: &str| unreadable(pin, why);
+    let mut file = File::open(path).map_err(|_| broken("it cannot be opened"))?;
+    let len = file
+        .metadata()
+        .map_err(|_| broken("it cannot be opened"))?
+        .len();
+    // The end record is 22 bytes, followed by a comment of at most 65535.
+    let tail_len = len.min(22 + 0xffff);
+    let mut tail = vec![0u8; tail_len as usize];
+    file.seek(SeekFrom::Start(len - tail_len))
+        .and_then(|_| file.read_exact(&mut tail))
+        .map_err(|_| broken("it cannot be read"))?;
+    let end = (0..=tail.len().saturating_sub(22))
+        .rev()
+        .find(|&at| tail.len() >= at + 22 && u32_at(&tail, at) == 0x0605_4b50)
+        .ok_or_else(|| broken("it has no end of central directory"))?;
+    let count = u16_at(&tail, end + 10);
+    let size = u32_at(&tail, end + 12);
+    let at = u32_at(&tail, end + 16);
+    if count == 0xffff || size == 0xffff_ffff || at == 0xffff_ffff {
+        return Err(broken("it is a Zip64 archive"));
+    }
+    if u64::from(at) + u64::from(size) > len {
+        return Err(broken("its central directory is broken"));
+    }
+    let mut directory = vec![0u8; size as usize];
+    file.seek(SeekFrom::Start(u64::from(at)))
+        .and_then(|_| file.read_exact(&mut directory))
+        .map_err(|_| broken("it cannot be read"))?;
+
+    let mut list = Vec::with_capacity(usize::from(count));
+    let mut pos = 0usize;
+    for _ in 0..count {
+        if pos + 46 > directory.len() || u32_at(&directory, pos) != 0x0201_4b50 {
+            return Err(broken("its central directory is broken"));
+        }
+        let flags = u16_at(&directory, pos + 8);
+        let name_len = usize::from(u16_at(&directory, pos + 28));
+        let extra_len = usize::from(u16_at(&directory, pos + 30));
+        let comment_len = usize::from(u16_at(&directory, pos + 32));
+        let name_end = pos + 46 + name_len;
+        if name_end > directory.len() {
+            return Err(broken("its central directory is broken"));
+        }
+        let name = String::from_utf8_lossy(&directory[pos + 46..name_end]).into_owned();
+        let (packed, size, offset) = (
+            u32_at(&directory, pos + 20),
+            u32_at(&directory, pos + 24),
+            u32_at(&directory, pos + 42),
+        );
+        if flags & 1 != 0 {
+            return Err(unreadable(pin, format!("{name} is encrypted")));
+        }
+        if [packed, size, offset].contains(&0xffff_ffff) {
+            return Err(broken("it is a Zip64 archive"));
+        }
+        if !inside(&name) {
+            return Err(unreadable(
+                pin,
+                format!("the entry {name} is a path that leaves its folder"),
+            ));
+        }
+        list.push(Entry {
+            name,
+            method: u16_at(&directory, pos + 10),
+            crc: u32_at(&directory, pos + 16),
+            packed: u64::from(packed),
+            size: u64::from(size),
+            offset: u64::from(offset),
+        });
+        pos = name_end + extra_len + comment_len;
+    }
+    Ok(list)
+}
+
+/// Writes each chosen entry of the archive at `file` under `into`, streamed
+/// and checked against its size and CRC; answers the files written.
+fn unpack(
+    pin: &Pin,
+    file: &Path,
+    chosen: &[Chosen],
+    into: &Path,
+    cancel: &CancellationToken,
+) -> Result<Vec<ReadyFile>, FetchError> {
+    let mut archive = File::open(file).map_err(|_| unreadable(pin, "it cannot be opened"))?;
+    let mut written = Vec::with_capacity(chosen.len());
+    for one in chosen {
+        let size = write_entry(pin, &mut archive, &one.entry, &at(into, &one.path), cancel)?;
+        written.push(ReadyFile {
+            path: one.path.clone(),
+            size,
+        });
+    }
+    Ok(written)
+}
+
+fn write_entry(
+    pin: &Pin,
+    archive: &mut File,
+    entry: &Entry,
+    target: &Path,
+    cancel: &CancellationToken,
+) -> Result<u64, FetchError> {
+    let broken = || unreadable(pin, format!("{} is broken", entry.name));
+    let mut header = [0u8; 30];
+    archive
+        .seek(SeekFrom::Start(entry.offset))
+        .and_then(|_| archive.read_exact(&mut header))
+        .map_err(|_| broken())?;
+    if u32_at(&header, 0) != 0x0403_4b50 {
+        return Err(unreadable(
+            pin,
+            format!("{} has no local header", entry.name),
+        ));
+    }
+    let skip = u64::from(u16_at(&header, 26)) + u64::from(u16_at(&header, 28));
+    archive
+        .seek(SeekFrom::Current(skip as i64))
+        .map_err(|_| broken())?;
+    let raw = Read::by_ref(archive).take(entry.packed);
+    let mut reader: Box<dyn Read + '_> = match entry.method {
+        0 => Box::new(raw),
+        8 => Box::new(flate2::read::DeflateDecoder::new(raw)),
+        other => {
+            return Err(unreadable(
+                pin,
+                format!("{} uses compression {other}", entry.name),
+            ));
+        }
+    };
+
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| cannot_write())?;
+    }
+    let mut out = File::create(target).map_err(|_| cannot_write())?;
+    let mut crc = crc32fast::Hasher::new();
+    let mut written: u64 = 0;
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        if cancel.is_cancelled() {
+            return Err(FetchError::Cancelled);
+        }
+        let n = reader.read(&mut buffer).map_err(|_| broken())?;
+        if n == 0 {
+            break;
+        }
+        written += n as u64;
+        if written > entry.size {
+            return Err(unreadable(
+                pin,
+                format!("{} is larger than it says", entry.name),
+            ));
+        }
+        crc.update(&buffer[..n]);
+        out.write_all(&buffer[..n]).map_err(|_| cannot_write())?;
+    }
+    out.flush().map_err(|_| cannot_write())?;
+    if written != entry.size || crc.finalize() != entry.crc {
+        return Err(unreadable(
+            pin,
+            format!("{} does not match its CRC", entry.name),
+        ));
+    }
+    Ok(written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_that_leave_or_that_windows_refuses() {
+        for fine in [
+            "a",
+            "a/b.exe",
+            "vips/bin/",
+            "licences/ffmpeg/LICENSE",
+            "console.txt",
+            "com10",
+            "nul-ish",
+        ] {
+            assert!(inside(fine), "{fine}");
+        }
+        for refused in [
+            "",
+            "/abs",
+            "../x",
+            "a/../../x",
+            "a//b",
+            "./a",
+            "a\\b",
+            "C:/x",
+            "a/b:c",
+            "a.",
+            "a ",
+            "CON",
+            "con.txt",
+            "a/Nul",
+            "COM1",
+            "lpt9.log",
+            "com¹",
+            "a\0b",
+        ] {
+            assert!(!inside(refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_data_folder_of_a_download() {
+        let data = Path::new("data");
+        let tools = Tools::in_dir(&home(data));
+        assert_eq!(data_dir_of(&tools.vips), Some(data));
+        assert_eq!(data_dir_of(&tools.ffmpeg), Some(data));
+        assert_eq!(data_dir_of(Path::new("mine/ffmpeg.exe")), None);
+    }
+}

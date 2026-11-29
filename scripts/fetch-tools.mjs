@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Fetches the tools the Windows app bundles: each archive of tools.lock.json is
-// downloaded to a temporary directory and its SHA-256 compared with the lock's.
+// downloaded to a temporary directory and its SHA-256 and size compared with
+// the lock's. The app reads the same lock (its `size` for the free space and
+// the progress, its `licence` for the words it shows), so the size must be
+// the archive's own.
 // Only when every archive matches are the files the lock names unpacked, into
 // a directory beside the target that then takes its place. With every file in
 // place and a stamp of the lock's hash beside them, nothing is downloaded.
@@ -84,6 +87,12 @@ function readLock(file) {
 		if (!/^[0-9a-f]{64}$/.test(archive.sha256)) {
 			throw new Refusal(`The archive ${archive.name} has no SHA-256 of 64 hex digits in the lock.`);
 		}
+		if (archive.size !== undefined && !(Number.isSafeInteger(archive.size) && archive.size > 0)) {
+			throw new Refusal(`The archive ${archive.name} has a size in the lock that is not a whole number of bytes.`);
+		}
+		if (archive.licence !== undefined && !(typeof archive.licence === 'string' && archive.licence !== '')) {
+			throw new Refusal(`The archive ${archive.name} has a licence in the lock that is not words.`);
+		}
 		for (const [from, to] of Object.entries(archive.files ?? {})) {
 			if (!isInside(from) || !isInside(to) || from.endsWith('/') !== to.endsWith('/')) {
 				throw new Refusal(`The lock maps ${from} of ${archive.name} to ${to}, which is not a path inside the tools.`);
@@ -103,7 +112,7 @@ function inPlace(out, hash) {
 	}
 }
 
-/** Downloads `url` to `file`, answering the SHA-256 of what was written. */
+/** Downloads `url` to `file`, answering the SHA-256 and the size of what was written. */
 async function download(url, file) {
 	const response = await fetch(url, {
 		redirect: 'follow',
@@ -113,10 +122,14 @@ async function download(url, file) {
 		throw new Refusal(`${url} answered ${response.status}.`);
 	}
 	const hash = createHash('sha256');
+	let size = 0;
 	const body = Readable.fromWeb(response.body);
-	body.on('data', (chunk) => hash.update(chunk));
+	body.on('data', (chunk) => {
+		hash.update(chunk);
+		size += chunk.length;
+	});
 	await pipeline(body, createWriteStream(file));
-	return hash.digest('hex');
+	return { sha256: hash.digest('hex'), size };
 }
 
 /** The entries of a zip archive: name, method, sizes, CRC and where its data is. */
@@ -221,10 +234,15 @@ async function main() {
 			for (const archive of lock.archives) {
 				const file = join(temp, `${archive.name}.zip`);
 				console.log(`Downloading ${archive.name} ${archive.version} from ${archive.url}`);
-				const sha256 = await download(archive.url, file);
+				const { sha256, size } = await download(archive.url, file);
 				if (sha256 !== archive.sha256) {
 					throw new Refusal(
 						`The archive ${archive.name} (${archive.url}) has the SHA-256 ${sha256}, not ${archive.sha256} as the lock says. Nothing was copied.`
+					);
+				}
+				if (archive.size !== undefined && size !== archive.size) {
+					throw new Refusal(
+						`The archive ${archive.name} (${archive.url}) is ${size} bytes, not ${archive.size} as the lock says. Nothing was copied.`
 					);
 				}
 				downloaded.push([file, archive]);

@@ -405,6 +405,7 @@ fn the_limits_survive() {
     let both = Settings {
         force_software: true,
         limits,
+        ..Settings::default()
     };
     settings::save(dir.path(), &both).expect("saved");
     assert_eq!(settings::load(dir.path()), both);

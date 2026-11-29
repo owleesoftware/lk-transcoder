@@ -86,6 +86,34 @@ pub fn children(needles: &[&str]) -> Vec<String> {
         .filter(|line| needles.iter().all(|needle| line.contains(needle)))
         .collect()
 }
+
+/// A program of the test's own in `dir`, named `name` with the system's
+/// extension, that prints `says` and ends with 0 whatever it is given. It is
+/// built with `rustc`, which every machine that builds the tests has, so it
+/// is a real program on each system and no shell is involved.
+pub fn stand_in(dir: &Path, name: &str, says: &str) -> PathBuf {
+    let source = dir.join(format!("{name}.rs"));
+    std::fs::write(
+        &source,
+        format!("fn main() {{\n    print!(\"{{}}\", {says:?});\n}}\n"),
+    )
+    .expect("written");
+    let program = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let out = Command::new("rustc")
+        .arg("--edition=2024")
+        .arg("-o")
+        .arg(&program)
+        .arg(&source)
+        .output()
+        .expect("rustc, which builds the tests, on the path");
+    assert!(
+        out.status.success(),
+        "rustc {source:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    program
+}
+
 /// A temporary directory that the pictures are made in.
 pub struct Pictures {
     dir: TempDir,
