@@ -7,8 +7,9 @@
 # pull request can be installed before anything is published, and runs the
 # smoke test of the installed app (scripts/smoke.ps1), which presses Download
 # in the window, so it reaches the makers' addresses as the first job's real
-# download does; its pictures of the first start and of the screen after the
-# download are the artifact `screens`. It publishes nothing and sees no
+# download does, then "Get a code in Lightkeeper", which must start a browser;
+# its pictures of the first start and of the screen after the download are the
+# artifact `screens`. It publishes nothing and sees no
 # secret.
 # Every action is pinned to a commit; the version is in the comment.
 name: Check

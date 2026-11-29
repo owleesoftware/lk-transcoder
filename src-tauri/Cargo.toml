@@ -35,9 +35,15 @@ tokio-util = "0.7.20"
 url = "2.5.9"
 
 # `ShellExecuteW`, which opens Lightkeeper's address in the default browser
-# (`open_lightkeeper`); the app already links this crate through Tauri.
+# (`open_lightkeeper`), with COM initialised on its thread; the app already
+# links this crate through Tauri.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -17,9 +17,14 @@ The smoke test of the installed app, run by the `installer` job of
    minutes for the heading of the pairing screen, "Connect this
    transcoder", takes screens/after-download.png, and checks that the data
    folder holds tools\<id>\ffmpeg\ffmpeg.exe;
-6. starts the app a second time and sees that second process end, with exit
+6. presses "Get a code in Lightkeeper" the same way and, within 15 seconds,
+   requires that the window does not say "The browser could not be opened"
+   and that a browser process that was not running before the press has
+   started (it prints what started, and the handler Windows has for
+   `https`); then it ends the processes the press started, and only those;
+7. starts the app a second time and sees that second process end, with exit
    code 0, while the first stays;
-7. closes the window, which ends the app, and uninstalls silently.
+8. closes the window, which ends the app, and uninstalls silently.
 
 Each step that fails ends the script with a sentence that names it. However
 it ends, the app is not left running, an install it made is uninstalled, and
@@ -45,11 +50,18 @@ $WindowWait = 60
 $DrawWait = 12
 $SecondWait = 30
 $EndWait = 30
+$LeftWait = 10
 $TreeWait = 60
 $DownloadWait = 300
+$BrowserWait = 15
 # The words of the page it looks for, as src/lib/text.ts has them.
 $DownloadButton = 'Download'
 $ConnectHeading = 'Connect this transcoder'
+$LightkeeperButton = 'Get a code in Lightkeeper'
+$LightkeeperFailed = 'The browser could not be opened. Go to app.lkpr.site and open Queue.'
+# The programs of the browsers a runner may have, without `.exe`; the one the
+# handler of `https` names is added to them.
+$Browsers = @('msedge', 'chrome', 'firefox', 'brave', 'opera', 'iexplore', 'OpenWith')
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
@@ -251,9 +263,48 @@ function Uninstall([string]$dir) {
     if (-not (Remove-Folder $dir)) { Fail "The install folder $dir could not be removed after the uninstall." }
 }
 
+# The handler Windows has for `https`: the user's choice and the program its
+# class starts, for the log.
+function Get-HttpsHandler {
+    $choice = 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice'
+    $progId = if (Test-Path $choice) { (Get-Item $choice).GetValue('ProgId') } else { $null }
+    $command = $null
+    if ($progId) {
+        $key = "Registry::HKEY_CLASSES_ROOT\$progId\shell\open\command"
+        if (Test-Path $key) { $command = (Get-Item $key).GetValue('') }
+    }
+    [pscustomobject]@{ Choice = $choice; ProgId = $progId; Command = $command }
+}
+
+# What began since `$before` (a set of process ids), the app's own processes
+# left out: `New`, every such process; `Browser`, those whose program is one
+# of `$names`; `Opened`, those and every process under one, the press's.
+function Get-Started($before, $names, [string]$dir) {
+    $appIds = @(Get-AppProcesses $dir | ForEach-Object { [int]$_.ProcessId })
+    $new = @(Get-CimInstance Win32_Process |
+        Where-Object { -not $before.Contains([int]$_.ProcessId) -and $appIds -notcontains [int]$_.ProcessId })
+    $browser = @($new | Where-Object { $names.Contains([System.IO.Path]::GetFileNameWithoutExtension($_.Name)) })
+    $ids = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($process in $browser) { [void]$ids.Add([int]$process.ProcessId) }
+    do {
+        $grew = $false
+        foreach ($process in $new) {
+            if ($ids.Contains([int]$process.ParentProcessId) -and $ids.Add([int]$process.ProcessId)) { $grew = $true }
+        }
+    } while ($grew)
+    [pscustomobject]@{
+        New = $new
+        Browser = @($browser | Where-Object { $_.Name -notlike 'OpenWith*' })
+        Opened = @($new | Where-Object { $ids.Contains([int]$_.ProcessId) })
+    }
+}
+
 $data = Join-Path $env:LOCALAPPDATA $Identifier
 $dir = $null
 $uninstalled = $false
+# The processes "Get a code in Lightkeeper" started, ended once seen (and at
+# the clean-up, should a step fail between).
+$opened = @()
 
 try {
     Step 'What the runner has'
@@ -370,6 +421,69 @@ try {
     $size = (Get-ChildItem $data -Recurse -File | Measure-Object -Property Length -Sum).Sum
     Write-Host "The data folder holds tools\$($fetched[0].Name)\ffmpeg\ffmpeg.exe; $size bytes in all."
 
+    Step "Press $LightkeeperButton"
+    $handler = Get-HttpsHandler
+    Write-Host "The handler of https: ProgId '$($handler.ProgId)' ($($handler.Choice)); its command: $($handler.Command)."
+    $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $Browsers) { [void]$names.Add($name) }
+    if ($handler.Command -match '^\s*"([^"]+)"|^\s*(\S+)') {
+        $program = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+        [void]$names.Add([System.IO.Path]::GetFileNameWithoutExtension($program))
+    }
+    $button = Wait-Named $page $LightkeeperButton ([System.Windows.Automation.ControlType]::Button) $TreeWait
+    if (-not $button) {
+        Write-Host "The accessibility tree of the window, with no button '$LightkeeperButton' in it:"
+        Show-Tree $page
+        Fail "No button named '$LightkeeperButton' was found in the window's accessibility tree within $TreeWait seconds."
+    }
+    $invoke = $null
+    if (-not $button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+        Fail "The button '$LightkeeperButton' offers no Invoke pattern."
+    }
+    $before = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($process in Get-CimInstance Win32_Process) { [void]$before.Add([int]$process.ProcessId) }
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $names.Contains($_.ProcessName) } |
+        ForEach-Object { "$($_.ProcessName) ($($_.Id))" })
+    Write-Host "Browsers running before the press: $(if ($running) { $running -join ', ' } else { 'none' })."
+    Write-Host "Found the button '$($button.Current.Name)'; invoking it."
+    $invoke.Invoke()
+    $pressed = Get-Date
+    $deadline = $pressed.AddSeconds($BrowserWait)
+    do {
+        Start-Sleep -Milliseconds 500
+        if (Find-Named $page $LightkeeperFailed) {
+            Fail "The window says '$LightkeeperFailed' after '$LightkeeperButton' was pressed."
+        }
+        $seen = Get-Started $before $names $dir
+        $opened = $seen.Opened
+    } while ((Get-Date) -lt $deadline -and -not $seen.Browser)
+    if ($seen.Browser) {
+        # A browser starts its other processes in the next moments: those are
+        # the press's too.
+        Start-Sleep -Seconds 3
+        $seen = Get-Started $before $names $dir
+        $opened = $seen.Opened
+    }
+    Write-Host "Processes that began within $([int]((Get-Date) - $pressed).TotalSeconds) seconds of the press:"
+    foreach ($process in $seen.New) {
+        Write-Host ("  {0} ({1}, parent {2}): {3}" -f $process.Name, $process.ProcessId, $process.ParentProcessId, $process.CommandLine)
+    }
+    if (Find-Named $page $LightkeeperFailed) {
+        Fail "The window says '$LightkeeperFailed' after '$LightkeeperButton' was pressed."
+    }
+    $started = $seen.Browser
+    if (-not $started) {
+        Fail ("No browser started within $BrowserWait seconds of pressing '$LightkeeperButton' (the handler of https: " +
+            "ProgId '$($handler.ProgId)', command '$($handler.Command)'; browsers looked for: $(@($names) -join ', ')).")
+    }
+    Write-Host "The press started $($started[0].Name) ($($started[0].ProcessId)): $($started[0].CommandLine)"
+    Write-Host 'The window does not say that the browser could not be opened.'
+    foreach ($process in $opened) {
+        Write-Host "Ending $($process.Name) ($($process.ProcessId)), started by the press."
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    $opened = @()
+
     Step 'Start the app a second time'
     $second = Start-Process -FilePath $exe -PassThru
     if (-not $second.WaitForExit($SecondWait * 1000)) {
@@ -387,9 +501,15 @@ try {
     [SmokeWindows]::PostMessageW($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
     if (-not $first.WaitForExit($EndWait * 1000)) { Fail "The app was still running $EndWait seconds after its window was closed." }
     Write-Host "The app ended, with exit code $($first.ExitCode)."
-    Start-Sleep -Seconds 2
-    $left = @(Get-AppProcesses $dir)
-    if ($left) { Fail "Processes of the app were left once it had ended: $($left.Name -join ', ')." }
+    # WebView2's processes end on their own once the app has gone, a moment
+    # after it (on the runner, more than 2 seconds at times).
+    $deadline = (Get-Date).AddSeconds($LeftWait)
+    do {
+        Start-Sleep -Milliseconds 500
+        $left = @(Get-AppProcesses $dir)
+    } while ($left -and (Get-Date) -lt $deadline)
+    if ($left) { Fail "Processes of the app were left $LeftWait seconds after it had ended: $($left.Name -join ', ')." }
+    Write-Host 'No process of the app is left.'
 
     Step 'Uninstall silently'
     Uninstall $dir
@@ -401,6 +521,10 @@ try {
     }
 } finally {
     Step 'Clean up'
+    foreach ($process in $opened) {
+        Write-Host "Ending $($process.Name) ($($process.ProcessId)), started by '$LightkeeperButton'."
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+    }
     Stop-App $dir
     if ($dir -and -not $uninstalled -and (Get-UninstallEntry)) {
         try {

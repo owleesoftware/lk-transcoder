@@ -76,18 +76,49 @@ fn open_address(address: &str) -> std::io::Result<()> {
 }
 
 /// `address` opened with the verb `open` by the handler Windows has for its
-/// scheme. The answer is more than 32 when it was opened.
+/// scheme, on a thread of its own: the handler may be a Shell extension, so
+/// `ShellExecuteW` asks for COM on the calling thread, and a worker of the
+/// async runtime has none. The thread initialises COM for itself, makes the
+/// call and uninitialises it before it ends.
 #[cfg(windows)]
 fn open_address(address: &str) -> std::io::Result<()> {
+    let address = address.to_owned();
+    std::thread::spawn(move || shell_execute(&address))
+        .join()
+        .map_err(|_| std::io::Error::other("the thread that opens the address ended early"))?
+}
+
+/// `ShellExecuteW` between `CoInitializeEx` and `CoUninitialize` on this
+/// thread. The answer of the call is more than 32 when it was opened.
+#[cfg(windows)]
+fn shell_execute(address: &str) -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let verb = wide("open");
     let file = wide(address);
-    // SAFETY: both strings end with a nul and outlive the call; the window,
-    // the parameters and the directory are null, which the call takes as
-    // none.
+    // SAFETY: the reserved argument is null, as the call requires, and the
+    // flags are two of its own constants. It touches only this thread's COM
+    // state.
+    let initialised = unsafe {
+        CoInitializeEx(
+            std::ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        )
+    };
+    // S_OK and S_FALSE (already initialised the same way) are each balanced by
+    // one `CoUninitialize`. RPC_E_CHANGED_MODE (initialised another way
+    // before) is not ours to undo; the call is made all the same, as it is
+    // after any other failure, which leaves nothing to undo either.
+    let ours = initialised >= 0 && initialised != RPC_E_CHANGED_MODE;
+    // SAFETY: both strings end with a nul and outlive the call, which only
+    // reads them; the window, the parameters and the directory are null,
+    // which the call takes as none.
     let answer = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -98,6 +129,11 @@ fn open_address(address: &str) -> std::io::Result<()> {
             SW_SHOWNORMAL,
         )
     };
+    if ours {
+        // SAFETY: on the thread that initialised COM, once for its one
+        // successful `CoInitializeEx`, after the last use of COM here.
+        unsafe { CoUninitialize() };
+    }
     if answer as usize > 32 {
         Ok(())
     } else {

@@ -131,13 +131,17 @@ Tests that run no encode take nothing.
   Windows the Shell's `ShellExecuteW` with the verb `open` (through
   `windows-sys`, which Tauri already links), the handler Windows has for
   `https`, with no shell and no program looked for on the path
-  (`explorer.exe` with an address that has a query string is not reliable);
+  (`explorer.exe` with an address that has a query string is not reliable),
+  on a short-lived thread of its own that initialises COM for itself
+  (`CoInitializeEx`, apartment-threaded, OLE1 DDE off) and uninitialises it
+  before it ends, as the Shell asks, since the handler may be a Shell
+  extension (a worker of the async runtime has no apartment);
   `open` on a Mac and `xdg-open` elsewhere, for development. No opener
   plugin is used, so none of its permissions exists to grant. A browser that
   cannot be opened is the error `browser`, and Connect then says "The
   browser could not be opened. Go to app.lkpr.site and open Queue." under
   the button, in a live region that is always in the page. `scripts/smoke.ps1`
-  does not press it.
+  presses it on the runner (below).
 - One copy of the app runs at a time: `tauri-plugin-single-instance` makes a
   second launch bring the first window to the front and end. Behind it,
   `Engine::start` takes an exclusive lock of the system on
@@ -664,7 +668,14 @@ goes however the job ends. A job of a kind the app does not know is still
   "Connect this transcoder", saves `screens/after-download.png`, and checks
   that the data folder holds `tools\<id>\ffmpeg\ffmpeg.exe` (so the
   `installer` job reaches the makers' addresses too; a button or heading
-  not found prints the accessibility tree); starts the app again and sees
+  not found prints the accessibility tree); presses "Get a code in
+  Lightkeeper" the same way and, within 15 seconds, requires that the
+  window does not say "The browser could not be opened…" and that a browser
+  process not running before the press has started (`msedge`, `chrome`,
+  `firefox` and the like, or the program the handler of `https` names; it
+  prints what started and that handler), then ends the processes the press
+  started and only those (the browser's and those under it); starts the app
+  again and sees
   that second process end, with exit code 0, while the first stays; closes
   the window, which ends the app; and uninstalls silently. Each step that
   fails ends it with a sentence that names it; however it ends, nothing of

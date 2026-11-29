@@ -390,33 +390,42 @@ mod tests {
         assert!(behind_the_gate(true, Some(OsStr::new("1"))));
     }
 
-    /// The window is granted each of the app's commands and the listening to
-    /// events, and nothing else: no plugin's own permission (the folder picker
-    /// and the browser are opened from Rust).
+    /// The window is granted each command `build.rs` lists, once, and the
+    /// listening to events, and nothing else: no grant to a command that does
+    /// not exist, and no plugin's own permission (the folder picker and the
+    /// browser are opened from Rust).
     #[test]
     fn the_capability_grants_the_commands_only() {
         let file: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
-        let granted: Vec<&str> = file["permissions"]
+        let mut granted: Vec<String> = file["permissions"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|p| p.as_str().unwrap())
+            .map(|p| p.as_str().unwrap().to_owned())
             .collect();
-        assert!(granted.contains(&"allow-open-lightkeeper"), "{granted:?}");
-        assert!(granted.contains(&"allow-show-licences"), "{granted:?}");
-        for permission in &granted {
-            assert!(
-                permission.starts_with("allow-")
-                    || ["core:event:allow-listen", "core:event:allow-unlisten"]
-                        .contains(permission),
-                "{permission} is not one of the app's own"
-            );
-            assert!(
-                !permission.starts_with("opener:") && !permission.starts_with("dialog:"),
-                "{permission}"
-            );
-        }
+        granted.sort();
+
+        // The commands of `build.rs`: the quoted names in its `.commands(&[...])`.
+        let build = include_str!("../build.rs");
+        let list = build
+            .split_once(".commands(&[")
+            .and_then(|(_, rest)| rest.split_once("])"))
+            .map(|(list, _)| list)
+            .expect("build.rs lists the commands");
+        let mut expected: Vec<String> = list
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(|command| format!("allow-{}", command.replace('_', "-")))
+            .chain([
+                "core:event:allow-listen".into(),
+                "core:event:allow-unlisten".into(),
+            ])
+            .collect();
+        expected.sort();
+        assert!(expected.contains(&"allow-open-lightkeeper".to_string()));
+        assert_eq!(granted, expected);
     }
 
     #[test]
