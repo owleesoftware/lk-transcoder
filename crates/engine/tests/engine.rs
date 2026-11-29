@@ -320,11 +320,19 @@ impl World {
         !support::children(&["thumbnail", &dir]).is_empty()
     }
 
-    async fn until_encoding(&self, bound: Duration) {
+    /// Waits until `h`'s job encodes. The listing of processes costs a
+    /// PowerShell on Windows, a second of CPU that the tests running beside
+    /// this one need, so it is asked only once the status says the download
+    /// is over (a cheap wait), and then four times a second.
+    async fn until_encoding(&self, h: &Handle, bound: Duration) {
         let started = Instant::now();
+        until(h, bound, "the original downloaded", |s| {
+            s.job.as_ref().is_some_and(|j| j.percent >= 10)
+        })
+        .await;
         while !self.encoding() {
             assert!(started.elapsed() < bound, "no encode within {bound:?}");
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
 
@@ -540,7 +548,7 @@ async fn cancelled_job_stops_and_reports_nothing() {
     })
     .await;
     let h = w.start();
-    w.until_encoding(Duration::from_secs(20)).await;
+    w.until_encoding(&h, Duration::from_secs(20)).await;
     assert!(h.status().borrow().job.is_some());
     let fired = Instant::now();
     cancel.store(true, Ordering::SeqCst);
@@ -751,7 +759,7 @@ async fn unauthorized_ends_the_work() {
     })
     .await;
     let h = w.start();
-    w.until_encoding(Duration::from_secs(20)).await;
+    w.until_encoding(&h, Duration::from_secs(20)).await;
     let fired = Instant::now();
     cut.store(true, Ordering::SeqCst);
     let s = until(&h, Duration::from_secs(1), "unauthorized", |s| {
@@ -824,7 +832,7 @@ async fn stop_reports_nothing() {
     })
     .await;
     let h = w.start();
-    w.until_encoding(Duration::from_secs(20)).await;
+    w.until_encoding(&h, Duration::from_secs(20)).await;
     tokio::time::timeout(Duration::from_secs(2), h.stop())
         .await
         .expect("stop ends the job at once");
@@ -1010,7 +1018,7 @@ async fn a_dropped_handle_ends_the_job() {
     })
     .await;
     let h = w.start();
-    w.until_encoding(Duration::from_secs(20)).await;
+    w.until_encoding(&h, Duration::from_secs(20)).await;
     drop(h);
     let started = Instant::now();
     while !w.work_files().is_empty() || w.host.awake().len() < 2 {

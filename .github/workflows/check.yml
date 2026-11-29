@@ -69,6 +69,8 @@ jobs:
       # The image tests once more with the prefixed form, to see what the tools
       # make of it.
       - name: The image tests with the tools' path prefixed with \\?\
+        # Seen even when a test before it failed.
+        if: ${{ !cancelled() }}
         env:
           LK_TRANSCODER_TOOLS: '\\?\${{ github.workspace }}\src-tauri\tools'
         run: cargo test -p lk-transcoder-engine --test image --locked --no-fail-fast
