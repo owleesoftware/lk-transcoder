@@ -184,22 +184,39 @@ writes it with `/bin/sh` or PowerShell.
 - What runs where. On this Mac: the five checks, `scripts/e2e.sh`, and
   `node scripts/fetch-tools.mjs` (download and check only). On GitHub, on
   `windows-latest`: `.github/workflows/check.yml` on every pull request and
-  every push to `main` (read-only, no secret, no installer: the tools fetched
-  and checked, `cargo fmt --check`, clippy and `cargo test --workspace` with
-  `--locked` and `LK_TRANSCODER_TOOLS` set to the bundled tools,
-  `bun run check`, `bun run test`), and `.github/workflows/release.yml` on a
-  version tag only. A pull request is merged only with the `check` workflow
-  green.
+  every push to `main` (read-only, no secret), with two jobs. `check`: the
+  tools fetched and checked, `cargo fmt --check`, clippy and
+  `cargo test --workspace` with `--locked` and `LK_TRANSCODER_TOOLS` set to
+  the bundled tools, the image tests once more with that path prefixed with
+  `\\?\` (the form Tauri's resource directory takes on Windows, which the
+  app simplifies with `dunce`), `bun run check`, `bun run test`.
+  `installer`: the NSIS installer built as the release builds it, but with
+  `bundle.createUpdaterArtifacts` set to false on the command line (no
+  signing key, so the placeholder key does not matter), uploaded as the
+  workflow artifact `installer`, kept 7 days. To install a pull request's
+  build: `gh run download <run id> --repo owleesoftware/lk-transcoder
+  --name installer`, then run the `-setup.exe` it holds. And
+  `.github/workflows/release.yml` on a version tag only. A pull request is
+  merged only with the `check` workflow green.
 - A release: raise the version in `src-tauri/tauri.conf.json`, in the
   workspace's `Cargo.toml` and in `package.json`, merge, then push the tag
   `v<version>`. `.github/workflows/release.yml` runs on that tag only, on
-  `windows-latest`: it checks that the tag is `v` and the version and that
-  the key is not the placeholder (`scripts/check-release.mjs`), fetches and
-  checks the tools, runs the engine's tests with the bundled libvips
-  (`LK_TRANSCODER_TOOLS`), then `tauri-apps/tauri-action` builds the installer, signs the update
-  and publishes the release with the installer, its signature and
-  `latest.json`. Every action is pinned to a commit, its version in a
-  comment.
+  `windows-latest`: it checks that the tag is `v` and the version, that the
+  three places of the version agree, that the tag's commit is on `main` and
+  that the key is not the placeholder (`scripts/check-release.mjs`), fetches
+  and checks the tools, runs the engine's tests with the bundled libvips
+  (`LK_TRANSCODER_TOOLS`), then `tauri-apps/tauri-action` builds the
+  installer, signs the update and uploads the installer, its signature and
+  `latest.json` to a draft release. The last step makes the draft public
+  only once those three are there (`check-release.mjs assets`), so
+  "latest" never points at half a release. Every action is pinned to a
+  commit, its version in a comment.
+- Taking back a bad release: delete it (`gh release delete v<version>
+  --repo owleesoftware/lk-transcoder`, and its tag), so that "latest", and
+  with it `latest.json`, falls back to the release before; then fix forward
+  with a higher version. Never re-release a lower or the same version: the
+  updater only goes up, and an app that installed the bad version stays on
+  it until a higher one is out.
 - The installer is not code-signed: Windows SmartScreen asks once
   ("Run anyway").
 

@@ -153,8 +153,16 @@ fn tools(handle: &AppHandle) -> tauri::Result<Tools> {
     if cfg!(debug_assertions) {
         Ok(Tools::from_env())
     } else {
-        Ok(Tools::in_dir(&handle.path().resource_dir()?.join("tools")))
+        Ok(Tools::in_dir(&tools_dir(&handle.path().resource_dir()?)))
     }
+}
+
+/// `tools` in the resource directory. On Windows that directory comes
+/// canonicalized, as `\\?\C:\...`: the prefix is dropped where the path
+/// does not need it, so the tools are run from the path they have always been
+/// run from.
+fn tools_dir(resource_dir: &std::path::Path) -> std::path::PathBuf {
+    dunce::simplified(resource_dir).join("tools")
 }
 
 /// Shows the main window and brings it to the front.
@@ -267,6 +275,30 @@ mod tests {
         assert_eq!(on_close(true, Some(asked), at(3_000)), Close::Wait);
         // Later, a page that never answered cannot hold the window open.
         assert_eq!(on_close(true, Some(asked), at(3_001)), Close::Quit);
+    }
+
+    #[test]
+    fn the_tools_directory_is_plain_where_it_can_be() {
+        use std::path::Path;
+
+        use super::tools_dir;
+
+        // A path with no prefix is only joined.
+        let plain = Path::new("resources");
+        assert_eq!(tools_dir(plain), plain.join("tools"));
+        // Windows's resource directory comes canonicalized, with `\\?\`: it
+        // goes where it is not needed (a drive, a share), and stays where it
+        // is (a name Windows cannot open without it).
+        if cfg!(windows) {
+            for (given, expected) in [
+                (r"\\?\C:\Program Files\App", r"C:\Program Files\App\tools"),
+                (r"\\?\UNC\server\share\App", r"\\server\share\App\tools"),
+                (r"\\?\C:\App\CON", r"\\?\C:\App\CON\tools"),
+                (r"\\?\C:\App\name.", r"\\?\C:\App\name.\tools"),
+            ] {
+                assert_eq!(tools_dir(Path::new(given)), Path::new(expected), "{given}");
+            }
+        }
     }
 
     #[test]
