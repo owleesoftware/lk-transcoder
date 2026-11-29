@@ -708,9 +708,9 @@ impl App {
         };
         // The last resort, never the ordinary way out: a wait that would not
         // end (a bug yet to be found) must not trap the window. After
-        // `QUIT_LIMIT` the quit returns and the app ends, the engine's lock
-        // and the tools' part folder left to the next start, which cleans
-        // both up.
+        // `QUIT_LIMIT` the quit returns and the app ends: the system frees
+        // the engine's lock as the process goes, and the tools' part folder
+        // is left to the next fetch, which removes it before it downloads.
         let _ = tokio::time::timeout(QUIT_LIMIT, ordinary).await;
     }
 }

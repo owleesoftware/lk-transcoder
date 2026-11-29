@@ -212,11 +212,15 @@ Tests that run no encode take nothing.
   command then forgets the key and shows Connect with the notice
   `unauthorized`, which stays when the gate goes on with no key. A command of
   the page that fails as a command (a refused permission, a broken bridge)
-  is never swallowed: `fetch_tools` and `cancel_fetch_tools` then show "The
+  is never swallowed: `fetch_tools` then shows "The
   download failed. Check the connection and try again." on the Tools screen
   and "The download failed. The copies already here are still used." in
   Settings, and the folder picker "The setting could not be saved. Try
-  again.".
+  again.". That failure of `fetch_tools` is cleared by a download that shows
+  its progress and by a change of folders, and a file, tool or encoder
+  missing is said over it. A `cancel_fetch_tools` that fails as a command
+  says nothing: the download goes on and shows its progress (saying it
+  failed would be untrue), and Cancel can be pressed again.
   `downloadFailed` is cleared by any look that finds the tools passing
   (the fallback after a failed download sets it again) and by a change of
   folders.
@@ -470,8 +474,9 @@ goes however the job ends. A job of a kind the app does not know is still
   sends no credential and its `User-Agent` is `lk-transcoder/<version>`; it
   is given up when no byte arrives for 60 seconds and tried three times; a
   refusal by the server (a 4xx) is `FetchError::Refused`, naming the pin,
-  and a 404 or a 410 is asked once, while a 5xx, a stall and a refused
-  connection are `Unreachable` after three tries. An
+  and a 404 or a 410 is asked once, while a 403 or a 429 (a limit, not an
+  address that is gone), a 5xx, a stall and a refused connection are
+  `Unreachable` after three tries. An
   archive whose SHA-256 differs is deleted and never unpacked; unpacking
   writes only the files the lock names (a path that leaves the folder, is
   absolute or has a name Windows reserves refuses the archive), into

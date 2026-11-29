@@ -1105,13 +1105,21 @@ async fn the_earlier_copy_is_kept_when_a_rename_fails_twice() {
 }
 
 /// What each answer of a pin's address that is not the archive ends in: a
-/// refusal by the server (4xx) names the pin, and a 404 or 410 is not tried
-/// again; a 5xx, a stall (above) and a refused connection are tried three
-/// times and are `Unreachable`.
+/// refusal by the server (a 4xx) names the pin, and a 404 or 410 is not tried
+/// again; a 403 or a 429 is a limit (a host's rate limit answers either), not
+/// an address that is gone, so it goes as a 5xx, a stall (above) and a
+/// refused connection go: tried three times and `Unreachable`.
 #[tokio::test]
 async fn a_refusal_by_the_server_is_told_from_an_unreachable_one() {
     let archive = ffmpeg_zip();
-    for (status, tries) in [(404u16, 1usize), (410, 1), (403, 3), (503, 3)] {
+    for (status, tries) in [
+        (404u16, 1usize),
+        (410, 1),
+        (400, 3),
+        (403, 3),
+        (429, 3),
+        (503, 3),
+    ] {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/ffmpeg.zip"))
@@ -1137,7 +1145,7 @@ async fn a_refusal_by_the_server_is_told_from_an_unreachable_one() {
             &pacing(),
         )
         .await;
-        if status < 500 {
+        if status < 500 && status != 403 && status != 429 {
             assert_eq!(
                 fetched,
                 Err(FetchError::Refused {

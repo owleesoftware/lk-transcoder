@@ -284,8 +284,9 @@ pub enum FetchError {
     #[error("the download failed: {0}")]
     Unreachable(String),
     /// The server of the pin `name` refused the download with `status`, a
-    /// 4xx: the address is gone or not given to this app. A 404 or a 410 is
-    /// asked once; any other refusal three times.
+    /// 4xx but a 403 or a 429 (a limit, which is `Unreachable` after three
+    /// tries): the address is gone or not given to this app. A 404 or a 410
+    /// is asked once; any other refusal three times.
     #[error("{name} could not be downloaded: its address answered {status}")]
     Refused { name: String, status: u16 },
     /// What came, three times, was not the pinned archive (another SHA-256 or
@@ -892,7 +893,10 @@ impl Fetching<'_> {
                 "The server sent the download to an address that is not allowed".into(),
             ));
         }
-        if response.status().is_client_error() {
+        // A 403 or a 429 is a limit (a host's rate limit answers either),
+        // not an address that is gone: it goes as a 5xx does.
+        let limited = matches!(response.status().as_u16(), 403 | 429);
+        if response.status().is_client_error() && !limited {
             return Err(FetchError::Refused {
                 name: pin.name.to_owned(),
                 status: response.status().as_u16(),

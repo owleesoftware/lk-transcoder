@@ -251,7 +251,7 @@ export class AppState {
 	#savingDirs = $state(false);
 	/** A change of the tools was refused for a job in hand. */
 	#refused = $state(false);
-	/** The last download, or its cancel, failed as a command: the view could not say how it ended. */
+	/** The last download failed as a command: the view could not say how it ended. */
 	#fetchFailed = $state(false);
 
 	#backend: Backend;
@@ -381,7 +381,7 @@ export class AppState {
 			}
 			return text.tools.failed[tools.reason] ?? text.tools.failed.unreachable;
 		}
-		if (this.#fetchFailed) return text.tools.failed.unreachable;
+		// What is missing is said over a failed command: it is what the gate found since.
 		if (tools?.state === 'missing' && tools.reason && tools.name) {
 			const sentences = {
 				file: text.tools.notThere,
@@ -391,6 +391,7 @@ export class AppState {
 			};
 			return sentences[tools.reason](tools.name);
 		}
+		if (this.#fetchFailed) return text.tools.failed.unreachable;
 		return '';
 	}
 
@@ -444,6 +445,8 @@ export class AppState {
 	async #saveDirs(key: DirKey, folder: string | null) {
 		const next = { ffmpegDir: this.tools?.ffmpegDir ?? null, vipsDir: this.tools?.vipsDir ?? null, [key]: folder };
 		this.dirsError = null;
+		// A change of folders is a new look: a failed download is no longer the news.
+		this.#fetchFailed = false;
 		this.#savingDirs = true;
 		try {
 			const word = await this.#backend.setToolsDirs(next.ffmpegDir, next.vipsDir);
@@ -476,8 +479,13 @@ export class AppState {
 		}
 	}
 
+	/**
+	 * Cancel. One that fails as a command says nothing: the download goes on
+	 * and shows its progress, so "The download failed" would be untrue, and
+	 * Cancel can be pressed again.
+	 */
 	async cancelFetchTools() {
-		if (!(await this.#backend.cancelFetchTools())) this.#fetchFailed = true;
+		await this.#backend.cancelFetchTools();
 	}
 
 	/** Settings' sentence: a download again failed, and the copies in place are used. */

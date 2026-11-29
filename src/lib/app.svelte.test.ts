@@ -391,14 +391,31 @@ describe('tools_state', () => {
 		f.sendView(toolsView({ state: 'downloading', done: 0, total: 1 }));
 		expect(app.toolsMessage).toBe('');
 
-		// A cancel that fails says so too.
+		// A change of folders clears it.
 		f.sendView(toolsView(MISSING));
-		const cancelling = fake(toolsView(MISSING));
+		await app.fetchTools();
+		expect(app.toolsMessage).toBe('The download failed. Check the connection and try again.');
+		await app.useDownload('vipsDir');
+		expect(app.toolsMessage).toBe('');
+		expect(app.toolsDownloadFailed).toBe(false);
+
+		// A file missing from a folder of one's own is said over a stale failure.
+		await app.fetchTools();
+		f.sendView(toolsView({ state: 'missing', reason: 'file', name: 'vips.exe', bytes: 0 }));
+		expect(app.toolsMessage).toBe('vips.exe is not in that folder.');
+	});
+
+	test('a cancel that fails says nothing: the download goes on and shows its progress', async () => {
+		const cancelling = fake(toolsView({ state: 'downloading', done: 1, total: 4 }));
 		cancelling.backend.cancelFetchTools = async () => false;
-		const other = new AppState(cancelling.backend);
-		await other.init();
-		await other.cancelFetchTools();
-		expect(other.toolsMessage).toBe('The download failed. Check the connection and try again.');
+		const app = new AppState(cancelling.backend);
+		await app.init();
+		await app.cancelFetchTools();
+		expect(app.toolsMessage).toBe('');
+		expect(app.toolsDownloadFailed).toBe(false);
+		cancelling.sendView(toolsView({ state: 'downloading', done: 2, total: 4 }));
+		expect(app.toolsMessage).toBe('');
+		expect(app.toolsPercent).toBe(50);
 	});
 
 	test('a folder picker that fails says the setting could not be saved', async () => {
