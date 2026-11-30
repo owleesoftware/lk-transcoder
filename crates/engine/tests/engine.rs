@@ -11,7 +11,7 @@ use engine::api::{Asset, Job, Kind};
 use engine::download::Pacing;
 use engine::engine::{
     CheckInCall, CheckInFuture, Config, Connection, Engine, GpuSearch, Handle, JobCall, JobFuture,
-    Status, ToolsPresent, Tuning,
+    StartError, Status, ToolsPresent, Tuning,
 };
 use engine::host::Host;
 use engine::job::{JobContext, Progress, Stage, Waits};
@@ -1016,13 +1016,167 @@ async fn the_scratch_folder_holds_the_originals_and_the_work() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     made.sort();
-    assert_eq!(made, ["originals", "work"]);
+    assert_eq!(made, ["lock", "originals", "work"]);
     assert!(
         std::fs::read_dir(root.join("work"))
             .unwrap()
             .next()
             .is_none()
     );
+}
+
+/// A config of `w` whose scratch root is `root`, with no GPU search.
+fn scratch_config(w: &World, root: &Path) -> Config {
+    Config {
+        scratch_dir: root.to_owned(),
+        ..w.config()
+    }
+}
+
+#[tokio::test]
+async fn a_scratch_root_that_cannot_be_used_is_its_own_error() {
+    let w = world().await;
+    let scratch = tempfile::tempdir().unwrap();
+    // `originals` that is a file, and `work` that is a file (it cannot be
+    // emptied).
+    for in_the_way in ["originals", "work"] {
+        let root = scratch
+            .path()
+            .join(in_the_way)
+            .join("lightkeeper-transcoder");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(in_the_way), b"in the way").unwrap();
+        let Err(error) = Engine::start_with(
+            scratch_config(&w, &root),
+            Arc::new(FakeHost::default()),
+            no_gpu(),
+        ) else {
+            panic!("the engine started with {in_the_way} in the way");
+        };
+        assert!(
+            matches!(error, StartError::ScratchUnusable(_)),
+            "{in_the_way}: {error:?}"
+        );
+        let said = error.to_string();
+        assert!(
+            said.starts_with("The scratch folder cannot be used: "),
+            "{said}"
+        );
+        assert!(!said.contains(&*scratch.path().to_string_lossy()), "{said}");
+    }
+    // The data folder's own failure is still the data folder's.
+    let file = scratch.path().join("data");
+    std::fs::write(&file, b"not a directory").unwrap();
+    let error = Engine::start_with(
+        config_at("http://127.0.0.1:9/", &file),
+        Arc::new(FakeHost::default()),
+        no_gpu(),
+    )
+    .err()
+    .expect("refused");
+    assert!(matches!(error, StartError::Unusable(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn one_engine_at_a_time_on_a_scratch_folder() {
+    let (one, two) = (world().await, world().await);
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    let first = Engine::start_with(
+        scratch_config(&one, &root),
+        Arc::new(FakeHost::default()),
+        no_gpu(),
+    )
+    .expect("the first starts");
+    assert!(root.join("lock").is_file());
+    // What the first engine's job has in `work/`, which a second must not touch.
+    let held = root.join("work").join("in-hand");
+    std::fs::create_dir_all(&held).unwrap();
+    std::fs::write(held.join("out.webp"), b"half").unwrap();
+    // Another data folder, the same scratch folder.
+    let Err(error) = Engine::start_with(
+        scratch_config(&two, &root),
+        Arc::new(FakeHost::default()),
+        no_gpu(),
+    ) else {
+        panic!("a second engine started on the same scratch folder");
+    };
+    assert!(matches!(error, StartError::ScratchInUse), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "Another copy of the app is already using this scratch folder."
+    );
+    assert_eq!(std::fs::read(held.join("out.webp")).unwrap(), b"half");
+    first.stop().await;
+    Engine::start_with(
+        scratch_config(&two, &root),
+        Arc::new(FakeHost::default()),
+        no_gpu(),
+    )
+    .expect("a second starts once the first has stopped")
+    .stop()
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scratch_folder_that_goes_away_stops_the_asking() {
+    let w = world().await;
+    let size = w.serve(&w.pics.flat(64, 48)).await;
+    let offer = Arc::new(AtomicBool::new(false));
+    w.check_ins({
+        let offer = offer.clone();
+        move |_, _| {
+            answer(
+                offer
+                    .load(Ordering::SeqCst)
+                    .then(|| job_json(1, size, small_webp())),
+                false,
+            )
+        }
+    })
+    .await;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    let h = Engine::start_with(
+        scratch_config(&w, &root),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            ..no_gpu()
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "the first check-in", |s| {
+        s.name.is_some()
+    })
+    .await;
+    assert!(!s.scratch_missing);
+    assert_eq!(serde_json::to_value(&s).unwrap()["scratchMissing"], false);
+
+    // Its `work` gone (as with a drive pulled out): no further check-in,
+    // no job taken, none failed, and the status says so.
+    std::fs::remove_dir_all(root.join("work")).unwrap();
+    std::fs::write(root.join("work"), b"in the way").unwrap();
+    let s = until(
+        &h,
+        Duration::from_secs(5),
+        "the scratch folder missing",
+        |s| s.scratch_missing,
+    )
+    .await;
+    assert_eq!(serde_json::to_value(&s).unwrap()["scratchMissing"], true);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked = w.check_in_bodies().await.len();
+    offer.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(w.check_in_bodies().await.len(), asked, "no check-in");
+    assert!(w.job_requests("source").await.is_empty(), "a job was taken");
+    assert!(w.job_requests("fail").await.is_empty(), "a job was failed");
+    let s = h.status().borrow().clone();
+    assert!(s.scratch_missing && s.job.is_none() && s.recent.is_empty());
+    // The engine still stops at once when asked.
+    assert!(h.stop_if_idle().await);
+    h.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

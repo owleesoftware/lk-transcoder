@@ -35,7 +35,7 @@ use engine::cache::Cache;
 use engine::code::{CodeError, parse_code};
 use engine::engine::{
     Config, Connection, Engine, GpuSearch, Handle, StartError, Status, ToolsPresent, Tuning,
-    lock_data_dir,
+    lock_data_dir, prove_writable,
 };
 use engine::host::Host;
 use engine::settings::{self, Limits};
@@ -61,8 +61,6 @@ const UNAUTHORIZED: &str = "unauthorized";
 /// The folder of the app's own inside a scratch folder chosen: the app never
 /// works directly in the chosen one, whose `work` may be the person's.
 const SCRATCH_FOLDER: &str = "lightkeeper-transcoder";
-/// The file made and removed to prove the scratch root can be written to.
-const WRITE_PROOF: &str = ".write-proof";
 
 /// A future of the toolbox, boxed.
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -301,21 +299,21 @@ fn scratch_root(data_dir: &Path, chosen: Option<&Path>) -> PathBuf {
     }
 }
 
-/// Makes `root` (and what leads to it) and proves the app can write there,
-/// by making and removing a small file.
-fn prove_writable(root: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(root)?;
-    let proof = root.join(WRITE_PROOF);
-    std::fs::write(&proof, b"lightkeeper transcoder")?;
-    std::fs::remove_file(&proof)
-}
-
-/// Clears the scratch root `old` that is no longer used: its originals
-/// (the cache's own files only) and its `work` folder, then `old` itself
-/// when it is a folder of the app's making (`made`) left empty. Nothing that
-/// holds `new` is removed, nor anything else; a place that cannot be reached
-/// (its drive is gone) is left alone.
+/// Clears the scratch root `old` that is no longer used, once the engine
+/// works in `new`: its originals (the cache's own files only) and its `work`
+/// folder, then, when it is a folder of the app's making (`made`), its lock
+/// and `old` itself when left empty. The two are compared as the system
+/// resolves them: the same place under another spelling is not cleared.
+/// Nothing that holds `new` is removed, nor anything else; a place that
+/// cannot be reached (its drive is gone) is left alone.
 fn clear_old_scratch(old: &Path, made: bool, new: &Path) {
+    let (Ok(old), Ok(new)) = (std::fs::canonicalize(old), std::fs::canonicalize(new)) else {
+        return;
+    };
+    if old == new {
+        return;
+    }
+    let (old, new) = (old.as_path(), new.as_path());
     let originals = old.join("originals");
     if !new.starts_with(&originals)
         && originals.is_dir()
@@ -329,9 +327,14 @@ fn clear_old_scratch(old: &Path, made: bool, new: &Path) {
         let _ = std::fs::remove_dir_all(&work);
     }
     if made && !new.starts_with(old) {
+        // The lock is the app's own: a root that holds nothing else is empty.
+        let _ = std::fs::remove_file(old.join(LOCK_FILE));
         let _ = std::fs::remove_dir(old);
     }
 }
+
+/// The lock file the engine keeps in a scratch root of its own.
+const LOCK_FILE: &str = "lock";
 
 /// A folder as given: empty is none, and only a whole path is taken.
 fn folder(given: Option<String>) -> Result<Option<PathBuf>, String> {
@@ -723,30 +726,61 @@ impl App {
             self.inner.look_and_go_on().await;
             return Err("unusable".to_owned());
         }
-        let saved = {
-            // Held while saving, as the other settings are.
-            let _running = self.inner.running();
-            let mut kept = settings::load(&self.inner.data_dir);
-            let before = kept.scratch_dir.clone();
-            kept.scratch_dir = chosen;
-            settings::save(&self.inner.data_dir, &kept).map(|()| (before, kept))
-        };
-        let Ok((before, kept)) = saved else {
+        let Ok(before) = self.inner.save_scratch(chosen) else {
             self.inner.look_and_go_on().await;
             return Err("settings".to_owned());
         };
-        let old = scratch_root(&self.inner.data_dir, before.as_deref());
-        if old != root {
+        self.inner.look_and_go_on().await;
+        if self.inner.view.borrow().scratch.unusable {
+            // The engine refused the new place (a file in its way, another
+            // copy of the app holding it): the setting goes back, nothing was
+            // deleted, and the engine starts again where it was.
+            let _ = self.inner.save_scratch(before);
+            self.inner.look_and_go_on().await;
+            return Err("unusable".to_owned());
+        }
+        // Only once the engine works in the new place is the old one cleared.
+        if self.inner.is_running() {
+            let old = scratch_root(&self.inner.data_dir, before.as_deref());
             clear_old_scratch(&old, before.is_some(), &root);
         }
-        self.inner.publish(|view| {
-            view.scratch = ScratchView {
-                dir: shown(&kept.scratch_dir),
-                unusable: false,
-            };
-        });
-        self.inner.look_and_go_on().await;
         Ok(())
+    }
+
+    /// Before the installer of an update is launched: the job in hand is
+    /// cancelled and the engine stopped, as `quit` does it (within the same
+    /// bound), so that no tool is left running. Answers whether an engine
+    /// was running, which `go_on_after_update` starts again when the install
+    /// fails.
+    pub async fn stop_for_update(&self) -> bool {
+        let Some(handle) = self.inner.running().as_ref().map(|r| r.handle.clone()) else {
+            return false;
+        };
+        handle.ask_to_stop();
+        let last = handle.status();
+        drop(handle);
+        let ordinary = async {
+            let _turn = self.inner.lifecycle.lock().await;
+            self.inner.stop_engine().await;
+        };
+        let _ = tokio::time::timeout(QUIT_LIMIT, ordinary).await;
+        // Work stays shown while the update downloads, with the job ended.
+        let last = last.borrow().clone();
+        self.inner.publish(|view| {
+            if view.status.is_some() {
+                view.status = Some(last);
+            }
+        });
+        true
+    }
+
+    /// The install of an update failed after `stop_for_update` stopped the
+    /// engine: it starts again through the gate's usual path.
+    pub async fn go_on_after_update(&self) {
+        let _turn = self.inner.lifecycle.lock().await;
+        if !self.inner.is_running() {
+            self.inner.look_and_go_on().await;
+        }
     }
 
     /// Tries the scratch folder kept again (its drive was plugged back in),
@@ -932,6 +966,7 @@ impl Inner {
             view.screen = Screen::Connect;
             view.status = None;
             view.notice = notice.map(str::to_owned);
+            view.scratch.unusable = false;
         });
     }
 
@@ -1071,7 +1106,12 @@ impl Inner {
             }
             Err(missing) => {
                 *self.ready() = None;
-                self.set_state(self.missing(&missing, &own, looked));
+                let state = self.missing(&missing, &own, looked);
+                // The gate takes over: the scratch folder is not what fails.
+                self.publish(|view| {
+                    view.tools.state = state;
+                    view.scratch.unusable = false;
+                });
                 None
             }
         }
@@ -1130,6 +1170,7 @@ impl Inner {
             view.status = None;
             view.notice = refused.then(|| UNAUTHORIZED.to_owned());
             view.tools.state = ToolsState::Checking;
+            view.scratch.unusable = false;
         });
         true
     }
@@ -1151,7 +1192,8 @@ impl Inner {
         let _lock = match lock_data_dir(&self.data_dir) {
             Ok(lock) => lock,
             Err(StartError::InUse) => return Err(Failure::Busy),
-            Err(StartError::Unusable(_)) => {
+            // The data folder's lock is never the scratch folder's.
+            Err(_) => {
                 return Err(Failure::Fetch(FetchError::Unpack(
                     "the data folder cannot be used".into(),
                 )));
@@ -1229,7 +1271,8 @@ impl Inner {
     ) -> Result<(), NotStarted> {
         let kept = settings::load(&self.data_dir);
         let scratch_dir = scratch_root(&self.data_dir, kept.scratch_dir.as_deref());
-        if kept.scratch_dir.is_some() && prove_writable(&scratch_dir).is_err() {
+        let chosen = kept.scratch_dir.is_some();
+        if chosen && prove_writable(&scratch_dir).is_err() {
             return Err(NotStarted::Scratch);
         }
         let tools_present = match &self.source {
@@ -1255,7 +1298,13 @@ impl Inner {
                 ..Tuning::default()
             },
         )
-        .map_err(|_| NotStarted::Engine)?;
+        .map_err(|error| match error {
+            // What the engine found in the scratch folder chosen.
+            StartError::ScratchUnusable(_) | StartError::ScratchInUse if chosen => {
+                NotStarted::Scratch
+            }
+            _ => NotStarted::Engine,
+        })?;
         let run = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
         let status = handle.status();
         let mut running = self.running();
@@ -1267,6 +1316,47 @@ impl Inner {
             forward,
         });
         Ok(())
+    }
+
+    /// Keeps `chosen` as the scratch folder and shows it; answers the one
+    /// kept before. Held under `running`, as the other settings are saved.
+    fn save_scratch(&self, chosen: Option<PathBuf>) -> std::io::Result<Option<PathBuf>> {
+        let saved = {
+            let _running = self.running();
+            let mut kept = settings::load(&self.data_dir);
+            let before = std::mem::replace(&mut kept.scratch_dir, chosen);
+            settings::save(&self.data_dir, &kept).map(|()| (before, kept))
+        };
+        let (before, kept) = saved?;
+        self.publish(|view| {
+            view.scratch = ScratchView {
+                dir: shown(&kept.scratch_dir),
+                unusable: false,
+            };
+        });
+        Ok(before)
+    }
+
+    /// The scratch folder of the engine `run` went away and it has no job
+    /// in hand: it is stopped, and the gate's usual path shows the scratch
+    /// screen (or starts it again, when the folder is back meanwhile).
+    fn scratch_gone(self: Arc<Self>, run: u64) -> BoxFuture<'static, ()> {
+        Box::pin(async move {
+            let _turn = self.lifecycle.lock().await;
+            if self.running().as_ref().map(|r| r.run) != Some(run) {
+                return;
+            }
+            if !self.leave_work().await {
+                // A job came after all: its statuses are forwarded again.
+                let mut running = self.running();
+                if let Some(r) = running.as_mut().filter(|r| r.run == run) {
+                    let status = r.handle.status();
+                    r.forward = tokio::spawn(forward(Arc::downgrade(&self), run, status));
+                }
+                return;
+            }
+            self.look_and_go_on().await;
+        })
     }
 
     /// Under `lifecycle`: stops the engine, if one runs, and waits for it to end.
@@ -1352,6 +1442,11 @@ async fn forward(inner: std::sync::Weak<Inner>, run: u64, mut status: watch::Rec
         // task of its own, since stopping the engine ends this one.
         if current.tools_missing && current.job.is_none() {
             tokio::spawn(app.clone().tools_gone(run));
+            return;
+        }
+        // The scratch folder went away: the scratch screen, the same way.
+        if current.scratch_missing && current.job.is_none() {
+            tokio::spawn(app.clone().scratch_gone(run));
             return;
         }
         {

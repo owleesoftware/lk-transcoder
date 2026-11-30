@@ -1,5 +1,6 @@
 //! The originals downloaded, kept for seven days after their last use, under
-//! `<data_dir>/originals/<object id>` with no extension.
+//! `<scratch root>/originals/<object id>` with no extension (the scratch root
+//! is the data folder, or the app's folder in the one the person chose).
 //!
 //! The clock is always given, never read here. "Last use" is the file's
 //! modification time, set by `get` and `keep`.
@@ -50,9 +51,9 @@ fn touch(path: &Path, now: SystemTime) -> io::Result<()> {
 }
 
 impl Cache {
-    /// Creates `<data_dir>/originals` when it is missing.
-    pub fn open(data_dir: &Path) -> io::Result<Cache> {
-        let dir = data_dir.join("originals");
+    /// Creates `<scratch root>/originals` when it is missing.
+    pub fn open(scratch_root: &Path) -> io::Result<Cache> {
+        let dir = scratch_root.join("originals");
         fs::create_dir_all(&dir)?;
         Ok(Cache { dir })
     }

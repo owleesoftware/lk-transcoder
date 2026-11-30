@@ -18,7 +18,7 @@
 			>{text.scratch.chooseAnother}</Button
 		>
 		<Button variant="secondary" disabled={app.scratchBusy} onclick={() => app.useOwnScratch()}
-			>{text.scratch.useOwnFolder}</Button
+			>{text.settings.useOwnFolder}</Button
 		>
 	</div>
 	<!-- Always in the page, so that its sentence is read out when it comes. -->

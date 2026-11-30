@@ -80,6 +80,8 @@ export interface Status {
 	cacheBytes: number;
 	/** The bytes free on the scratch folder's disk, or `null` when the system cannot be asked. */
 	scratchFreeBytes: number | null;
+	/** The scratch folder could not be used before the last check-in due: no job is taken. */
+	scratchMissing: boolean;
 	/** The GPU encoder found at start (`NVENC`, `QSV`, `AMF`), or `null`. */
 	gpu: string | null;
 	/** The GPU is still looked for: `gpu` says nothing yet. */
@@ -358,7 +360,11 @@ export class AppState {
 		if (tools?.state === 'missing') this.#toolsBytes = tools.bytes;
 		// A download that shows its progress after all was not lost.
 		if (tools?.state === 'downloading') this.#fetchFailed = false;
-		if (!view?.status?.job) this.#refused = false;
+		if (!view?.status?.job) {
+			this.#refused = false;
+			// Refused for a job in hand: no longer true once it has ended.
+			if (this.scratchError === 'job') this.scratchError = null;
+		}
 		this.#view = view;
 	}
 
@@ -546,6 +552,7 @@ export class AppState {
 
 	editScratch(typed: string) {
 		this.#scratchDraft = typed;
+		if (this.scratchError === 'job') this.scratchError = null;
 	}
 
 	/** Saves what is typed in the scratch folder's field (when it loses focus, or on Enter); empty is the app's own folder. */
@@ -620,7 +627,7 @@ export class AppState {
 	/** The sentence of the last word a change or a try of the scratch folder answered. */
 	get scratchMessage(): string {
 		if (!this.scratchError) return '';
-		return text.scratch.errors[this.scratchError] ?? text.scratch.errors.settings;
+		return text.scratch.errors[this.scratchError] ?? text.settings.softwareFailed;
 	}
 
 	get screen(): View['screen'] | null {
@@ -738,6 +745,8 @@ export class AppState {
 	async checkForUpdates() {
 		if (this.lookingForUpdates) return;
 		this.lookingForUpdates = true;
+		// A failed install is about the version found before.
+		this.installFailed = false;
 		try {
 			this.newer = await this.#backend.updateCheck(true);
 		} catch {

@@ -29,6 +29,7 @@ const status: Status = {
 	recent: [],
 	cacheBytes: 0,
 	scratchFreeBytes: null,
+	scratchMissing: false,
 	gpu: 'NVENC',
 	lookingForGpu: false,
 	gpuGivenUp: false,

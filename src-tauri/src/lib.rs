@@ -207,10 +207,22 @@ async fn update_check(
     Ok(updates.check(&handle, again).await)
 }
 
-/// Installs the newer version and restarts on it.
+/// Installs the newer version and restarts on it. The job in hand is
+/// cancelled and the engine stopped first, as a quit does, so that no tool
+/// is left running when the installer ends the app; when the download or the
+/// install fails, the engine that ran starts again.
 #[tauri::command]
-async fn update_install(handle: AppHandle, updates: State<'_, Updates>) -> Result<(), String> {
-    updates.install(&handle).await
+async fn update_install(
+    handle: AppHandle,
+    updates: State<'_, Updates>,
+    app: State<'_, App>,
+) -> Result<(), String> {
+    let was_running = app.stop_for_update().await;
+    let installed = updates.install(&handle).await;
+    if installed.is_err() && was_running {
+        app.go_on_after_update().await;
+    }
+    installed
 }
 
 /// Stops the engine, then ends the app.

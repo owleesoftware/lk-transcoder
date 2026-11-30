@@ -13,6 +13,7 @@ const status: Status = {
 	recent: [],
 	cacheBytes: 0,
 	scratchFreeBytes: null,
+	scratchMissing: false,
 	gpu: null,
 	lookingForGpu: false,
 	gpuGivenUp: false,
@@ -713,5 +714,44 @@ describe('update_from_work', () => {
 		expect(app.updateJobMessage).toBe('the job in hand is started again after the update.');
 		f.sendView(workView);
 		expect(app.updateJobMessage).toBe('');
+	});
+});
+
+describe('sentences_that_stop_being_true', () => {
+	const JOB = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+	const JOB_SENTENCE = 'the folder was not changed: a job is in hand. change it when the job has finished.';
+
+	test('the job word goes when the job in hand ends', async () => {
+		const f = fake({ ...workView, status: { ...status, job: JOB } }, null, async () => null, 'job');
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.useOwnScratch();
+		expect(app.scratchMessage).toBe(JOB_SENTENCE);
+		f.sendView({ ...workView, status: { ...status, job: JOB, percent: 50 } as typeof status });
+		expect(app.scratchMessage).toBe(JOB_SENTENCE);
+		f.sendView(workView);
+		expect(app.scratchMessage).toBe('');
+	});
+
+	test('the job word goes when the field is edited', async () => {
+		const f = fake({ ...workView, status: { ...status, job: JOB } }, null, async () => null, 'job');
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.useOwnScratch();
+		app.editScratch('E:\\');
+		expect(app.scratchMessage).toBe('');
+	});
+
+	test('a failed install is not said after a later look', async () => {
+		let n = 0;
+		const f = fake(workView, null, async () => (n++ === 0 ? null : n === 2 ? '0.2.0' : null));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.checkForUpdates();
+		await app.installUpdate();
+		expect(app.updateMessage).toBe('the update could not be installed. try again.');
+		await app.checkForUpdates();
+		expect(app.updateMessage).toBe('');
+		expect(app.updatesMessage).toBe('no newer version was found.');
 	});
 });

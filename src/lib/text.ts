@@ -131,13 +131,11 @@ export const text = {
 			`the folder ${dir} cannot be made or written to. plug its drive back in and try again, or choose another folder.`,
 		tryAgain: 'try again',
 		chooseAnother: 'choose another folder',
-		useOwnFolder: "use the app's own folder",
-		/** What a change or a try of the scratch folder answered. */
+		/** What a change or a try of the scratch folder answered; anything else is `settings.softwareFailed`. */
 		errors: {
 			folder: 'enter the whole path of a folder, or leave it empty.',
 			unusable: 'that folder cannot be used: it cannot be made or written to.',
-			job: 'the folder was not changed: a job is in hand. change it when the job has finished.',
-			settings: 'the setting could not be saved. try again.'
+			job: 'the folder was not changed: a job is in hand. change it when the job has finished.'
 		} as Record<string, string>
 	},
 	close: {

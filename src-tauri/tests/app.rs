@@ -2006,7 +2006,7 @@ async fn a_scratch_folder_of_ones_own_holds_the_work() {
     assert_eq!(kept_scratch(&w).as_deref(), Some(chosen.path()));
     let root = chosen.path().join(SCRATCH);
     assert_eq!(names(chosen.path()), [SCRATCH]);
-    assert_eq!(names(&root), ["originals", "work"]);
+    assert_eq!(names(&root), ["lock", "originals", "work"]);
     // The old originals and work are gone; the data folder's own files stay.
     assert!(!data.join("originals").exists());
     assert!(!data.join("work").exists());
@@ -2222,4 +2222,237 @@ async fn a_kept_scratch_folder_that_cannot_be_used_holds_the_engine() {
     assert_eq!(kept_scratch(&w), None);
     assert!(w.dir.path().join("originals").is_dir());
     again.quit().await;
+}
+
+/// A key kept of `w`'s server, whose check-ins answer `job` once, first.
+async fn paired_with_a_job(w: &World, job: Value) {
+    w.store
+        .save(&Credentials {
+            server: Url::parse(&w.server.uri()).unwrap(),
+            key: KEY.into(),
+            account: ACCOUNT.into(),
+        })
+        .unwrap();
+    w.check_ins(move |n| answer((n == 0).then(|| job.clone())))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_for_an_update_ends_the_job_and_the_engine() {
+    let w = world().await;
+    let pics = Pictures::new();
+    let job = w.long_job(&pics).await;
+    paired_with_a_job(&w, job).await;
+    let app = w.app();
+    app.start().await;
+    until(&app, "the encode", encoding).await;
+
+    assert!(app.stop_for_update().await, "an engine was running");
+    assert!(!app.busy());
+    // The job's work folder is gone with its tool, and nothing was reported.
+    assert_eq!(names(&w.dir.path().join("work")), Vec::<String>::new());
+    let asked = w.requests_to(CHECK_IN).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(w.requests_to(CHECK_IN).await, asked, "no engine runs");
+    assert_eq!(w.requests_to("/fail").await, 0);
+    assert_eq!(w.requests_to("/done").await, 0);
+
+    // The install failed: the engine starts again.
+    app.go_on_after_update().await;
+    online(&app, "the engine again").await;
+    app.quit().await;
+
+    // No engine ran (Update required): nothing to stop, nothing started after.
+    let required = w.app();
+    assert!(!required.stop_for_update().await);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(required.view().borrow().screen, Screen::Connect);
+    assert!(required.view().borrow().status.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scratch_folder_the_engine_refuses_at_start_is_the_scratch_screen() {
+    let w = world().await;
+    w.paired().await;
+    // The root can be made and written to, but its `originals` is a file.
+    let chosen = tempfile::tempdir().unwrap();
+    let root = chosen.path().join(SCRATCH);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("originals"), b"in the way").unwrap();
+    std::fs::write(
+        w.dir.path().join("settings.json"),
+        serde_json::to_vec(&json!({ "scratchDir": chosen.path() })).unwrap(),
+    )
+    .unwrap();
+    let app = w.app();
+    app.start().await;
+    let view = app.view().borrow().clone();
+    assert_eq!(view.screen, Screen::Work, "{}", json(&view));
+    assert!(view.status.is_none());
+    assert_eq!(view.notice, None);
+    assert_eq!(scratch_of(&view)["unusable"], true);
+    assert!(w.stored().is_some(), "the key is kept");
+    assert_eq!(w.requests_to(CHECK_IN).await, 0);
+    assert_eq!(app.retry_scratch().await, Err("unusable".to_owned()));
+
+    std::fs::remove_file(root.join("originals")).unwrap();
+    assert_eq!(app.retry_scratch().await, Ok(()));
+    online(&app, "the engine in the scratch folder").await;
+    app.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scratch_folder_the_engine_refuses_changes_nothing() {
+    let w = world().await;
+    w.paired().await;
+    let app = w.app();
+    app.start().await;
+    online(&app, "the engine").await;
+    let old = w
+        .dir
+        .path()
+        .join("originals")
+        .join(Uuid::from_u128(50).to_string());
+    std::fs::write(&old, b"an original").unwrap();
+
+    // Its `work` is a file: the proof passes, the engine refuses.
+    let refused = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(refused.path().join(SCRATCH)).unwrap();
+    std::fs::write(refused.path().join(SCRATCH).join("work"), b"in the way").unwrap();
+    // Another copy of the app holds this one.
+    let held = tempfile::tempdir().unwrap();
+    let other_data = tempfile::tempdir().unwrap();
+    let other = engine::engine::Engine::start_with(
+        engine::engine::Config {
+            credentials: Credentials {
+                server: Url::parse("http://127.0.0.1:9/").unwrap(),
+                key: KEY.into(),
+                account: ACCOUNT.into(),
+            },
+            app_version: "0.1.0".into(),
+            data_dir: other_data.path().to_owned(),
+            scratch_dir: held.path().join(SCRATCH),
+            tools: support::tools(),
+            check_in_every: Duration::from_secs(60),
+            tools_present: engine::engine::ToolsPresent::always(),
+        },
+        Arc::new(PlentyOfSpace),
+        engine::engine::Tuning {
+            gpu: GpuSearch::Found(None),
+            ..engine::engine::Tuning::default()
+        },
+    )
+    .expect("the other copy's engine");
+
+    for chosen in [refused.path(), held.path()] {
+        assert_eq!(
+            app.set_scratch_dir(text(chosen)).await,
+            Err("unusable".to_owned()),
+            "{chosen:?}"
+        );
+        // Nothing deleted, nothing changed: the engine works in the data folder.
+        assert_eq!(std::fs::read(&old).unwrap(), b"an original");
+        assert_eq!(kept_scratch(&w), None);
+        let view = online(&app, "the engine in the data folder").await;
+        assert_eq!(scratch_of(&view), json!({ "dir": null, "unusable": false }));
+    }
+    other.stop().await;
+    app.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_folder_under_another_spelling_keeps_its_cache() {
+    let w = world().await;
+    w.paired().await;
+    let app = w.app();
+    app.start().await;
+    online(&app, "the engine").await;
+    let chosen = tempfile::tempdir().unwrap();
+    std::fs::create_dir(chosen.path().join("sub")).unwrap();
+    assert_eq!(app.set_scratch_dir(text(chosen.path())).await, Ok(()));
+    online(&app, "the engine in the scratch folder").await;
+    let original = chosen
+        .path()
+        .join(SCRATCH)
+        .join("originals")
+        .join(Uuid::from_u128(50).to_string());
+    std::fs::write(&original, b"an original").unwrap();
+
+    let spelled = chosen.path().join("sub").join("..");
+    assert_eq!(app.set_scratch_dir(text(&spelled)).await, Ok(()));
+    let view = online(&app, "the engine again").await;
+    assert_eq!(std::fs::read(&original).unwrap(), b"an original");
+    // Kept as the person gave it.
+    assert_eq!(kept_scratch(&w), Some(spelled.clone()));
+    assert_eq!(scratch_of(&view)["dir"], json!(spelled));
+    app.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scratch_folder_that_goes_away_brings_the_scratch_screen() {
+    let w = world().await;
+    w.paired().await;
+    let app = w.app();
+    app.start().await;
+    online(&app, "the engine").await;
+    let chosen = tempfile::tempdir().unwrap();
+    assert_eq!(app.set_scratch_dir(text(chosen.path())).await, Ok(()));
+    online(&app, "the engine in the scratch folder").await;
+
+    // Its `work` gone, a file in its way (as with a drive pulled out).
+    let work = chosen.path().join(SCRATCH).join("work");
+    std::fs::remove_dir_all(&work).unwrap();
+    std::fs::write(&work, b"in the way").unwrap();
+    let view = until(&app, "the scratch screen", |v| {
+        serde_json::to_value(v).unwrap()["scratch"]["unusable"] == true
+    })
+    .await;
+    assert_eq!(view.screen, Screen::Work);
+    assert!(view.status.is_none());
+    assert!(w.stored().is_some(), "the key is kept");
+
+    // Back: tried again, the engine starts there.
+    std::fs::remove_file(&work).unwrap();
+    assert_eq!(app.retry_scratch().await, Ok(()));
+    online(&app, "the engine back").await;
+    app.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unusable_is_said_only_while_the_scratch_folder_is_what_fails() {
+    let w = world().await;
+    w.paired().await;
+    let chosen = tempfile::tempdir().unwrap();
+    let file = chosen.path().join("drive");
+    std::fs::write(&file, b"in the way").unwrap();
+    std::fs::write(
+        w.dir.path().join("settings.json"),
+        serde_json::to_vec(&json!({ "scratchDir": file.join("scratch") })).unwrap(),
+    )
+    .unwrap();
+    let toolbox = Arc::new(FakeToolbox::with(Ends::Fetched, true));
+    let app = w.gated(toolbox.clone());
+    app.start().await;
+    assert_eq!(scratch_of(&app.view().borrow())["unusable"], true);
+
+    // The tools no longer pass: the gate takes over, and the try answers no
+    // `unusable` (the scratch folder is not what failed).
+    let ffmpeg = support::tools().ffmpeg;
+    toolbox.answer(
+        ffmpeg.parent().unwrap(),
+        Err(Missing::Encoder("libx265".into())),
+    );
+    assert_eq!(app.retry_scratch().await, Ok(()));
+    let view = app.view().borrow().clone();
+    assert_eq!(state_of(&view), "missing");
+    assert_eq!(scratch_of(&view)["unusable"], false);
+
+    // Connect for another reason: not unusable either.
+    toolbox.answer(ffmpeg.parent().unwrap(), Ok(()));
+    assert_eq!(app.retry_scratch().await, Err("unusable".to_owned()));
+    app.disconnect().await;
+    let view = app.view().borrow().clone();
+    assert_eq!(view.screen, Screen::Connect);
+    assert_eq!(scratch_of(&view)["unusable"], false);
+    app.quit().await;
 }
