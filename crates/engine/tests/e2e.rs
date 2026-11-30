@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use engine::api::{ApiError, pair};
 use engine::code::parse_code;
-use engine::engine::{Config, Engine, ToolsPresent};
+use engine::engine::{Config, Connection, Engine, ToolsPresent};
 use engine::host::Host;
 use engine::job::Stage;
 use engine::tools::Tools;
@@ -88,7 +88,7 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     let data = tempfile::tempdir().expect("a data directory");
     let engine = Engine::start(
         Config {
-            credentials,
+            credentials: credentials.clone(),
             app_version: engine::VERSION.to_owned(),
             data_dir: data.path().to_owned(),
             tools: tools.clone(),
@@ -163,42 +163,54 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         other => panic!("pairing again: {other:?}"),
     }
 
-    // A video recipe on the same root: a clip is made at its size, an HDR
-    // clip is refused with what was found, and the refusal is counted.
+    // A video recipe that strips, on the same root: a clip is made at its
+    // size without the source's metadata, an HDR clip is tone-mapped, and a
+    // Matroska file is refused with what was found, the refusal counted.
     let clip = server
         .upload(&root, "clip.mp4", "video/mp4", &clips.base())
         .await;
     let hdr = server
         .upload(&root, "hdr.mp4", "video/mp4", &clips.pq())
         .await;
+    let mkv = server
+        .upload(&root, "clip.mkv", "video/x-matroska", &clips.mkv())
+        .await;
     let hd = server
         .recipe(json!({
             "name": "HD", "kind": "VIDEO", "private": false,
             "locationId": location,
-            "settings": { "maxWidth": 320, "maxHeight": 320, "codec": "H264", "quality": 60 },
+            "settings": {
+                "maxWidth": 320, "maxHeight": 320, "codec": "H264", "quality": 60,
+                "metadata": "STRIP",
+            },
         }))
         .await;
     server.attach(&root, &hd).await;
-    assert_eq!(server.press(&root, &transcoder).await, 2);
+    assert_eq!(server.press(&root, &transcoder).await, 3);
     println!("pressed for the videos");
     let deadline = Instant::now() + Duration::from_secs(120);
-    let (video, refused) = loop {
+    let (video, tone_mapped, refused) = loop {
         let made = server
             .variants(&clip)
             .await
             .into_iter()
             .find(|v| v["name"] == "clip__HD.mp4");
+        let tone_mapped = server
+            .variants(&hdr)
+            .await
+            .into_iter()
+            .find(|v| v["name"] == "hdr__HD.mp4");
         let refused = server
             .jobs(&transcoder, "FAILED")
             .await
             .into_iter()
-            .find(|j| j["asset"]["id"] == hdr.as_str());
-        if let (Some(made), Some(refused)) = (made, refused) {
-            break (made, refused);
+            .find(|j| j["asset"]["id"] == mkv.as_str());
+        if let (Some(made), Some(tone_mapped), Some(refused)) = (made, tone_mapped, refused) {
+            break (made, tone_mapped, refused);
         }
         assert!(
             Instant::now() < deadline,
-            "no video variant and refusal within 120 seconds"
+            "no video variants and refusal within 120 seconds"
         );
         tokio::time::sleep(Duration::from_millis(500)).await;
     };
@@ -220,11 +232,27 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         (streams[0]["width"].as_u64(), streams[0]["height"].as_u64()),
         (Some(320), Some(180))
     );
+    // Stripped: the source's creation time is not kept.
+    assert!(
+        probed["format"]["tags"].get("creation_time").is_none(),
+        "{probed}"
+    );
+    let bytes = server
+        .download(tone_mapped["id"].as_str().expect("an id"))
+        .await;
+    let file = data.path().join("tone-mapped.mp4");
+    std::fs::write(&file, &bytes).expect("written");
+    let probed = clips::probe(&file);
+    let streams = clips::streams(&probed, "video");
+    assert_eq!(streams.len(), 1, "one video stream");
+    assert_eq!(streams[0]["pix_fmt"], "yuv420p");
+    assert_eq!(streams[0]["color_transfer"], "bt709");
+    println!("HDR video tone-mapped");
     let failed = server.jobs(&transcoder, "FAILED").await;
     assert_eq!(failed.len(), 1, "one failed job: {failed:?}");
     assert_eq!(refused["reason"], "unsupported_input");
-    assert_eq!(refused["detail"], "HDR video (PQ)");
-    assert!(made_of(&server, &hdr).await.is_empty());
+    assert_eq!(refused["detail"], "not an MP4 or MOV file (matroska,webm)");
+    assert!(made_of(&server, &mkv).await.is_empty());
     assert_eq!(server.press(&root, &transcoder).await, 0);
     let counted = server.missing(&root).await;
     assert_eq!(counted["unsupported"], 1, "{counted}");
@@ -311,5 +339,40 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     );
 
     engine.stop().await;
+
+    // An app below the server's minimum, on the same key in a data folder of
+    // its own: its check-in is answered `update_required`, the work stops,
+    // and the server lists it with its version and as needing an update.
+    let old_data = tempfile::tempdir().expect("a data directory");
+    let old = Engine::start(
+        Config {
+            credentials,
+            app_version: "0.1.3".to_owned(),
+            data_dir: old_data.path().to_owned(),
+            tools: tools.clone(),
+            check_in_every: Duration::from_millis(500),
+            tools_present: ToolsPresent::always(),
+        },
+        Arc::new(PlentyOfSpace),
+    )
+    .expect("the old engine to start");
+    let mut status = old.status();
+    tokio::time::timeout(
+        Duration::from_secs(15),
+        status.wait_for(|s| s.connection == Connection::UpdateRequired),
+    )
+    .await
+    .expect("update_required within 15 seconds")
+    .expect("the engine's status");
+    println!("update required");
+    let listed = server
+        .transcoders()
+        .await
+        .into_iter()
+        .find(|t| t["id"] == transcoder.as_str())
+        .expect("the transcoder listed");
+    assert_eq!(listed["appVersion"], "0.1.3");
+    assert_eq!(listed["updateRequired"], true, "{listed}");
+    old.stop().await;
     println!("done");
 }

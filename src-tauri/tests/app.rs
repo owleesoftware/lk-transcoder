@@ -146,7 +146,7 @@ impl World {
             Arc::new(PlentyOfSpace),
             support::tools(),
             self.dir.path().to_owned(),
-            "0.1.0".into(),
+            "0.2.0".into(),
             GpuSearch::Found(None),
         )
     }
@@ -369,7 +369,7 @@ async fn connect_says_when_the_key_or_the_folder_fails() {
         Arc::new(PlentyOfSpace),
         support::tools(),
         file,
-        "0.1.0".into(),
+        "0.2.0".into(),
         GpuSearch::Found(None),
     );
     app.start().await;
@@ -719,7 +719,7 @@ async fn the_view_says_why_a_gpu_is_not_used() {
         Arc::new(PlentyOfSpace),
         support::tools(),
         w.dir.path().to_owned(),
-        "0.1.0".into(),
+        "0.2.0".into(),
         GpuSearch::Answered(GpuFound {
             encoder: None,
             skipped: vec![Skipped {
@@ -1080,7 +1080,7 @@ impl World {
             Arc::new(PlentyOfSpace),
             ToolSource::Toolbox(toolbox),
             self.dir.path().to_owned(),
-            "0.1.0".into(),
+            "0.2.0".into(),
             GpuSearch::Found(None),
         )
     }
@@ -1892,7 +1892,7 @@ async fn the_app_downloads_the_pinned_tools_for_real() {
         Arc::new(SystemHost::new()),
         ToolSource::Toolbox(Arc::new(Downloads)),
         data.path().to_owned(),
-        "0.1.0".into(),
+        "0.2.0".into(),
         GpuSearch::Found(None),
     );
     app.start().await;

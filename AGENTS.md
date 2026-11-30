@@ -768,7 +768,10 @@ goes however the job ends. A job of a kind the app does not know is still
   `lookedAgain` in `app.svelte.ts`). The engine checks in no more until the
   app starts again. Installing is `passive` on Windows: the
   installer ends the app and starts the new version. A debug build skips the
-  check (`bun run tauri dev` never asks).
+  check (`bun run tauri dev` never asks). An app below the server's minimum
+  version (`0.2.0` from sites stage 3) stops at Update required too, once
+  its check-in is answered `update_required`, and looks for the update
+  again (below "The screens" and above).
 - The updater checks each update against the public key in
   `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). The release
   workflow refuses to build while that value is missing or is the placeholder
@@ -906,10 +909,17 @@ stops the server with one `SIGTERM`. It needs `../lk-services` checked out
 beside this repository (its seed `scripts/e2e-seeds/transcoder.sql` and
 `transcoder.env` hold what the server's database and stand-in bucket need),
 Go, the `lk-postgres` container, and `vips` and `ffmpeg` (with x264 and
-x265) on the path. It proves, on the real wire: pairing, an image variant, a
-video variant (a 2-second clip made 320 by 180 in H.264, probed after its
-download), an HDR clip refused as "HDR video (PQ)" and counted as not
-supported, a file failed with `fail`, and a job cancelled by a person. It
+x265) and libzimg on the path (the HDR clip is tone-mapped: Homebrew's
+own `ffmpeg` lacks `zscale`, see "Test"). It proves, on the real wire:
+pairing, an image variant, a video variant of a recipe that strips (a
+2-second clip made 320 by 180 in H.264, probed after its download, with no
+`creation_time` left), an HDR clip made by the same recipe (`yuv420p`,
+`color_transfer` `bt709`), a Matroska file refused as "not an MP4 or MOV
+file (matroska,webm)" and counted as not supported, a file failed with
+`fail`, a job cancelled by a person, and, last, an engine on the same key
+that says it is `0.1.3`: its check-in is answered `update_required`, its
+status says so within 15 seconds, and the server lists the transcoder with
+`appVersion` `0.1.3` and `updateRequired` true. It
 takes about 25 seconds once the server is built. The server makes a
 database of its own and drops it, so the local `lk` database is never touched.
 The server's log, which holds sign-in keys, is `target/e2e/api.log`: never
@@ -996,4 +1006,4 @@ root: this repository is public and its build must never read a workspace's
 - Secrets live outside the repo. Reading `.env*` is denied.
 - A pull request is merged only with its checks green.
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
