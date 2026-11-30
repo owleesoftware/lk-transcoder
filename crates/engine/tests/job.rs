@@ -242,7 +242,14 @@ async fn image_job_from_source_to_done() {
     .await;
     stop.store(true, Ordering::SeqCst);
     sampler.await.unwrap();
-    assert_eq!(outcome, Outcome::Done { encoder: None });
+    let Outcome::Done {
+        encoder,
+        variant_bytes,
+    } = outcome
+    else {
+        panic!("not done: {outcome:?}");
+    };
+    assert_eq!(encoder, None);
 
     assert_eq!(w.requests("POST", &route("source")).await.len(), 1);
     assert_eq!(w.requests("GET", "/bucket/original").await.len(), 1);
@@ -259,6 +266,11 @@ async fn image_job_from_source_to_done() {
     assert_eq!(&sent[8..12], b"WEBP");
     assert!(sent.len() <= 1_000_000, "{} bytes", sent.len());
     assert_eq!(output["size"], sent.len());
+    assert_eq!(
+        variant_bytes,
+        sent.len() as u64,
+        "the size of the variant sent"
+    );
     assert_eq!(w.requests("POST", &route("done")).await.len(), 1);
     assert!(w.requests("POST", &route("fail")).await.is_empty());
 
@@ -313,12 +325,14 @@ async fn video_job_from_source_to_done() {
         &waits(),
     )
     .await;
-    assert_eq!(
-        outcome,
-        Outcome::Done {
-            encoder: Some(Encoder::Software)
-        }
-    );
+    let Outcome::Done {
+        encoder,
+        variant_bytes,
+    } = outcome
+    else {
+        panic!("not done: {outcome:?}");
+    };
+    assert_eq!(encoder, Some(Encoder::Software));
     assert_eq!(progress.percent(), 100);
     let output = w.requests("POST", &route("output")).await;
     assert_eq!(output.len(), 1);
@@ -332,6 +346,11 @@ async fn video_job_from_source_to_done() {
     // An MP4 begins with its `ftyp` box.
     assert_eq!(&sent[4..8], b"ftyp");
     assert_eq!(output["size"], sent.len());
+    assert_eq!(
+        variant_bytes,
+        sent.len() as u64,
+        "the size of the variant sent"
+    );
     assert_eq!(w.requests("POST", &route("done")).await.len(), 1);
     assert!(w.requests("POST", &route("fail")).await.is_empty());
     assert!(w.work_files().is_empty(), "{:?}", w.work_files());
@@ -394,10 +413,13 @@ async fn a_video_with_a_gpu_the_machine_lacks_is_made_in_software() {
     .await;
     stop.store(true, Ordering::SeqCst);
     sampler.await.unwrap();
+    let puts = w.requests("PUT", "/bucket/result").await;
+    assert_eq!(puts.len(), 1);
     assert_eq!(
         outcome,
         Outcome::Done {
-            encoder: Some(Encoder::Software)
+            encoder: Some(Encoder::Software),
+            variant_bytes: puts[0].body.len() as u64,
         }
     );
     // Two runs: the GPU's, which failed and is counted, then the software's.
@@ -658,11 +680,18 @@ async fn the_server_away_then_back_ends_in_done() {
         &waits(),
     )
     .await;
-    assert_eq!(outcome, Outcome::Done { encoder: None });
+    let puts = w.requests("PUT", "/bucket/result").await;
+    assert_eq!(puts.len(), 1);
+    assert_eq!(
+        outcome,
+        Outcome::Done {
+            encoder: None,
+            variant_bytes: puts[0].body.len() as u64,
+        }
+    );
     assert_eq!(progress.percent(), 100);
     assert_eq!(w.requests("POST", &route("source")).await.len(), 4);
     assert_eq!(w.requests("POST", &route("output")).await.len(), 3);
-    assert_eq!(w.requests("PUT", "/bucket/result").await.len(), 1);
     // Four that got no answer, and exactly one that succeeded.
     assert_eq!(w.requests("POST", &route("done")).await.len(), 5);
     assert!(w.requests("POST", &route("fail")).await.is_empty());

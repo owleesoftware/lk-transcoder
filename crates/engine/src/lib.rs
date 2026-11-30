@@ -12,6 +12,7 @@ pub mod image;
 pub mod job;
 pub mod settings;
 pub mod size;
+pub mod stats;
 pub mod toolbox;
 pub mod tools;
 pub mod upload;

@@ -379,6 +379,27 @@ Tests that run no encode take nothing.
   `folder`, `unusable`, `job` and `settings` (the `job` sentence goes when
   the job in hand ends or the field is edited).
 
+## What was processed
+
+- A job that ends done (the moment "last results" gets its "done" entry)
+  adds to the counters of its kind, images or videos: one more, the bytes
+  of its original (the asset's size, which the download checks) and the
+  bytes of its variant (the result sent, `Outcome::Done { variant_bytes }`).
+  A failed or cancelled job adds nothing, and a job of a kind the app does
+  not know never ends done. Sums saturate.
+- They are kept only in the app, in `stats.json` in the data folder (never
+  the scratch root, never sent to the server): `{"images": {"count",
+  "originalBytes", "variantBytes"}, "videos": {...}}`, the same shape as the
+  status's `stats` (`crates/engine/src/stats.rs`, in the pattern of
+  `settings.rs`: a missing file, one that cannot be read or one that is not
+  a JSON object is all zeros, each number is read on its own and one that is
+  not a whole number of at least 0 is 0; a save writes `stats.json.new` and
+  renames it over). The engine loads them at its start and saves them after
+  each job done; a save that fails fails nothing and is not shown, and the
+  next job's save tries again. They go through updates with the data
+  folder; an uninstall that removes the data folder removes them. No limit,
+  no reset, no "since" date.
+
 ## Video jobs
 
 A `VIDEO` job goes through the queue as an image does (`run_job` in

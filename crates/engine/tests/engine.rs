@@ -16,6 +16,7 @@ use engine::engine::{
 use engine::host::Host;
 use engine::job::{JobContext, Progress, Stage, Waits};
 use engine::settings::{Limits, Settings};
+use engine::stats::{Counts, Stats};
 use engine::video::{Encoder, GpuFound, Skipped};
 use serde_json::{Value, json};
 use support::Pictures;
@@ -1888,6 +1889,7 @@ impl JobCall for Video {
             }
             engine::job::Outcome::Done {
                 encoder: Some(self.encoder),
+                variant_bytes: 10,
             }
         })
     }
@@ -1951,6 +1953,7 @@ async fn recent_says_which_encoder_made_a_video() {
             check_in: None,
             job: Some(Arc::new(Ends(Some(engine::job::Outcome::Done {
                 encoder: None,
+                variant_bytes: 10,
             })))),
             gpu: GpuSearch::Found(None),
         },
@@ -2355,4 +2358,218 @@ async fn stop_if_idle_during_the_gpu_search_ends_it() {
     assert!(stopped);
     assert!(check_ins.try_recv().is_err(), "no check-in was sent");
     h.stop().await;
+}
+
+/// A job that ends at once, done: an image's variant is `IMAGE_VARIANT`
+/// bytes, a video's `VIDEO_VARIANT` (made in software).
+struct DoneAtOnce;
+
+const IMAGE_VARIANT: u64 = 300;
+const VIDEO_VARIANT: u64 = 7_000;
+
+impl JobCall for DoneAtOnce {
+    fn run<'a>(
+        &'a self,
+        _ctx: &'a JobContext,
+        job: &'a Job,
+        _progress: &'a Progress,
+        _cancel: &'a CancellationToken,
+        _waits: &'a Waits,
+    ) -> JobFuture<'a> {
+        Box::pin(async move {
+            let video = job.kind == Kind::Video;
+            engine::job::Outcome::Done {
+                encoder: video.then_some(Encoder::Software),
+                variant_bytes: if video { VIDEO_VARIANT } else { IMAGE_VARIANT },
+            }
+        })
+    }
+}
+
+/// `job_json` of a video.
+fn video_json(id: u128, size: u64) -> Value {
+    let mut job = job_json(id, size, json!({}));
+    job["kind"] = json!("VIDEO");
+    job["asset"]["name"] = json!("a.mp4");
+    job
+}
+
+impl World {
+    /// The engine of this world with its scratch root at `scratch`, each job run by `job`.
+    fn start_running(&self, scratch: &Path, job: Arc<dyn JobCall>) -> Handle {
+        Engine::start_with(
+            Config {
+                scratch_dir: scratch.to_owned(),
+                ..self.config()
+            },
+            self.host.clone(),
+            Tuning {
+                waits: waits(),
+                check_in: None,
+                job: Some(job),
+                gpu: GpuSearch::Found(None),
+            },
+        )
+        .expect("the engine starts")
+    }
+
+    fn kept_stats(&self) -> Option<Value> {
+        let bytes = std::fs::read(self.dir.path().join("stats.json")).ok()?;
+        Some(serde_json::from_slice(&bytes).unwrap())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_jobs_done_are_counted_and_kept() {
+    let w = world().await;
+    w.check_ins(|n, _| match n {
+        0 => answer(Some(job_json(1, 1_000, small_webp())), false),
+        1 => answer(Some(video_json(2, 50_000)), false),
+        _ => answer(None, false),
+    })
+    .await;
+    let h = w.start_running(w.dir.path(), Arc::new(DoneAtOnce));
+    assert_eq!(h.status().borrow().stats, Stats::default());
+    let s = until(&h, Duration::from_secs(5), "two jobs done", |s| {
+        s.recent.len() == 2
+    })
+    .await;
+    h.stop().await;
+    let counted = Stats {
+        images: Counts {
+            count: 1,
+            original_bytes: 1_000,
+            variant_bytes: IMAGE_VARIANT,
+        },
+        videos: Counts {
+            count: 1,
+            original_bytes: 50_000,
+            variant_bytes: VIDEO_VARIANT,
+        },
+    };
+    assert_eq!(s.stats, counted);
+    let wire = json!({
+        "images": { "count": 1, "originalBytes": 1_000, "variantBytes": IMAGE_VARIANT },
+        "videos": { "count": 1, "originalBytes": 50_000, "variantBytes": VIDEO_VARIANT },
+    });
+    assert_eq!(serde_json::to_value(&s).unwrap()["stats"], wire);
+    assert_eq!(w.kept_stats(), Some(wire));
+
+    // Started again on the same data folder, the engine goes on from them.
+    let again = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(CHECK_IN))
+        .respond_with(CheckIns {
+            count: AtomicUsize::new(0),
+            script: Box::new(|n, _| {
+                answer((n == 0).then(|| job_json(3, 2_000, small_webp())), false)
+            }),
+        })
+        .mount(&again)
+        .await;
+    let h = Engine::start_with(
+        config_at(&again.uri(), w.dir.path()),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            check_in: None,
+            job: Some(Arc::new(DoneAtOnce)),
+            gpu: GpuSearch::Found(None),
+        },
+    )
+    .expect("the engine starts again");
+    assert_eq!(h.status().borrow().stats, counted);
+    let s = until(&h, Duration::from_secs(10), "the third job done", |s| {
+        !s.recent.is_empty()
+    })
+    .await;
+    h.stop().await;
+    let more = Stats {
+        images: Counts {
+            count: 2,
+            original_bytes: 3_000,
+            variant_bytes: 2 * IMAGE_VARIANT,
+        },
+        ..counted
+    };
+    assert_eq!(s.stats, more);
+    assert_eq!(engine::stats::load(w.dir.path()), more);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_or_cancelled_job_counts_nothing() {
+    for outcome in [
+        engine::job::Outcome::Failed {
+            reason: "encoder_error".into(),
+            detail: "the encoder stopped".into(),
+            reported: true,
+        },
+        engine::job::Outcome::Cancelled,
+    ] {
+        let w = world().await;
+        w.check_ins(|n, _| match n {
+            0 => answer(Some(job_json(1, 1_000, small_webp())), false),
+            1 => answer(Some(video_json(2, 50_000)), false),
+            _ => answer(None, false),
+        })
+        .await;
+        let h = w.start_running(w.dir.path(), Arc::new(Ends(Some(outcome.clone()))));
+        let s = until(&h, Duration::from_secs(5), "two jobs ended", |s| {
+            s.recent.len() == 2
+        })
+        .await;
+        h.stop().await;
+        assert_eq!(s.stats, Stats::default(), "{outcome:?}");
+        assert_eq!(engine::stats::load(w.dir.path()), Stats::default());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_counters_stay_in_the_data_folder() {
+    let w = world().await;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    w.check_ins(|n, _| answer((n == 0).then(|| job_json(1, 1_000, small_webp())), false))
+        .await;
+    let h = w.start_running(&root, Arc::new(DoneAtOnce));
+    until(&h, Duration::from_secs(5), "a job done", |s| {
+        s.stats.images.count == 1
+    })
+    .await;
+    h.stop().await;
+    assert!(w.kept_stats().is_some(), "no stats.json in the data folder");
+    assert!(!root.join("stats.json").exists());
+    assert!(!scratch.path().join("stats.json").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_that_fails_fails_nothing_and_the_next_one_tries_again() {
+    let w = world().await;
+    // A folder in the file's place: the save cannot write there.
+    let file = w.dir.path().join("stats.json");
+    std::fs::create_dir(&file).unwrap();
+    std::fs::write(file.join("inside"), b"x").unwrap();
+    let go_on = Arc::new(AtomicBool::new(false));
+    let second = go_on.clone();
+    w.check_ins(move |n, _| match n {
+        0 => answer(Some(job_json(1, 1_000, small_webp())), false),
+        _ if second.load(Ordering::SeqCst) => answer(Some(job_json(2, 2_000, small_webp())), false),
+        _ => answer(None, false),
+    })
+    .await;
+    let h = w.start_running(w.dir.path(), Arc::new(DoneAtOnce));
+    let s = until(&h, Duration::from_secs(5), "a job done", |s| {
+        s.stats.images.count == 1
+    })
+    .await;
+    assert_eq!(last_result(&s), Some("done"));
+    std::fs::remove_dir_all(&file).unwrap();
+    go_on.store(true, Ordering::SeqCst);
+    let s = until(&h, Duration::from_secs(5), "a second job done", |s| {
+        s.stats.images.count == 2
+    })
+    .await;
+    h.stop().await;
+    assert_eq!(s.stats.images.original_bytes, 3_000);
+    assert_eq!(engine::stats::load(w.dir.path()), s.stats);
 }

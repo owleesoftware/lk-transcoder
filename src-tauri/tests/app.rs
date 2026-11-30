@@ -678,6 +678,32 @@ async fn the_software_switch_is_kept() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_view_carries_the_counters_of_what_was_processed() {
+    let w = world().await;
+    let kept = json!({
+        "images": { "count": 1204, "originalBytes": 3_200_000_000u64, "variantBytes": 410_000_000 },
+        "videos": { "count": 1, "originalBytes": 52_000_000, "variantBytes": 9_000_000 },
+    });
+    std::fs::write(
+        w.dir.path().join("stats.json"),
+        serde_json::to_vec(&kept).unwrap(),
+    )
+    .unwrap();
+    w.pairs().await;
+    w.check_ins(|_| answer(None)).await;
+    let app = w.app();
+    app.start().await;
+    assert_eq!(app.connect(&w.code()).await, Ok(()));
+    let view = until(&app, "the name", |v| {
+        v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
+    })
+    .await;
+    app.quit().await;
+    let shown: Value = serde_json::from_str(&json(&view)).unwrap();
+    assert_eq!(shown["status"]["stats"], kept);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_view_says_why_a_gpu_is_not_used() {
     let w = world().await;
     w.pairs().await;
