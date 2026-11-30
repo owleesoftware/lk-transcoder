@@ -6,9 +6,13 @@
 //! (the pinned Windows builds the workflows fetch), else those on the path.
 //!
 //! The encoders are `libx264`, `libx265`, FFmpeg's own `aac`, `opus` and
-//! `mjpeg`; the filters `testsrc2`, `sine`, `setparams`, `setfield`, `format`
-//! and `concat`; the muxers `mp4`, `mov`, `matroska` and `image2`. Every one is
-//! in the Homebrew build and in the pinned Windows "essentials" build. No
+//! `mjpeg`; the filters `testsrc2`, `color`, `sine`, `setparams`, `setfield`,
+//! `format`, `lutyuv`, `concat`, `signalstats` and `metadata`; the muxers
+//! `mp4`, `mov`, `matroska` and `image2`. Every one is in the Homebrew build
+//! and in the pinned Windows "essentials" build. The engine's tone map of an
+//! HDR clip also needs `zscale` (libzimg) and `tonemap`, which the pinned
+//! build has and Homebrew's own `ffmpeg` lacks (`zscale`): `Clips::new`
+//! requires both, so the video tests fail, never skip, without them. No
 //! filter or option is given a file's path.
 
 #![allow(dead_code)]
@@ -18,15 +22,18 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use engine::tools::Tools;
+use engine::video::Hdr;
 use serde_json::Value;
 use tempfile::TempDir;
 
-const MISSING: &str = "install FFmpeg built with x264 and x265 on the path: brew install ffmpeg";
+const MISSING: &str = "install FFmpeg built with x264, x265 and libzimg on the path: brew install homebrew-ffmpeg/ffmpeg/ffmpeg --with-zimg";
 
 /// The creation time `base` writes.
 pub const CREATED: &str = "2024-05-06T07:08:09Z";
 /// The maker `with_timecode` tags.
 pub const MAKE: &str = "Lightkeeper Test Camera";
+/// The place of filming `from_a_phone` tags.
+pub const PLACE: &str = "+51.5074-000.1278/";
 
 /// The tools the tests run: `in_dir($LK_TRANSCODER_TOOLS)`, else the path's.
 pub fn tools() -> Tools {
@@ -75,6 +82,23 @@ const X265: [&str; 8] = [
     "hvc1",
 ];
 
+/// The x265 parameters of a PQ clip mastered as HDR10.
+const PQ_PARAMS: &str = "log-level=error:hdr10=1:repeat-headers=1:\
+    master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):\
+    max-cll=1000,400";
+
+/// `X265` with these `-x265-params`.
+fn x265(params: &str) -> Vec<String> {
+    let mut args = words(&X265);
+    let at = args
+        .iter()
+        .position(|a| a == "-x265-params")
+        .expect("the parameters")
+        + 1;
+    args[at] = params.to_owned();
+    args
+}
+
 /// A temporary directory that the clips are made in.
 pub struct Clips {
     dir: TempDir,
@@ -98,6 +122,17 @@ impl Clips {
         let encoders = String::from_utf8_lossy(&encoders.stdout);
         for encoder in [" libx264 ", " libx265 "] {
             assert!(encoders.contains(encoder), "{MISSING}");
+        }
+        let filters = Command::new(&tools.ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-filters"])
+            .output()
+            .expect(MISSING);
+        let filters = String::from_utf8_lossy(&filters.stdout);
+        for filter in ["zscale", "tonemap"] {
+            let listed = filters
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some(filter));
+            assert!(listed, "{MISSING}");
         }
         Clips {
             dir: tempfile::tempdir().expect("a temporary directory"),
@@ -159,13 +194,14 @@ impl Clips {
 
     /// HEVC in 10 bits, BT.2020, with this transfer; no audio. The tags are
     /// set on the frames (`setparams`), which x265 writes into the stream.
-    fn hdr(&self, transfer: &str) -> PathBuf {
+    /// `x265_params` replaces the quiet `log-level=error`.
+    fn hdr(&self, transfer: &str, x265_params: &str) -> PathBuf {
         let mut args = picture("640x360");
         args.push("-vf".to_owned());
         args.push(format!(
             "setparams=color_primaries=bt2020:color_trc={transfer}:colorspace=bt2020nc,format=yuv420p10le"
         ));
-        args.extend(words(&X265));
+        args.extend(x265(x265_params));
         let out = self.make("mp4", args);
         let probed = probe(&out);
         check(&probed, &out, "video", "codec_name", "hevc");
@@ -175,12 +211,106 @@ impl Clips {
         out
     }
 
+    /// PQ, mastered as HDR10 is: its frames carry `Mastering display
+    /// metadata` (a P3 display of 1000 nits) and `Content light level
+    /// metadata` (1000 and 400).
     pub fn pq(&self) -> PathBuf {
-        self.hdr("smpte2084")
+        let out = self.hdr("smpte2084", PQ_PARAMS);
+        let types = first_frame_side_data(&out);
+        for kind in ["Mastering display metadata", "Content light level metadata"] {
+            assert!(types.iter().any(|t| t == kind), "{out:?}: {types:?}");
+        }
+        out
     }
 
     pub fn hlg(&self) -> PathBuf {
-        self.hdr("arib-std-b67")
+        self.hdr("arib-std-b67", "log-level=error")
+    }
+
+    /// `hlg()` turned `degrees` clockwise by its display matrix, the stream
+    /// copied.
+    pub fn rotated_hlg(&self, degrees: u16) -> PathBuf {
+        let hlg = self.hlg();
+        let out = self.name("mp4");
+        let anticlockwise = format!("-{degrees}");
+        let args = words(&[
+            "-display_rotation",
+            &anticlockwise,
+            "-i",
+            s(&hlg),
+            "-c",
+            "copy",
+        ]);
+        ffmpeg(&args, &out);
+        let probed = probe(&out);
+        check(&probed, &out, "video", "color_transfer", "arib-std-b67");
+        let rotation = streams(&probed, "video")[0]["side_data_list"]
+            .as_array()
+            .and_then(|list| list.iter().find_map(|d| d["rotation"].as_f64()))
+            .unwrap_or(0.0);
+        assert_eq!(
+            (-rotation).rem_euclid(360.0),
+            f64::from(degrees % 360),
+            "{out:?}"
+        );
+        out
+    }
+
+    /// A flat grey at HDR's reference white, 203 nits, in 10-bit HEVC: Y 573
+    /// in PQ, 721 (75 percent) in HLG.
+    pub fn reference_white(&self, hdr: Hdr) -> PathBuf {
+        let luma = match hdr {
+            Hdr::Pq => 573,
+            Hdr::Hlg => 721,
+        };
+        let transfer = hdr.transfer();
+        let mut args = lavfi("color=c=gray:size=640x360:rate=30:duration=2");
+        args.push("-vf".to_owned());
+        args.push(format!(
+            "format=yuv420p10le,lutyuv=y={luma}:u=512:v=512,setparams=range=tv:color_primaries=bt2020:color_trc={transfer}:colorspace=bt2020nc"
+        ));
+        args.extend(x265("log-level=error"));
+        let out = self.make("mp4", args);
+        let probed = probe(&out);
+        check(&probed, &out, "video", "pix_fmt", "yuv420p10le");
+        check(&probed, &out, "video", "color_transfer", transfer);
+        out
+    }
+
+    /// `pq()` made 8 bits and tagged BT.709 with no tone map, which keeps
+    /// its mastering display as stream side data: a result the check refuses.
+    /// The frames are relabelled (`setparams`): FFmpeg 9.1 keeps a frame's
+    /// own transfer and primaries over `-color_trc` and `-color_primaries`.
+    pub fn keeps_mastering(&self) -> PathBuf {
+        let pq = self.pq();
+        let out = self.name("mp4");
+        let mut args = words(&[
+            "-i",
+            s(&pq),
+            "-vf",
+            "setparams=color_trc=bt709:color_primaries=bt709:colorspace=bt709",
+        ]);
+        args.extend(words(&X264));
+        args.extend(words(&[
+            "-color_trc",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-colorspace",
+            "bt709",
+        ]));
+        ffmpeg(&args, &out);
+        let probed = probe(&out);
+        check(&probed, &out, "video", "pix_fmt", "yuv420p");
+        check(&probed, &out, "video", "color_transfer", "bt709");
+        let kept = streams(&probed, "video")[0]["side_data_list"]
+            .as_array()
+            .is_some_and(|list| {
+                list.iter()
+                    .any(|d| d["side_data_type"] == "Mastering display metadata")
+            });
+        assert!(kept, "{out:?}: {probed}");
+        out
     }
 
     /// HEVC in 10 bits with no colour tag at all.
@@ -560,6 +690,78 @@ impl Clips {
         out
     }
 
+    /// What a phone writes into a MOV, as `-metadata` options: the creation
+    /// time, the maker, the place of filming, and the video stream's language
+    /// and handler.
+    fn phone_tags() -> Vec<String> {
+        let mut args = words(&["-metadata"]);
+        args.push(format!("creation_time={CREATED}"));
+        args.push("-metadata".to_owned());
+        args.push(format!("com.apple.quicktime.make={MAKE}"));
+        args.extend(words(&[
+            "-metadata",
+            &format!("com.apple.quicktime.location.ISO6709={PLACE}"),
+            "-metadata:s:v:0",
+            "language=eng",
+            "-metadata:s:v:0",
+            "handler_name=CamVideo",
+            "-movflags",
+            "use_metadata_tags",
+        ]));
+        args
+    }
+
+    /// A MOV of H.264 and AAC as a phone writes it (`phone_tags`), turned
+    /// `degrees` clockwise by its display matrix.
+    // Named for where such a file comes from, not a conversion.
+    #[allow(clippy::wrong_self_convention)]
+    pub fn from_a_phone(&self, degrees: u16) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(tone(440));
+        args.extend(words(&X264));
+        args.extend(words(&["-c:a", "aac"]));
+        args.extend(Self::phone_tags());
+        let plain = self.make("mov", args);
+        let out = self.name("mov");
+        let anticlockwise = format!("-{degrees}");
+        let mut args = words(&[
+            "-display_rotation",
+            &anticlockwise,
+            "-i",
+            s(&plain),
+            "-c",
+            "copy",
+        ]);
+        args.extend(Self::phone_tags());
+        ffmpeg(&args, &out);
+        let probed = probe(&out);
+        let tags = &probed["format"]["tags"];
+        assert!(
+            tags["creation_time"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("2024-05-06T07:08:09")),
+            "{out:?}: {tags}"
+        );
+        assert_eq!(tags["com.apple.quicktime.make"], MAKE, "{out:?}");
+        assert_eq!(
+            tags["com.apple.quicktime.location.ISO6709"], PLACE,
+            "{out:?}"
+        );
+        let video = &streams(&probed, "video")[0];
+        assert_eq!(video["tags"]["language"], "eng", "{out:?}");
+        assert_eq!(video["tags"]["handler_name"], "CamVideo", "{out:?}");
+        let rotation = video["side_data_list"]
+            .as_array()
+            .and_then(|list| list.iter().find_map(|d| d["rotation"].as_f64()))
+            .unwrap_or(0.0);
+        assert_eq!(
+            (-rotation).rem_euclid(360.0),
+            f64::from(degrees % 360),
+            "{out:?}"
+        );
+        out
+    }
+
     /// H.264 in `yuvj420p`, the full range, no audio.
     pub fn full_range(&self) -> PathBuf {
         let mut args = picture("640x360");
@@ -712,4 +914,59 @@ fn check(probed: &Value, file: &Path, kind: &str, field: &str, value: &str) {
     let actual = found[0][field].as_str().unwrap_or("");
     let actual = if actual == "unknown" { "" } else { actual };
     assert_eq!(actual, value, "{file:?}: {kind} {field}");
+}
+
+/// The types of side data on the first frame of the first video stream.
+pub fn first_frame_side_data(file: &Path) -> Vec<String> {
+    let text = run_ffprobe(&[
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-read_intervals",
+        "%+#1",
+        "-show_entries",
+        "frame_side_data=side_data_type",
+        "-print_format",
+        "json",
+        s(file),
+    ]);
+    let probed: Value = serde_json::from_str(&text).expect("ffprobe's JSON");
+    probed["frames"]
+        .as_array()
+        .and_then(|frames| frames.first())
+        .and_then(|frame| frame["side_data_list"].as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|d| d["side_data_type"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The mean Y of each frame of `file`, 0 to 255 in 8 bits, from
+/// `signalstats`: the `lavfi.signalstats.YAVG=<n>` lines that `metadata`
+/// prints on the error output. No path goes into a filter.
+pub fn luma_means(file: &Path) -> Vec<f64> {
+    let ran = Command::new(tools().ffmpeg)
+        .args(["-hide_banner", "-nostats", "-nostdin", "-v", "info", "-i"])
+        .arg(file)
+        .args([
+            "-vf",
+            "signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .expect(MISSING);
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "luma of {file:?}: {said}");
+    let means: Vec<f64> = said
+        .lines()
+        .filter_map(|line| line.split_once("lavfi.signalstats.YAVG="))
+        .map(|(_, n)| n.trim().parse().expect("a mean"))
+        .collect();
+    assert!(!means.is_empty(), "luma of {file:?}: {said}");
+    means
 }

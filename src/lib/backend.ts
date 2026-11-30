@@ -53,6 +53,14 @@ export const backend: Backend = {
 			return false;
 		}
 	},
+	// A command that fails as a command is a server not reached: the screen stays.
+	checkInAgain: async () => {
+		try {
+			return await invoke<string>('check_in_again');
+		} catch {
+			return 'unreachable';
+		}
+	},
 	clearCache: () => invoke<number>('clear_cache'),
 	disconnect: () => invoke('disconnect'),
 	quit: () => invoke('quit'),

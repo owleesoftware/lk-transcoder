@@ -24,6 +24,7 @@ fn main() {
         "show_licences",
         "open_lightkeeper",
         "clear_cache",
+        "check_in_again",
         "disconnect",
         "quit",
         "keep_working",

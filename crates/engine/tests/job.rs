@@ -336,16 +336,17 @@ async fn video_job_from_source_to_done() {
     assert!(w.requests("POST", &route("fail")).await.is_empty());
     assert!(w.work_files().is_empty(), "{:?}", w.work_files());
 
-    // An HDR clip: refused with what was found, nothing sent to the bucket.
+    // An interlaced clip: refused with what was found, nothing sent to the
+    // bucket.
     let w = world().await;
-    let the_job = as_video(w.original(&clips.pq(), h264(320, 60)).await);
+    let the_job = as_video(w.original(&clips.interlaced(), h264(320, 60)).await);
     w.single_plan().await;
     w.answer("fail", 204, json!({})).await;
     assert_eq!(
         w.run(&the_job).await,
         Outcome::Failed {
             reason: "unsupported_input".into(),
-            detail: "HDR video (PQ)".into(),
+            detail: "interlaced video".into(),
             reported: true,
         }
     );
@@ -353,7 +354,7 @@ async fn video_job_from_source_to_done() {
     assert_eq!(fails.len(), 1);
     assert_eq!(
         body_of(&fails[0]),
-        json!({ "reason": "unsupported_input", "detail": "HDR video (PQ)" })
+        json!({ "reason": "unsupported_input", "detail": "interlaced video" })
     );
     assert!(w.requests("POST", &route("output")).await.is_empty());
     assert!(w.requests("PUT", "/bucket/result").await.is_empty());
@@ -624,6 +625,48 @@ async fn job_failures_are_reported() {
         Outcome::Unauthorized
     );
     assert!(w.requests("POST", &route("fail")).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_unknown_metadata_setting_fails_the_job() {
+    for (value, detail) in [
+        (
+            json!("DROP"),
+            "a metadata setting the app does not know (DROP)",
+        ),
+        (json!(3), "a metadata setting the app does not know (3)"),
+        // Settings without the field are `KEEP`; `null` is a value, which
+        // the server never sends.
+        (
+            serde_json::Value::Null,
+            "a metadata setting the app does not know (null)",
+        ),
+        (
+            json!("a b\n<c>"),
+            "a metadata setting the app does not know (abc)",
+        ),
+    ] {
+        let w = world().await;
+        w.answer("fail", 204, json!({})).await;
+        let mut settings = webp(100_000);
+        settings["metadata"] = value;
+        let the_job = job(Kind::Image, 10, settings);
+        assert_eq!(
+            w.run(&the_job).await,
+            Outcome::Failed {
+                reason: "encoder_error".into(),
+                detail: detail.into(),
+                reported: true,
+            }
+        );
+        let fails = w.requests("POST", &route("fail")).await;
+        assert_eq!(
+            body_of(&fails[0]),
+            json!({ "reason": "encoder_error", "detail": detail })
+        );
+        assert!(w.requests("POST", &route("source")).await.is_empty());
+        assert!(w.requests("GET", "/bucket/original").await.is_empty());
+    }
 }
 
 /// Fails each of the routes a few times with no answer (a 503, a timeout's 408, a 429).

@@ -5,7 +5,7 @@
 import { connectMessage, text } from './text';
 
 export type Stage = 'downloading' | 'encoding' | 'uploading';
-export type Connection = 'connecting' | 'online' | 'unreachable' | 'unauthorized';
+export type Connection = 'connecting' | 'online' | 'unreachable' | 'unauthorized' | 'update_required';
 
 export interface JobStatus {
 	id: string;
@@ -186,7 +186,8 @@ export type Page = 'checking' | 'update' | 'tools' | 'connect' | 'scratch' | 'wo
 export interface Backend {
 	/**
 	 * The newer version, or `null`. The first check of the run is kept;
-	 * `again` checks anew ("check for updates" on Work).
+	 * `again` checks anew: "check for updates" on Work, or Update required
+	 * after the server answered `update_required`.
 	 */
 	updateCheck(again: boolean): Promise<string | null>;
 	/** Installs it and restarts; rejects when it could not. */
@@ -203,6 +204,12 @@ export interface Backend {
 	showLicences(): Promise<boolean>;
 	/** Whether Lightkeeper's web client was opened in the browser, where a transcoder is added. */
 	openLightkeeper(): Promise<boolean>;
+	/**
+	 * After `update_required`, one check-in more: `working` (taken, the work
+	 * goes on), `update_required`, `unreachable`, `unauthorized`, or
+	 * `tools_missing` or `scratch_missing` (nothing was sent).
+	 */
+	checkInAgain(): Promise<string>;
 	clearCache(): Promise<number>;
 	disconnect(): Promise<void>;
 	quit(): Promise<void>;
@@ -237,6 +244,12 @@ export class AppState {
 	required = $state<string | null>(null);
 	installing = $state(false);
 	installFailed = $state(false);
+	/** A look for the update, asked after the server's `update_required`, has not answered. */
+	looking = $state(false);
+	/** Such a look has answered at least once. */
+	lookedAgain = $state(false);
+	/** What the last check-in asked again answered, since the server last asked for a newer version. */
+	checkedAgain = $state<string | null>(null);
 	/** A newer version found by "check for updates" on Work: offered, never required. */
 	newer = $state<string | null>(null);
 	/** "check for updates" is out. */
@@ -332,6 +345,10 @@ export class AppState {
 	}
 
 	#show(view: View) {
+		// The server asks for a newer version: the update screen, and one look
+		// by itself, the first time the connection says so.
+		const turned =
+			view.status?.connection === 'update_required' && this.view?.status?.connection !== 'update_required';
 		if (view.screen === 'work' && this.view?.screen !== 'work') {
 			this.tab = 'work';
 			this.code = '';
@@ -340,6 +357,56 @@ export class AppState {
 		if (view.status?.forceSoftware === this.#forceSoftware) this.#forceSoftware = null;
 		if (view.status && sameLimits(allLimits(view.status.limits), this.#limits)) this.#limits = null;
 		this.view = view;
+		if (turned) {
+			this.checkedAgain = null;
+			void this.lookForUpdate();
+		}
+	}
+
+	/**
+	 * Looks for the update again, after the server asked for a newer version;
+	 * a version found is kept in `required`, and nothing (or a look that
+	 * fails) leaves it `null`. Nothing is done while a look is out.
+	 */
+	async lookForUpdate() {
+		if (this.looking) return;
+		this.looking = true;
+		try {
+			this.required = await this.#backend.updateCheck(true);
+		} catch {
+			this.required = null;
+		} finally {
+			this.lookedAgain = true;
+			this.looking = false;
+		}
+	}
+
+	/**
+	 * The button of Update required with no version to install: a look for
+	 * the update, and when none is out, one check-in more, so that a server
+	 * that asked by mistake, or was put right, lets the work go on without a
+	 * restart. Nothing is done while a look is out.
+	 */
+	async checkAgain() {
+		if (this.looking) return;
+		await this.lookForUpdate();
+		if (this.required) return;
+		this.looking = true;
+		try {
+			this.checkedAgain = await this.#backend.checkInAgain();
+		} catch {
+			this.checkedAgain = 'unreachable';
+		} finally {
+			this.looking = false;
+		}
+	}
+
+	/** What Update required says under its button, with no version to install. */
+	get updateNote(): string {
+		if (this.looking) return '';
+		if (this.checkedAgain === 'update_required') return text.update.notYet;
+		if (this.checkedAgain === 'unreachable') return text.update.away;
+		return this.lookedAgain ? text.update.notFound : '';
 	}
 
 	get view(): View | null {
@@ -368,11 +435,16 @@ export class AppState {
 		this.#view = view;
 	}
 
-	/** What the window shows: the update check, then Update required, then the tools, then Connect or Work. */
+	/**
+	 * What the window shows: the update check, then Update required (a newer
+	 * version found, or the server asking for one), then the tools, then
+	 * Connect or Work.
+	 */
 	get page(): Page | null {
 		if (this.checking) return 'checking';
 		if (this.required) return 'update';
 		if (!this.view) return null;
+		if (this.view.status?.connection === 'update_required') return 'update';
 		if (this.view.tools.state !== 'ready') return 'tools';
 		if (this.view.screen === 'work') {
 			if (this.view.scratch?.unusable) return 'scratch';

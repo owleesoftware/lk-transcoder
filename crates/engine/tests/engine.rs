@@ -10,8 +10,8 @@ use engine::api::{ApiError, CheckIn, CheckInAnswer, Credentials};
 use engine::api::{Asset, Job, Kind};
 use engine::download::Pacing;
 use engine::engine::{
-    CheckInCall, CheckInFuture, Config, Connection, Engine, GpuSearch, Handle, JobCall, JobFuture,
-    StartError, Status, ToolsPresent, Tuning,
+    CheckInCall, CheckInFuture, CheckedAgain, Config, Connection, Engine, GpuSearch, Handle,
+    JobCall, JobFuture, StartError, Status, ToolsPresent, Tuning,
 };
 use engine::host::Host;
 use engine::job::{JobContext, Progress, Stage, Waits};
@@ -2354,5 +2354,347 @@ async fn stop_if_idle_during_the_gpu_search_ends_it() {
         .expect("stop_if_idle answers during the search");
     assert!(stopped);
     assert!(check_ins.try_recv().is_err(), "no check-in was sent");
+    h.stop().await;
+}
+
+/// The refusal of a check-in from an app below the server's minimum.
+fn update_required() -> ApiError {
+    ApiError::Refused {
+        status: 426,
+        code: "update_required".into(),
+    }
+}
+
+/// A check-in answered as `reply` says for the n-th call (from 0), which
+/// tells the time of each call.
+struct Answering {
+    calls: AtomicUsize,
+    seen: tokio::sync::mpsc::UnboundedSender<tokio::time::Instant>,
+    reply: Box<dyn Fn(usize) -> Reply + Send + Sync>,
+}
+
+impl CheckInCall for Answering {
+    fn check_in<'a>(&'a self, _body: &'a CheckIn) -> CheckInFuture<'a> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        let _ = self.seen.send(tokio::time::Instant::now());
+        let reply = (self.reply)(n);
+        Box::pin(async move { reply })
+    }
+}
+
+/// An engine on a paused clock whose check-ins `reply` answers, two seconds
+/// apart once answered; answers it and the times of its check-ins.
+fn scripted_engine(
+    dir: &Path,
+    reply: impl Fn(usize) -> Reply + Send + Sync + 'static,
+) -> (
+    Handle,
+    tokio::sync::mpsc::UnboundedReceiver<tokio::time::Instant>,
+) {
+    scripted_engine_with(dir, ToolsPresent::always(), reply)
+}
+
+/// `scripted_engine` whose tools are there while `tools_present` says so.
+fn scripted_engine_with(
+    dir: &Path,
+    tools_present: ToolsPresent,
+    reply: impl Fn(usize) -> Reply + Send + Sync + 'static,
+) -> (
+    Handle,
+    tokio::sync::mpsc::UnboundedReceiver<tokio::time::Instant>,
+) {
+    let (seen, calls) = tokio::sync::mpsc::unbounded_channel();
+    let mut config = config_at("http://127.0.0.1:9/", dir);
+    config.check_in_every = Duration::from_secs(2);
+    config.tools_present = tools_present;
+    let h = Engine::start_with(
+        config,
+        Arc::new(FakeHost::default()),
+        Tuning {
+            waits: Waits::default(),
+            check_in: Some(Arc::new(Answering {
+                calls: AtomicUsize::new(0),
+                seen,
+                reply: Box::new(reply),
+            })),
+            job: None,
+            gpu: GpuSearch::Found(None),
+        },
+    )
+    .expect("the engine starts");
+    (h, calls)
+}
+
+#[tokio::test(start_paused = true)]
+async fn update_required_stops_the_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let (h, mut calls) = scripted_engine(dir.path(), |_| Err(update_required()));
+    let first = tokio::time::timeout(Duration::from_secs(600), calls.recv()).await;
+    assert!(first.is_ok(), "a first check-in");
+    until(&h, Duration::from_secs(10), "update required", |s| {
+        s.connection == Connection::UpdateRequired
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(
+        calls.try_recv().is_err(),
+        "a check-in after update_required"
+    );
+    // The screens' commands are still served.
+    h.set_paused(true);
+    until(&h, Duration::from_secs(10), "paused", |s| s.paused).await;
+    assert_eq!(h.clear_cache().await, 0);
+    assert_eq!(h.status().borrow().connection, Connection::UpdateRequired);
+    let stopped = tokio::time::timeout(Duration::from_secs(1), h.stop_if_idle())
+        .await
+        .expect("stop_if_idle answers at once");
+    assert!(stopped);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_required_ends_the_job_in_hand() {
+    let _encodes = support::alone().await;
+    let w = world().await;
+    let size = w.serve(&w.pics.photo(6000, 4000)).await;
+    let refuse = Arc::new(AtomicBool::new(false));
+    let said = refuse.clone();
+    w.check_ins(move |n, _| {
+        if said.load(Ordering::SeqCst) {
+            ResponseTemplate::new(426)
+                .set_body_json(json!({ "error": "update_required", "minimumVersion": "0.2.0" }))
+        } else if n == 0 {
+            answer(Some(job_json(1, size, endless_avif())), false)
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let h = w.start();
+    w.until_encoding(&h, Duration::from_secs(20)).await;
+    refuse.store(true, Ordering::SeqCst);
+    let s = until(&h, Duration::from_secs(5), "update required", |s| {
+        s.connection == Connection::UpdateRequired
+    })
+    .await;
+    assert!(s.job.is_none());
+    assert_eq!(last_result(&s), Some("cancelled"));
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+    assert!(!w.encoding(), "the encode still runs");
+    assert!(w.reports().await.is_empty(), "{:?}", w.reports().await);
+    let sent = w.all_requests().await.len();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        w.all_requests().await.len(),
+        sent,
+        "a request after update_required"
+    );
+    assert!(h.stop_if_idle().await);
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_refusal_is_still_a_server_away() {
+    for refusal in [
+        ApiError::Refused {
+            status: 426,
+            code: String::new(),
+        },
+        ApiError::Refused {
+            status: 400,
+            code: "update_required".into(),
+        },
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Mutex::new(Some(refusal));
+        let (h, mut calls) = scripted_engine(dir.path(), move |n| match n {
+            0 => Err(first.lock().unwrap().take().expect("one refusal")),
+            _ => nothing(),
+        });
+        let bound = Duration::from_secs(600);
+        let at0 = tokio::time::timeout(bound, calls.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        until(&h, Duration::from_secs(1), "a server away", |s| {
+            s.connection == Connection::Unreachable
+        })
+        .await;
+        let at1 = tokio::time::timeout(bound, calls.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        // The first wait of a server away.
+        assert_eq!((at1 - at0).as_secs(), 5);
+        until(&h, Duration::from_secs(10), "online", |s| {
+            s.connection == Connection::Online
+        })
+        .await;
+        h.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_if_idle_waiting_on_a_check_in_refused_update_required_answers_true() {
+    let (h, stopped) = stop_with_a_check_in_out(Err(update_required())).await;
+    assert!(stopped, "no job: the loop has ended");
+    assert_eq!(h.status().borrow().connection, Connection::UpdateRequired);
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_in_asked_again_and_taken_goes_back_to_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let (h, mut calls) = scripted_engine(dir.path(), |n| match n {
+        0 => Err(update_required()),
+        _ => nothing(),
+    });
+    let bound = Duration::from_secs(600);
+    tokio::time::timeout(bound, calls.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    until(&h, Duration::from_secs(10), "update required", |s| {
+        s.connection == Connection::UpdateRequired
+    })
+    .await;
+    tokio::time::sleep(bound).await;
+    assert!(calls.try_recv().is_err(), "a check-in by itself");
+    // The server was put right: one check-in, taken, and the work goes on.
+    assert_eq!(h.check_in_again().await, CheckedAgain::Working);
+    assert!(calls.try_recv().is_ok(), "the check-in asked");
+    assert_eq!(h.status().borrow().connection, Connection::Online);
+    let next = tokio::time::timeout(bound, calls.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let after = tokio::time::timeout(bound, calls.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((after - next).as_secs(), 2, "check-ins as usual again");
+    // Asked while at work, it sends nothing more.
+    let before = calls.len();
+    assert_eq!(h.check_in_again().await, CheckedAgain::Working);
+    assert_eq!(calls.len(), before);
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_in_asked_again_and_refused_again_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let (h, mut calls) = scripted_engine(dir.path(), |n| match n {
+        2 => Err(ApiError::Unreachable("no answer".into())),
+        _ => Err(update_required()),
+    });
+    let bound = Duration::from_secs(600);
+    tokio::time::timeout(bound, calls.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    until(&h, Duration::from_secs(10), "update required", |s| {
+        s.connection == Connection::UpdateRequired
+    })
+    .await;
+    assert_eq!(h.check_in_again().await, CheckedAgain::UpdateRequired);
+    assert_eq!(h.check_in_again().await, CheckedAgain::Unreachable);
+    assert_eq!(h.status().borrow().connection, Connection::UpdateRequired);
+    while calls.try_recv().is_ok() {}
+    tokio::time::sleep(bound).await;
+    assert!(calls.try_recv().is_err(), "a check-in by itself");
+    assert!(h.stop_if_idle().await);
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_in_asked_again_without_the_tools_is_not_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let present = Arc::new(AtomicBool::new(true));
+    let (h, mut calls) = scripted_engine_with(
+        dir.path(),
+        ToolsPresent::new({
+            let present = present.clone();
+            move || present.load(Ordering::SeqCst)
+        }),
+        |n| match n {
+            0 => Err(update_required()),
+            _ => nothing(),
+        },
+    );
+    let bound = Duration::from_secs(600);
+    tokio::time::timeout(bound, calls.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    until(&h, Duration::from_secs(10), "update required", |s| {
+        s.connection == Connection::UpdateRequired
+    })
+    .await;
+    // The tools are gone: no check-in, and the status says so, as the work
+    // loop does before each check-in.
+    present.store(false, Ordering::SeqCst);
+    assert_eq!(h.check_in_again().await, CheckedAgain::ToolsMissing);
+    assert!(calls.try_recv().is_err(), "a check-in without the tools");
+    let s = h.status().borrow().clone();
+    assert!(s.tools_missing);
+    assert_eq!(s.connection, Connection::UpdateRequired);
+    // Back: the check-in is sent and taken.
+    present.store(true, Ordering::SeqCst);
+    assert_eq!(h.check_in_again().await, CheckedAgain::Working);
+    assert!(calls.try_recv().is_ok());
+    assert!(!h.status().borrow().tools_missing);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_in_asked_again_without_the_scratch_folder_is_not_sent() {
+    let w = world().await;
+    let refuse = Arc::new(AtomicBool::new(true));
+    let said = refuse.clone();
+    w.check_ins(move |_, _| {
+        if said.load(Ordering::SeqCst) {
+            ResponseTemplate::new(426)
+                .set_body_json(json!({ "error": "update_required", "minimumVersion": "0.2.0" }))
+        } else {
+            answer(None, false)
+        }
+    })
+    .await;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    let h = Engine::start_with(
+        scratch_config(&w, &root),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            ..no_gpu()
+        },
+    )
+    .expect("the engine starts");
+    until(&h, Duration::from_secs(5), "update required", |s| {
+        s.connection == Connection::UpdateRequired
+    })
+    .await;
+    // Its `work` gone (as with a drive pulled out): no check-in, and the
+    // status says so, as the work loop does before each check-in.
+    std::fs::remove_dir_all(root.join("work")).unwrap();
+    std::fs::write(root.join("work"), b"in the way").unwrap();
+    let asked = w.check_in_bodies().await.len();
+    refuse.store(false, Ordering::SeqCst);
+    assert_eq!(h.check_in_again().await, CheckedAgain::ScratchMissing);
+    assert_eq!(
+        w.check_in_bodies().await.len(),
+        asked,
+        "a check-in was sent"
+    );
+    let s = h.status().borrow().clone();
+    assert!(s.scratch_missing);
+    assert_eq!(s.connection, Connection::UpdateRequired);
+    // Back: the check-in is sent and taken.
+    std::fs::remove_file(root.join("work")).unwrap();
+    std::fs::create_dir(root.join("work")).unwrap();
+    assert_eq!(h.check_in_again().await, CheckedAgain::Working);
+    assert_eq!(w.check_in_bodies().await.len(), asked + 1);
+    assert!(!h.status().borrow().scratch_missing);
     h.stop().await;
 }

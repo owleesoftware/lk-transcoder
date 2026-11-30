@@ -1,7 +1,8 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: seventeen commands (`show_licences`, from `licences`;
+//! between the two: eighteen commands (`check_in_again`, after
+//! `update_required`; `show_licences`, from `licences`;
 //! `open_lightkeeper`, from `lightkeeper`; `choose_folder`, the system's
 //! folder picker), the two of the update check (`update`), the events, and
 //! the window's close.
@@ -178,6 +179,13 @@ async fn clear_cache(app: State<'_, App>) -> Result<u64, ()> {
     Ok(app.clear_cache().await)
 }
 
+/// One check-in more after `update_required`: the word of what it found
+/// (`working`, `update_required`, `unreachable` or `unauthorized`).
+#[tauri::command]
+async fn check_in_again(app: State<'_, App>) -> Result<String, ()> {
+    Ok(app.check_in_again().await)
+}
+
 #[tauri::command]
 async fn disconnect(app: State<'_, App>) -> Result<(), ()> {
     app.disconnect().await;
@@ -197,7 +205,8 @@ fn keep_working(asked: State<'_, Asked>) {
 
 /// The newer version, or nothing (nothing newer, or no answer within 10
 /// seconds, or a debug build). The first check of the run is kept; `again`
-/// checks anew ("check for updates" on Work).
+/// checks anew: "check for updates" on Work, or Update required after the
+/// server's `update_required`.
 #[tauri::command]
 async fn update_check(
     handle: AppHandle,
@@ -358,6 +367,7 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             show_licences,
             open_lightkeeper,
             clear_cache,
+            check_in_again,
             disconnect,
             quit,
             keep_working,
