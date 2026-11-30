@@ -756,8 +756,8 @@ fn push(args: &mut Vec<OsString>, words: &[&str]) {
 /// probe reads it (`0:v:0` would take a cover listed first). The pixels are
 /// left as stored (`-noautorotate`) and the source's display matrix goes with
 /// the stream; every frame keeps its time; the audio is copied; the
-/// container's tags are kept, unless the recipe strips them; data streams, subtitles and chapters are
-/// dropped; the index goes first. Only numbers and fixed words of the recipe
+/// container's tags are kept, unless the recipe strips them; data streams,
+/// subtitles and chapters are dropped; the index goes first. Only numbers and fixed words of the recipe
 /// are used, never its text.
 pub fn encode_args(
     facts: &VideoFacts,

@@ -487,7 +487,8 @@ impl Handle {
         if self.commands.send(Command::StopIfIdle(reply)).is_err() {
             return true;
         }
-        // A loop that ended without answering (refused its key) holds no job.
+        // A loop that ended without answering (stopped, or ended by a key
+        // refused or by `update_required`) holds no job.
         ended.await.unwrap_or(true)
     }
 
@@ -768,7 +769,7 @@ impl Loop {
                             Err(e) if e.is_update_required() => break Connection::UpdateRequired,
                             // Everything else that is not an answer means the server is
                             // away: no answer or a 5xx (`Unreachable`), an answer this
-                            // version cannot read (`Unreadable`), any refusal
+                            // version cannot read (`Unreadable`), any other refusal
                             // (`Refused`), and a 404 (`Gone`), which the server never
                             // gives a check-in, so a wrong address or something in
                             // between. None of them stops the job in hand.
