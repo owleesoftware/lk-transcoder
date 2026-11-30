@@ -34,9 +34,9 @@
 		`${sizes[size]} cursor-pointer rounded-xl font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-60`
 	);
 	const variants = $derived({
-		primary: `${shape} grain bg-main text-on-fill hover:brightness-95 disabled:hover:brightness-100`,
+		primary: `${shape} lit bg-main text-on-fill hover:brightness-95 disabled:hover:brightness-100`,
 		secondary: `${shape} border border-line bg-surface text-ink hover:border-muted disabled:hover:border-line`,
-		danger: `${shape} grain bg-error text-on-fill hover:brightness-95 disabled:hover:brightness-100`
+		danger: `${shape} lit bg-error text-on-deep hover:brightness-95 disabled:hover:brightness-100`
 	});
 </script>
 

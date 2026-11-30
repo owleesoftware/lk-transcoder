@@ -262,7 +262,12 @@ Tests that run no encode take nothing.
   (`Toggle` also takes `describedby`, and, having no icon, tells its knob
   from its track by colour alone: grey on the field's ground when off, dark
   on the main colour when on, each held to 3 to 1 in both themes by
-  `Toggle.test.ts`). `static/grain.png` is this repo's own.
+  `Toggle.test.ts`). The fills are the web client's too (Seb, 2026-11-30):
+  `Button` carries `lit` (the grain and a faint yellow light at its two
+  ends), with solid black words on the main colour and white words on the
+  red, and notification, neutral, warning and error are the web client's
+  slightly darker ones; `src/theme.test.ts` and `Button.test.ts` hold it.
+  `static/grain.png` is this repo's own.
   The typefaces are the same `@fontsource-variable` packages, bundled, so no
   request leaves the app for a font.
 - The app's icon is the emblem of the Lightkeeper logo (the L and the sun)
@@ -892,4 +897,4 @@ root: this repository is public and its build must never read a workspace's
 - Secrets live outside the repo. Reading `.env*` is denied.
 - A pull request is merged only with its checks green.
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
