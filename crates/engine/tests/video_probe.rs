@@ -115,6 +115,22 @@ fn read_probe_table() {
         refusal(read_probe(&fixture("dolby-vision-5.json"))),
         "Dolby Vision profile 5 video"
     );
+    // Taken only when the picture under it is PQ or HLG: a profile 8 over a
+    // BT.709 picture (8.2), or over one with no transfer, is refused.
+    assert_eq!(
+        refusal(read_probe(&fixture("dolby-vision-8-sdr.json"))),
+        "Dolby Vision profile 8 video, its picture not PQ or HLG (bt709)"
+    );
+    let mut untagged: serde_json::Value =
+        serde_json::from_str(&fixture("dolby-vision-8.json")).unwrap();
+    untagged["streams"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("color_transfer");
+    assert_eq!(
+        refusal(read_probe(&untagged.to_string())),
+        "Dolby Vision profile 8 video, its picture not PQ or HLG (unknown)"
+    );
     assert_eq!(
         refusal(read_probe(&fixture("dolby-vision.json"))),
         "Dolby Vision video"

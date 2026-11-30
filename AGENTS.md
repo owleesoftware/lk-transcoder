@@ -348,8 +348,11 @@ goes however the job ends. A job of a kind the app does not know is still
   6. a `DOVI configuration record` whose `dv_profile` is not 7 or 8:
      "Dolby Vision profile 5 video", and without a profile "Dolby Vision
      video" (profiles 7, a disc's with its enhancement layer in the same
-     track, and 8, a phone's, are taken: their base layer is a plain PQ or
-     HLG stream, read as such, `VideoFacts::dolby_vision`);
+     track, and 8, a phone's, are taken when their base layer is a plain PQ
+     or HLG stream, read as such, `VideoFacts::dolby_vision`; over any other
+     picture, a BT.709 one (profile 8.2) or one with no transfer, they are
+     refused as "Dolby Vision profile 8 video, its picture not PQ or HLG
+     (bt709)", the transfer found named, or `unknown`);
   7. HDR is no longer refused: `smpte2084` is `Hdr::Pq`, `arib-std-b67`
      `Hdr::Hlg`, in 8 bits too;
   8. more than 10 bits: "12-bit video";

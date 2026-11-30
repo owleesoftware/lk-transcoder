@@ -309,18 +309,29 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
         other => return refuse(format!("video codec {}", quoted(other))),
     };
     let rotation = quarter(turn)?;
-    let dolby_vision = match video.side_data("DOVI configuration record") {
-        None => None,
-        Some(record) => match record.dv_profile {
-            Some(profile) if DOLBY_VISION_TAKEN.contains(&profile) => Some(profile as u8),
-            Some(profile) => return refuse(format!("Dolby Vision profile {profile} video")),
-            None => return refuse("Dolby Vision video".to_owned()),
-        },
-    };
     let hdr = match video.color_transfer.as_deref() {
         Some("smpte2084") => Some(Hdr::Pq),
         Some("arib-std-b67") => Some(Hdr::Hlg),
         _ => None,
+    };
+    // Dolby Vision is taken only when the picture under it is plain PQ or
+    // HLG, which is tone-mapped as any other; over another picture (a
+    // BT.709 one, or one with no transfer) it would be made washed out.
+    let dolby_vision = match video.side_data("DOVI configuration record") {
+        None => None,
+        Some(record) => match record.dv_profile {
+            Some(profile) if DOLBY_VISION_TAKEN.contains(&profile) && hdr.is_some() => {
+                Some(profile as u8)
+            }
+            Some(profile) if DOLBY_VISION_TAKEN.contains(&profile) => {
+                let found = colour(&video.color_transfer).unwrap_or_else(|| "unknown".to_owned());
+                return refuse(format!(
+                    "Dolby Vision profile {profile} video, its picture not PQ or HLG ({found})"
+                ));
+            }
+            Some(profile) => return refuse(format!("Dolby Vision profile {profile} video")),
+            None => return refuse("Dolby Vision video".to_owned()),
+        },
     };
     let pixel_format = video.pix_fmt.as_deref().ok_or_else(unreadable)?;
     if let Some(bits) = high_bits(pixel_format).filter(|&bits| bits > 10) {
