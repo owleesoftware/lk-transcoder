@@ -96,6 +96,21 @@ export interface Status {
 	limits: Partial<Limits>;
 	/** The tools were not all there before the last check-in due, which was not made. */
 	toolsMissing: boolean;
+	/** What this PC has processed, kept in the data folder's `stats.json`. */
+	stats: Stats;
+}
+
+/** The jobs of one kind that ended done: how many, and the bytes of their originals and of their variants. */
+export interface Counts {
+	count: number;
+	originalBytes: number;
+	variantBytes: number;
+}
+
+/** What this PC has processed, for each kind. */
+export interface Stats {
+	images: Counts;
+	videos: Counts;
 }
 
 /** Where the tools gate stands. */

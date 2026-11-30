@@ -208,11 +208,24 @@ Tests that run no encode take nothing.
   licence files, and the name of the entry in the credential store
   (`SERVICE` in `src-tauri/src/store.rs` stays "Lightkeeper Transcoder", or
   an installed app would lose its key).
+- Work shows, top to bottom: the header, the switch "enabled", the job in
+  hand, "processed" (one line for images and one for videos from the
+  status's `stats`, see "What was processed": "1,204 images · 3.2 GB of
+  originals · 410 MB of variants", the count grouped in thousands, the
+  sizes from `bytes()`, "image" or "video" when the count is 1, zeros shown
+  as zeros), "last results" (when there are any), "scratch disk" (see "The
+  scratch disk"), then the version and "check for updates".
 - Work says how the connection stands with a light before the words
   (`lights` in `Work.svelte`): the main green, glowing, for online (the
   `glow` animation of `src/app.css`, still when the system asks for less
   motion), grey while connecting, orange when the server cannot be reached.
   The words say it all; the light is hidden from a screen reader.
+- Work's switch is "enabled": on while the app takes new work (the status's
+  `paused` false), off while it is paused; turning it off is
+  `set_paused(true)`, on `set_paused(false)`. The back end keeps `paused`;
+  only the page says it the other way round. The hint under it says what
+  the state shown means: "takes new work as it comes." when on, "finishes
+  the job in hand and takes no new one." when off.
 - The view's `tools` is the gate (`ToolsView` in `src-tauri/src/app.rs`,
   `src/lib/app.svelte.ts`): `state` (`checking`, `missing`, `downloading`,
   `failed`, `ready`; anything but `ready` shows the Tools screen before
@@ -290,7 +303,8 @@ Tests that run no encode take nothing.
   rendered to text with `svelte/server`, and `dom`, the `*.dom.test.ts`
   files, where a screen is mounted in `jsdom` with Svelte's browser build
   and typed into a character at a time (`Settings.dom.test.ts`, the fields
-  of Limits).
+  of Limits; `Work.dom.test.ts`, the scratch disk's folder, and the switch
+  "enabled" pressed).
 - The theme is copied from the web client by hand, to keep in step by hand:
   `src/app.css` is its `src/app.css` (comments about the web client's own
   files taken out, and its `choice` utility, unused here, whose `data:` image
@@ -399,13 +413,36 @@ Tests that run no encode take nothing.
   across drives; nothing else is removed, never the data folder, never a
   folder that holds the new root, and a place that cannot be reached is
   left alone.
-- Settings' "scratch disk" (once "downloaded originals"): what is kept there,
+- Work's "scratch disk" (`src/lib/components/ScratchDisk.svelte`; in
+  Settings until 0.1.5, and there no more: one home for a setting; once
+  "downloaded originals"): what is kept there,
   the folder as a field like the tools' (saved when left or on Enter),
   "choose folder…" and "use the app's own folder", that a change removes
   the originals kept before, the size used and the free space, "clear
   cache", disabled while a job is in hand, with a sentence for each of
   `folder`, `unusable`, `job` and `settings` (the `job` sentence goes when
   the job in hand ends or the field is edited).
+
+## What was processed
+
+- A job that ends done (the moment "last results" gets its "done" entry)
+  adds to the counters of its kind, images or videos: one more, the bytes
+  of its original (the asset's size, which the download checks) and the
+  bytes of its variant (the result sent, `Outcome::Done { variant_bytes }`).
+  A failed or cancelled job adds nothing, and a job of a kind the app does
+  not know never ends done. Sums saturate.
+- They are kept only in the app, in `stats.json` in the data folder (never
+  the scratch root, never sent to the server): `{"images": {"count",
+  "originalBytes", "variantBytes"}, "videos": {...}}`, the same shape as the
+  status's `stats` (`crates/engine/src/stats.rs`, in the pattern of
+  `settings.rs`: a missing file, one that cannot be read or one that is not
+  a JSON object is all zeros, each number is read on its own and one that is
+  not a whole number of at least 0 is 0; a save writes `stats.json.new` and
+  renames it over). The engine loads them at its start and saves them after
+  each job done; a save that fails fails nothing and is not shown, and the
+  next job's save tries again. They go through updates with the data
+  folder; an uninstall that removes the data folder removes them. No limit,
+  no reset, no "since" date.
 
 ## Video jobs
 

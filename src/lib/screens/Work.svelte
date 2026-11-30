@@ -1,8 +1,9 @@
 <script lang="ts">
-	import type { AppState, Finished, Status } from '$lib/app.svelte';
+	import type { AppState, Counts, Finished, Status } from '$lib/app.svelte';
 	import Button from '$lib/components/Button.svelte';
+	import ScratchDisk from '$lib/components/ScratchDisk.svelte';
 	import Toggle from '$lib/components/Toggle.svelte';
-	import { connectionText, reasonText, stageText, text } from '$lib/text';
+	import { bytes, connectionText, grouped, reasonText, stageText, text } from '$lib/text';
 
 	let { app, status }: { app: AppState; status: Status } = $props();
 
@@ -24,6 +25,11 @@
 		}
 		if (finished.result === 'cancelled') return text.work.cancelled;
 		return text.work.failed(reasonText(finished.reason ?? ''));
+	}
+
+	/** The line of "processed" for one kind. */
+	function processed(say: typeof text.work.images, counts: Counts): string {
+		return say(grouped(counts.count), counts.count === 1, bytes(counts.originalBytes), bytes(counts.variantBytes));
 	}
 </script>
 
@@ -48,15 +54,18 @@
 	</header>
 
 	<div class="flex items-center gap-4">
+		<!-- On while the app takes new work; the back end keeps `paused`. -->
 		<Toggle
-			checked={status.paused}
-			label={text.work.pause}
-			describedby="pause-hint"
-			onchange={(paused) => app.setPaused(paused)}
+			checked={!status.paused}
+			label={text.work.enabled}
+			describedby="enabled-hint"
+			onchange={(enabled) => app.setPaused(!enabled)}
 		/>
 		<div class="min-w-0">
-			<p class="font-bold" aria-hidden="true">{text.work.pause}</p>
-			<p id="pause-hint" class="text-sm text-muted">{text.work.pauseHint}</p>
+			<p class="font-bold" aria-hidden="true">{text.work.enabled}</p>
+			<p id="enabled-hint" class="text-sm text-muted">
+				{status.paused ? text.work.pausedHint : text.work.enabledHint}
+			</p>
 		</div>
 	</div>
 
@@ -80,6 +89,12 @@
 		{/if}
 	</section>
 
+	<section class="flex flex-col gap-1" aria-labelledby="processed-heading">
+		<h2 id="processed-heading" class="text-lg font-extrabold">{text.work.processed}</h2>
+		<p class="tabular-nums">{processed(text.work.images, status.stats.images)}</p>
+		<p class="tabular-nums">{processed(text.work.videos, status.stats.videos)}</p>
+	</section>
+
 	{#if status.recent.length > 0}
 		<section>
 			<h2 class="text-lg font-extrabold">{text.work.recent}</h2>
@@ -99,6 +114,8 @@
 			</ul>
 		</section>
 	{/if}
+
+	<ScratchDisk {app} {status} />
 
 	<section class="flex flex-col gap-2" aria-label={text.update.check}>
 		<p class="font-bold">{text.settings.version(app.view?.version ?? '')}</p>

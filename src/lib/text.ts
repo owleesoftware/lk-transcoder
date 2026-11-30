@@ -70,8 +70,9 @@ export const text = {
 	tabs: { work: 'work', settings: 'settings' },
 	work: {
 		connectedTo: (server: string, account: string) => `connected to ${server} as ${account}`,
-		pause: 'pause',
-		pauseHint: 'finishes the job in hand and takes no new one.',
+		enabled: 'enabled',
+		enabledHint: 'takes new work as it comes.',
+		pausedHint: 'finishes the job in hand and takes no new one.',
 		nothing: 'nothing to do. waiting for work.',
 		progress: (file: string) => `progress of ${file}`,
 		percent: (n: number) => `${n}%`,
@@ -80,7 +81,13 @@ export const text = {
 		doneBy: (encoder: string) => `done (${encoder})`,
 		software: 'software',
 		cancelled: 'cancelled',
-		failed: (sentence: string) => `failed: ${sentence}`
+		failed: (sentence: string) => `failed: ${sentence}`,
+		processed: 'processed',
+		/** `count` already grouped, the sizes already in units. */
+		images: (count: string, one: boolean, originals: string, variants: string) =>
+			`${count} ${one ? 'image' : 'images'} · ${originals} of originals · ${variants} of variants`,
+		videos: (count: string, one: boolean, originals: string, variants: string) =>
+			`${count} ${one ? 'video' : 'videos'} · ${originals} of originals · ${variants} of variants`
 	},
 	settings: {
 		tools: 'tools',
@@ -244,4 +251,9 @@ export function bytes(n: number): string {
 		unit += 1;
 	}
 	return `${rounded} ${UNITS[unit]}`;
+}
+
+/** A whole number grouped in thousands: 1204 is "1,204". */
+export function grouped(n: number): string {
+	return String(Math.trunc(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }

@@ -19,7 +19,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval, interval_at, sleep_unti
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::api::{ApiError, CheckIn, CheckInAnswer, Client, Credentials, Job, JobInHand};
+use crate::api::{ApiError, CheckIn, CheckInAnswer, Client, Credentials, Job, JobInHand, Kind};
 use crate::cache::Cache;
 use crate::host::Host;
 use crate::job::{
@@ -27,6 +27,7 @@ use crate::job::{
     run_job_with,
 };
 use crate::settings::{self, JobLimits, Limits};
+use crate::stats::{self, Stats};
 use crate::tools::Tools;
 use crate::video::{Encoder, GpuFound, Skipped, TRIAL_LIMIT, find_gpu};
 
@@ -152,6 +153,10 @@ pub struct Status {
     /// `originals/` and `work/` folders before the last check-in due with no
     /// job in hand, which was not made: no job is taken until they are back.
     pub scratch_missing: bool,
+    /// What this PC has processed: the jobs done of each kind, with the
+    /// bytes of their originals and of their variants, kept in the data
+    /// folder's `stats.json`.
+    pub stats: Stats,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -506,6 +511,7 @@ impl Engine {
             limits: kept.limits,
             tools_missing: false,
             scratch_missing: false,
+            stats: stats::load(&config.data_dir),
         };
         let (status_tx, status_rx) = watch::channel(status);
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
@@ -1183,8 +1189,15 @@ impl Loop {
     /// Records a job that ended, however it ended.
     fn finished(&self, ended: &InHand, outcome: Outcome) {
         self.ctx.host.keep_awake(false);
+        let mut counted = None;
         let (result, reason, detail, encoder) = match outcome {
-            Outcome::Done { encoder } => ("done", None, None, encoder),
+            Outcome::Done {
+                encoder,
+                variant_bytes,
+            } => {
+                counted = self.counted(&ended.job, variant_bytes);
+                ("done", None, None, encoder)
+            }
             Outcome::Failed { reason, detail, .. } => (
                 "failed",
                 Some(reason),
@@ -1213,7 +1226,26 @@ impl Loop {
             s.recent.truncate(RECENT);
             s.cache_bytes = bytes;
             s.scratch_free_bytes = free;
+            if let Some(stats) = counted {
+                s.stats = stats;
+            }
         });
+    }
+
+    /// The counters with `job`, done with a variant of `variant_bytes`,
+    /// added and saved; none for a kind the app does not know. A save that
+    /// fails fails nothing and is not shown: the counters go on in memory
+    /// and the next job's save tries again.
+    fn counted(&self, job: &Job, variant_bytes: u64) -> Option<Stats> {
+        let mut stats = self.status.borrow().stats;
+        let counts = match job.kind {
+            Kind::Image => &mut stats.images,
+            Kind::Video => &mut stats.videos,
+            Kind::Other => return None,
+        };
+        counts.add(job.asset.size, variant_bytes);
+        let _ = stats::save(&self.ctx.data_dir, &stats);
+        Some(stats)
     }
 
     /// Cancels the job in hand and waits for it: a cancelled job reports nothing.

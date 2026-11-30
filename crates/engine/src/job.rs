@@ -172,9 +172,11 @@ impl Progress {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// `encoder`: what made a video; none for an image.
+    /// `encoder`: what made a video; none for an image. `variant_bytes`:
+    /// the size of the result sent.
     Done {
         encoder: Option<Encoder>,
+        variant_bytes: u64,
     },
     /// `reason` is a `Reason`'s wire name, or the server's own code.
     /// `reported`: the server took the `fail`, or failed the job itself; not
@@ -340,7 +342,7 @@ async fn produce(
     progress: &Progress,
     cancel: &CancellationToken,
     waits: &Waits,
-) -> Result<Option<Encoder>, JobError> {
+) -> Result<Sent, JobError> {
     let recipe = match job.kind {
         Kind::Image => Recipe::Image(settings_of(job)?),
         Kind::Video => Recipe::Video(settings_of(job)?),
@@ -394,7 +396,16 @@ async fn produce(
         waits,
     )
     .await?;
-    Ok(made.encoder)
+    Ok(Sent {
+        encoder: made.encoder,
+        bytes: made.size,
+    })
+}
+
+/// A result sent: what encoded it (a video's) and its size.
+struct Sent {
+    encoder: Option<Encoder>,
+    bytes: u64,
 }
 
 /// A video's encode needs at least its original's size free on the volume of
@@ -446,12 +457,17 @@ fn settings_of<T: serde::de::DeserializeOwned>(job: &Job) -> Result<T, JobError>
 async fn finish(
     ctx: &JobContext,
     job: &Job,
-    made: Result<Option<Encoder>, JobError>,
+    made: Result<Sent, JobError>,
     cancel: &CancellationToken,
     waits: &Waits,
 ) -> Outcome {
     let (reason, detail) = match made {
-        Ok(encoder) => return Outcome::Done { encoder },
+        Ok(sent) => {
+            return Outcome::Done {
+                encoder: sent.encoder,
+                variant_bytes: sent.bytes,
+            };
+        }
         Err(error) => match error {
             JobError::Unsupported(detail) => (Reason::UnsupportedInput, detail),
             JobError::Encoder(detail) => (Reason::EncoderError, detail),

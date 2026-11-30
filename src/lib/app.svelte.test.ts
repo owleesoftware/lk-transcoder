@@ -20,7 +20,11 @@ const status: Status = {
 	gpuSkipped: [],
 	forceSoftware: false,
 	limits: {},
-	toolsMissing: false
+	toolsMissing: false,
+	stats: {
+		images: { count: 0, originalBytes: 0, variantBytes: 0 },
+		videos: { count: 0, originalBytes: 0, variantBytes: 0 }
+	}
 };
 
 const OWN_SCRATCH = { dir: null, unusable: false };
