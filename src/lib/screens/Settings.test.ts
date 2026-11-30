@@ -595,7 +595,7 @@ describe('settings_screen_scratch', () => {
 	test('each word has its sentence under the field', async () => {
 		for (const [word, sentence] of [
 			['folder', 'enter the whole path of a folder, or leave it empty.'],
-			['unusable', 'that folder cannot be used: it cannot be made or written to.'],
+			['unusable', 'that folder cannot be used: it cannot be made or written to, or another copy of the app is using it.'],
 			['job', 'the folder was not changed: a job is in hand. change it when the job has finished.'],
 			['settings', 'the setting could not be saved. try again.']
 		]) {

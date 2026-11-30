@@ -134,7 +134,7 @@ export const text = {
 		/** What a change or a try of the scratch folder answered; anything else is `settings.softwareFailed`. */
 		errors: {
 			folder: 'enter the whole path of a folder, or leave it empty.',
-			unusable: 'that folder cannot be used: it cannot be made or written to.',
+			unusable: 'that folder cannot be used: it cannot be made or written to, or another copy of the app is using it.',
 			job: 'the folder was not changed: a job is in hand. change it when the job has finished.'
 		} as Record<string, string>
 	},

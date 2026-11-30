@@ -164,7 +164,7 @@ describe('settings_scratch_typed', () => {
 		expect(saved).toEqual(['E:\\big']);
 		expect(field.value).toBe('');
 		expect(document.getElementById('scratch-message')!.textContent!.trim()).toBe(
-			'that folder cannot be used: it cannot be made or written to.'
+			'that folder cannot be used: it cannot be made or written to, or another copy of the app is using it.'
 		);
 		expect(field.getAttribute('aria-invalid')).toBe('true');
 	});

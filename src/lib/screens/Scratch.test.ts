@@ -76,7 +76,7 @@ describe('scratch_screen', () => {
 	test('a failure says its sentence', async () => {
 		const { app } = onScratch('unusable');
 		await app.retryScratch();
-		expect(alert(page(app))).toBe('that folder cannot be used: it cannot be made or written to.');
+		expect(alert(page(app))).toBe('that folder cannot be used: it cannot be made or written to, or another copy of the app is using it.');
 	});
 
 	test('while one is under way, the buttons wait', () => {
