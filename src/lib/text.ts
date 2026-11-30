@@ -65,8 +65,9 @@ export const text = {
 	tabs: { work: 'work', settings: 'settings' },
 	work: {
 		connectedTo: (server: string, account: string) => `connected to ${server} as ${account}`,
-		pause: 'pause',
-		pauseHint: 'finishes the job in hand and takes no new one.',
+		enabled: 'enabled',
+		enabledHint: 'takes new work as it comes.',
+		pausedHint: 'finishes the job in hand and takes no new one.',
 		nothing: 'nothing to do. waiting for work.',
 		progress: (file: string) => `progress of ${file}`,
 		percent: (n: number) => `${n}%`,

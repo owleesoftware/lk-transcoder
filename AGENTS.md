@@ -205,6 +205,12 @@ Tests that run no encode take nothing.
   `glow` animation of `src/app.css`, still when the system asks for less
   motion), grey while connecting, orange when the server cannot be reached.
   The words say it all; the light is hidden from a screen reader.
+- Work's switch is "enabled": on while the app takes new work (the status's
+  `paused` false), off while it is paused; turning it off is
+  `set_paused(true)`, on `set_paused(false)`. The back end keeps `paused`;
+  only the page says it the other way round. The hint under it says what
+  the state shown means: "takes new work as it comes." when on, "finishes
+  the job in hand and takes no new one." when off.
 - The view's `tools` is the gate (`ToolsView` in `src-tauri/src/app.rs`,
   `src/lib/app.svelte.ts`): `state` (`checking`, `missing`, `downloading`,
   `failed`, `ready`; anything but `ready` shows the Tools screen before

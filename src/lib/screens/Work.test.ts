@@ -62,6 +62,31 @@ describe('work_screen_last_results', () => {
 	});
 });
 
+describe('work_screen_enabled', () => {
+	/** The switch's button. */
+	const theSwitch = (body: string) => /<button[^>]*role="switch"[^>]*>/.exec(body)![0];
+	/** The text of the hint the switch is described by. */
+	function hint(body: string): string {
+		const id = /aria-describedby="([^"]*)"/.exec(theSwitch(body))![1];
+		return new RegExp(`<p[^>]*id="${id}"[^>]*>([^<]*)</p>`).exec(body)![1].trim();
+	}
+
+	test('the switch is "enabled", on while the app takes new work', () => {
+		const body = page({ ...status, paused: false });
+		expect(theSwitch(body)).toContain('aria-label="enabled"');
+		expect(theSwitch(body)).toContain('aria-checked="true"');
+		expect(body).not.toMatch(/>\s*pause\s*</);
+		expect(hint(body)).toBe('takes new work as it comes.');
+	});
+
+	test('off while paused, with the sentence of a pause', () => {
+		const body = page({ ...status, paused: true });
+		expect(theSwitch(body)).toContain('aria-label="enabled"');
+		expect(theSwitch(body)).toContain('aria-checked="false"');
+		expect(hint(body)).toBe('finishes the job in hand and takes no new one.');
+	});
+});
+
 describe('work_screen_connection', () => {
 	/** The paragraph that says how the connection stands. */
 	const said = (body: string) => /<p[^>]*role="status"[^>]*>([\s\S]*?)<\/p>/.exec(body)![1];

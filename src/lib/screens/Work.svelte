@@ -48,15 +48,18 @@
 	</header>
 
 	<div class="flex items-center gap-4">
+		<!-- On while the app takes new work; the back end keeps `paused`. -->
 		<Toggle
-			checked={status.paused}
-			label={text.work.pause}
-			describedby="pause-hint"
-			onchange={(paused) => app.setPaused(paused)}
+			checked={!status.paused}
+			label={text.work.enabled}
+			describedby="enabled-hint"
+			onchange={(enabled) => app.setPaused(!enabled)}
 		/>
 		<div class="min-w-0">
-			<p class="font-bold" aria-hidden="true">{text.work.pause}</p>
-			<p id="pause-hint" class="text-sm text-muted">{text.work.pauseHint}</p>
+			<p class="font-bold" aria-hidden="true">{text.work.enabled}</p>
+			<p id="enabled-hint" class="text-sm text-muted">
+				{status.paused ? text.work.pausedHint : text.work.enabledHint}
+			</p>
 		</div>
 	</div>
 
