@@ -1,7 +1,7 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: fifteen commands (`show_licences`, from `licences`;
+//! between the two: seventeen commands (`show_licences`, from `licences`;
 //! `open_lightkeeper`, from `lightkeeper`; `choose_folder`, the system's
 //! folder picker), the two of the update check (`update`), the events, and
 //! the window's close.
@@ -141,9 +141,22 @@ async fn set_tools_dirs(
     app.set_tools_dirs(ffmpeg_dir, vips_dir).await
 }
 
+/// Keeps the scratch folder (`null` or empty is the app's own data folder);
+/// the error is the word `folder`, `job`, `unusable` or `settings`.
+#[tauri::command]
+async fn set_scratch_dir(app: State<'_, App>, dir: Option<String>) -> Result<(), String> {
+    app.set_scratch_dir(dir).await
+}
+
+/// Tries the scratch folder kept again; the error is the word `unusable`.
+#[tauri::command]
+async fn retry_scratch(app: State<'_, App>) -> Result<(), String> {
+    app.retry_scratch().await
+}
+
 /// The system's folder picker, over the window: the folder chosen, or
 /// `null`. The page gives no path; it saves the answer through
-/// `set_tools_dirs`.
+/// `set_tools_dirs` or `set_scratch_dir`.
 #[tauri::command]
 async fn choose_folder(handle: AppHandle) -> Result<Option<String>, ()> {
     let (chosen, answer) = tokio::sync::oneshot::channel();
@@ -325,6 +338,8 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             fetch_tools,
             cancel_fetch_tools,
             set_tools_dirs,
+            set_scratch_dir,
+            retry_scratch,
             choose_folder,
             show_licences,
             open_lightkeeper,

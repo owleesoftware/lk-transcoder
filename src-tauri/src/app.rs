@@ -3,9 +3,17 @@
 //! the one `View` the screens draw.
 //!
 //! Starting, connecting, fetching the tools, changing their folders, clearing
-//! the cache, disconnecting and quitting run one at a time, so a new engine
-//! never starts on the data directory while an old one is still stopping, and
-//! the tools are never fetched while an engine runs.
+//! the cache, changing the scratch folder, disconnecting and quitting run one
+//! at a time, so a new engine never starts on the data directory while an old
+//! one is still stopping, and the tools are never fetched while an engine
+//! runs.
+//!
+//! The scratch root holds the originals downloaded and the work folder: the
+//! data folder itself, or `lightkeeper-transcoder` inside the folder the
+//! person chose (`scratchDir`). Before an engine starts there, the app makes
+//! it and proves it can write there; a chosen folder that fails holds the
+//! engine (`view.scratch.unusable`), and the app never falls back to the data
+//! folder by itself.
 //!
 //! The gate: with a `Toolbox`, no engine is started until the tools pass its
 //! probe. Until then the view's `tools` says why (`missing`), and a download
@@ -23,6 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine::api::{ApiError, Credentials, pair};
+use engine::cache::Cache;
 use engine::code::{CodeError, parse_code};
 use engine::engine::{
     Config, Connection, Engine, GpuSearch, Handle, StartError, Status, ToolsPresent, Tuning,
@@ -49,6 +58,11 @@ const QUIT_LIMIT: Duration = Duration::from_secs(10);
 
 /// The notice of Connect after the server refused the key.
 const UNAUTHORIZED: &str = "unauthorized";
+/// The folder of the app's own inside a scratch folder chosen: the app never
+/// works directly in the chosen one, whose `work` may be the person's.
+const SCRATCH_FOLDER: &str = "lightkeeper-transcoder";
+/// The file made and removed to prove the scratch root can be written to.
+const WRITE_PROOF: &str = ".write-proof";
 
 /// A future of the toolbox, boxed.
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -138,6 +152,19 @@ pub struct View {
     pub notice: Option<String>,
     /// The tools gate: anything but `ready` is shown before Connect or Work.
     pub tools: ToolsView,
+    /// The scratch folder, and whether it held the engine back.
+    pub scratch: ScratchView,
+}
+
+/// The scratch folder: where the originals and the work files are kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScratchView {
+    /// As the person gave it; `None` is the app's own data folder.
+    pub dir: Option<String>,
+    /// The engine was not started: the scratch root in the folder chosen
+    /// could not be made or written to. Shown instead of Work.
+    pub unusable: bool,
 }
 
 /// The tools: where the gate stands, the pins and the folders of one's own.
@@ -263,6 +290,47 @@ impl Drop for Registered<'_> {
 /// A folder as it is shown: as given.
 fn shown(dir: &Option<PathBuf>) -> Option<String> {
     dir.as_ref().map(|dir| dir.to_string_lossy().into_owned())
+}
+
+/// The scratch root of the folder `chosen`: the data folder itself, or the
+/// app's own folder inside the one chosen.
+fn scratch_root(data_dir: &Path, chosen: Option<&Path>) -> PathBuf {
+    match chosen {
+        Some(chosen) => chosen.join(SCRATCH_FOLDER),
+        None => data_dir.to_owned(),
+    }
+}
+
+/// Makes `root` (and what leads to it) and proves the app can write there,
+/// by making and removing a small file.
+fn prove_writable(root: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(root)?;
+    let proof = root.join(WRITE_PROOF);
+    std::fs::write(&proof, b"lightkeeper transcoder")?;
+    std::fs::remove_file(&proof)
+}
+
+/// Clears the scratch root `old` that is no longer used: its originals
+/// (the cache's own files only) and its `work` folder, then `old` itself
+/// when it is a folder of the app's making (`made`) left empty. Nothing that
+/// holds `new` is removed, nor anything else; a place that cannot be reached
+/// (its drive is gone) is left alone.
+fn clear_old_scratch(old: &Path, made: bool, new: &Path) {
+    let originals = old.join("originals");
+    if !new.starts_with(&originals)
+        && originals.is_dir()
+        && let Ok(cache) = Cache::open(old)
+    {
+        let _ = cache.clear(None);
+        let _ = std::fs::remove_dir(&originals);
+    }
+    let work = old.join("work");
+    if !new.starts_with(&work) {
+        let _ = std::fs::remove_dir_all(&work);
+    }
+    if made && !new.starts_with(old) {
+        let _ = std::fs::remove_dir(old);
+    }
 }
 
 /// A folder as given: empty is none, and only a whole path is taken.
@@ -400,6 +468,10 @@ impl App {
                 vips_dir: shown(&kept.vips_dir),
                 download_failed: false,
             },
+            scratch: ScratchView {
+                dir: shown(&kept.scratch_dir),
+                unusable: false,
+            },
         });
         App {
             inner: Arc::new(Inner {
@@ -461,10 +533,16 @@ impl App {
             .save(&credentials)
             .map_err(|_| "store".to_owned())?;
         // The key stays kept when the engine cannot start: the next launch
-        // tries again.
-        self.inner
-            .start_engine(credentials, tools)
-            .map_err(|_| "data_dir".to_owned())
+        // tries again. A scratch folder that cannot be used is shown in
+        // place of Work, which says so.
+        match self.inner.start_engine(credentials, tools) {
+            Ok(()) => Ok(()),
+            Err(NotStarted::Scratch) => {
+                self.inner.show_unusable();
+                Ok(())
+            }
+            Err(NotStarted::Engine) => Err("data_dir".to_owned()),
+        }
     }
 
     /// Downloads the tools that are not a folder of one's own (`Download`,
@@ -618,6 +696,73 @@ impl App {
         Ok(())
     }
 
+    /// Keeps the scratch folder in `settings.json` (empty or `None` is the
+    /// app's own data folder), then starts the engine there. The error is a
+    /// word, and with it nothing changed: `folder` (not a whole path), `job`
+    /// (a job is in hand), `unusable` (the app's folder in it cannot be made
+    /// or written to) or `settings` (it was not saved). Once saved, the old
+    /// place's originals and work folder are removed (a cache: nothing is
+    /// copied across), and the app's folder there too when it is left empty.
+    pub async fn set_scratch_dir(&self, dir: Option<String>) -> Result<(), String> {
+        let chosen = folder(dir)?;
+        if settings::load(&self.inner.data_dir).scratch_dir == chosen && self.inner.is_running() {
+            return Ok(());
+        }
+        if self.inner.job_in_hand() {
+            return Err("job".to_owned());
+        }
+        let _turn = self.inner.lifecycle.lock().await;
+        // The engine stops before anything is made or saved; a check-in out
+        // may still bring a job, and then nothing changes.
+        if !self.inner.leave_work().await {
+            return Err("job".to_owned());
+        }
+        let root = scratch_root(&self.inner.data_dir, chosen.as_deref());
+        if prove_writable(&root).is_err() {
+            // Started again with what was kept.
+            self.inner.look_and_go_on().await;
+            return Err("unusable".to_owned());
+        }
+        let saved = {
+            // Held while saving, as the other settings are.
+            let _running = self.inner.running();
+            let mut kept = settings::load(&self.inner.data_dir);
+            let before = kept.scratch_dir.clone();
+            kept.scratch_dir = chosen;
+            settings::save(&self.inner.data_dir, &kept).map(|()| (before, kept))
+        };
+        let Ok((before, kept)) = saved else {
+            self.inner.look_and_go_on().await;
+            return Err("settings".to_owned());
+        };
+        let old = scratch_root(&self.inner.data_dir, before.as_deref());
+        if old != root {
+            clear_old_scratch(&old, before.is_some(), &root);
+        }
+        self.inner.publish(|view| {
+            view.scratch = ScratchView {
+                dir: shown(&kept.scratch_dir),
+                unusable: false,
+            };
+        });
+        self.inner.look_and_go_on().await;
+        Ok(())
+    }
+
+    /// Tries the scratch folder kept again (its drive was plugged back in),
+    /// and starts the engine when it can be used. The error is the word
+    /// `unusable`: it still cannot be used.
+    pub async fn retry_scratch(&self) -> Result<(), String> {
+        let _turn = self.inner.lifecycle.lock().await;
+        if !self.inner.is_running() {
+            self.inner.look_and_go_on().await;
+        }
+        if self.inner.view.borrow().scratch.unusable {
+            return Err("unusable".to_owned());
+        }
+        Ok(())
+    }
+
     /// Says in the next check-in whether the app takes new work.
     pub fn set_paused(&self, paused: bool) {
         if let Some(running) = self.inner.running().as_ref() {
@@ -732,6 +877,15 @@ fn pair_word(error: &ApiError) -> &'static str {
     }
 }
 
+/// Why `start_engine` started no engine.
+#[derive(Debug)]
+enum NotStarted {
+    /// The scratch folder chosen cannot be made or written to.
+    Scratch,
+    /// The engine refused to start (its data folder cannot be used, or is in use).
+    Engine,
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -781,11 +935,23 @@ impl Inner {
         });
     }
 
+    /// The scratch folder kept cannot be used: no engine runs, and the page
+    /// shows so in place of Work (never Connect: the key is kept).
+    fn show_unusable(&self) {
+        self.publish(|view| {
+            view.screen = Screen::Work;
+            view.status = None;
+            view.notice = None;
+            view.scratch.unusable = true;
+        });
+    }
+
     fn show_work(&self, status: Status, gone: Option<ToolsState>) {
         self.publish(|view| {
             view.screen = Screen::Work;
             view.status = Some(status);
             view.notice = None;
+            view.scratch.unusable = false;
             if let Some(gone) = gone {
                 view.tools.state = gone;
             }
@@ -923,11 +1089,11 @@ impl Inner {
     /// the engine is started with the key kept, or Connect is shown.
     fn go_on(self: &Arc<Self>, tools: Tools) {
         match self.store.load() {
-            Ok(Some(credentials)) => {
-                if self.start_engine(credentials, tools).is_err() {
-                    self.show_connect(Some("data_dir"));
-                }
-            }
+            Ok(Some(credentials)) => match self.start_engine(credentials, tools) {
+                Ok(()) => {}
+                Err(NotStarted::Scratch) => self.show_unusable(),
+                Err(NotStarted::Engine) => self.show_connect(Some("data_dir")),
+            },
             // A key refused while the tools were changed was forgotten then:
             // Connect still says why.
             Ok(None) => {
@@ -1053,12 +1219,19 @@ impl Inner {
             && (view.tools.ffmpeg_dir.is_some() || view.tools.vips_dir.is_some())
     }
 
-    /// Under `lifecycle`, with no engine running.
+    /// Under `lifecycle`, with no engine running. A scratch folder chosen is
+    /// made and proved writable first; with none, the data folder is the
+    /// engine's to make, as before.
     fn start_engine(
         self: &Arc<Self>,
         credentials: Credentials,
         tools: Tools,
-    ) -> Result<(), engine::engine::StartError> {
+    ) -> Result<(), NotStarted> {
+        let kept = settings::load(&self.data_dir);
+        let scratch_dir = scratch_root(&self.data_dir, kept.scratch_dir.as_deref());
+        if kept.scratch_dir.is_some() && prove_writable(&scratch_dir).is_err() {
+            return Err(NotStarted::Scratch);
+        }
         let tools_present = match &self.source {
             ToolSource::Fixed(_) => ToolsPresent::always(),
             ToolSource::Toolbox(toolbox) => {
@@ -1071,6 +1244,7 @@ impl Inner {
                 credentials,
                 app_version: self.version.clone(),
                 data_dir: self.data_dir.clone(),
+                scratch_dir,
                 tools,
                 check_in_every: CHECK_IN_EVERY,
                 tools_present,
@@ -1080,7 +1254,8 @@ impl Inner {
                 gpu: self.gpu_search.clone(),
                 ..Tuning::default()
             },
-        )?;
+        )
+        .map_err(|_| NotStarted::Engine)?;
         let run = self.runs.fetch_add(1, Ordering::SeqCst) + 1;
         let status = handle.status();
         let mut running = self.running();

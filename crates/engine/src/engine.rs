@@ -46,8 +46,12 @@ fn now() -> SystemTime {
 pub struct Config {
     pub credentials: Credentials,
     pub app_version: String,
-    /// Holds `originals/` and `work/`.
+    /// Holds the lock, `settings.json` and the GPU trial's files.
     pub data_dir: PathBuf,
+    /// The scratch root, already resolved by the caller: holds `originals/`
+    /// and `work/`. The data folder itself, or a folder of the app's own in
+    /// the one the person chose.
+    pub scratch_dir: PathBuf,
     pub tools: Tools,
     /// 5 seconds outside tests.
     pub check_in_every: Duration,
@@ -115,6 +119,9 @@ pub struct Status {
     /// Newest first, at most 20.
     pub recent: Vec<Finished>,
     pub cache_bytes: u64,
+    /// The bytes free on the volume of the scratch root; none when the
+    /// system cannot be asked.
+    pub scratch_free_bytes: Option<u64>,
     /// The GPU encoder found at start (`NVENC`, `QSV`, `AMF`), whatever the
     /// switch says; none while it is looked for, or when none works.
     pub gpu: Option<String>,
@@ -266,8 +273,8 @@ impl GpuSearch {
 /// Why the engine cannot start. It carries the system's reason, never a path.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    /// The data directory cannot hold its lock or `originals/`, or `work/`
-    /// cannot be emptied (a read-only or full disk, wrong permissions, a file
+    /// The data directory cannot hold its lock, or the scratch root cannot
+    /// hold `originals/`, or `work/` cannot be emptied (a read-only or full disk, wrong permissions, a file
     /// in the way).
     #[error("The app's data directory cannot be used: {0}")]
     Unusable(std::io::Error),
@@ -333,8 +340,8 @@ impl Engine {
         // Before anything in the directory is touched: a second engine on it
         // would empty `work/` under the first and check in with the same key.
         let lock = lock_data_dir(&config.data_dir)?;
-        let cache = Cache::open(&config.data_dir).map_err(StartError::Unusable)?;
-        let work_dir = config.data_dir.join("work");
+        let cache = Cache::open(&config.scratch_dir).map_err(StartError::Unusable)?;
+        let work_dir = config.scratch_dir.join("work");
         empty_dir(&work_dir).map_err(StartError::Unusable)?;
         let kept = settings::load(&config.data_dir);
         let status = Status {
@@ -351,6 +358,7 @@ impl Engine {
             job: None,
             recent: Vec::new(),
             cache_bytes: cache.bytes(),
+            scratch_free_bytes: host.free_space(&config.scratch_dir).ok(),
             gpu: None,
             looking_for_gpu: true,
             gpu_given_up: false,
@@ -373,6 +381,8 @@ impl Engine {
             cache,
             tools: config.tools,
             host,
+            data_dir: config.data_dir,
+            scratch_dir: config.scratch_dir,
             work_dir,
             encoders,
             limits: std::sync::Mutex::new(JobLimits::from(&kept.limits)),
@@ -604,10 +614,9 @@ impl Loop {
         // The GPU is looked for once, before the first check-in, which then
         // names it. The screens' commands are served meanwhile, and a stop
         // (or a dropped handle) ends the trial that runs at once.
-        let data_dir = self.ctx.work_dir.parent().unwrap_or(&self.ctx.work_dir);
         let search = self.gpu_search.clone().run(
             self.ctx.tools.clone(),
-            data_dir.to_owned(),
+            self.ctx.data_dir.clone(),
             shutdown.clone(),
         );
         tokio::pin!(search);
@@ -896,15 +905,16 @@ impl Loop {
         // At a new stage the download is over and its original is in the
         // cache: the last fraction of a download is reported before the file
         // gets its name, so its percent alone does not say so.
-        let bytes = (stage != h.stage).then(|| self.ctx.cache.bytes());
+        let space = (stage != h.stage).then(|| self.space());
         h.stage = stage;
         self.publish(|s| {
             if let Some(job) = s.job.as_mut() {
                 job.percent = percent;
                 job.stage = stage;
             }
-            if let Some(bytes) = bytes {
+            if let Some((bytes, free)) = space {
                 s.cache_bytes = bytes;
+                s.scratch_free_bytes = free;
             }
         });
     }
@@ -933,7 +943,7 @@ impl Loop {
             encoder: encoder.map(|e| e.label().to_owned()),
             at: OffsetDateTime::from(now()),
         };
-        let bytes = self.ctx.cache.bytes();
+        let (bytes, free) = self.space();
         let given_up = self.ctx.encoders.gpu_given_up();
         self.publish(|s| {
             s.job = None;
@@ -941,6 +951,7 @@ impl Loop {
             s.recent.insert(0, finished);
             s.recent.truncate(RECENT);
             s.cache_bytes = bytes;
+            s.scratch_free_bytes = free;
         });
     }
 
@@ -986,8 +997,7 @@ impl Loop {
                 // with it: no other download runs.
                 let in_use = in_hand.map(|h| h.job.asset.object_id);
                 let freed = self.ctx.cache.clear(in_use).unwrap_or(0);
-                let bytes = self.ctx.cache.bytes();
-                self.publish(|s| s.cache_bytes = bytes);
+                self.publish_space();
                 let _ = reply.send(freed);
             }
         }
@@ -996,7 +1006,21 @@ impl Loop {
     /// Removes the originals kept too long, never `in_use`'s.
     fn sweep(&self, in_use: Option<Uuid>) {
         let _ = self.ctx.cache.sweep(now(), in_use);
-        let bytes = self.ctx.cache.bytes();
-        self.publish(|s| s.cache_bytes = bytes);
+        self.publish_space();
+    }
+
+    /// The bytes of the cache, and the bytes free on the scratch root's
+    /// volume (none when the system cannot be asked).
+    fn space(&self) -> (u64, Option<u64>) {
+        let free = self.ctx.host.free_space(&self.ctx.scratch_dir).ok();
+        (self.ctx.cache.bytes(), free)
+    }
+
+    fn publish_space(&self) {
+        let (bytes, free) = self.space();
+        self.publish(|s| {
+            s.cache_bytes = bytes;
+            s.scratch_free_bytes = free;
+        });
     }
 }

@@ -96,14 +96,15 @@ Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: fifteen commands (`view`, `connect`, `set_paused`,
+  the thin layer: seventeen commands (`view`, `connect`, `set_paused`,
   `set_force_software`, `set_limits`, `fetch_tools`, `cancel_fetch_tools`,
-  `set_tools_dirs`, `choose_folder` (the system's folder picker, through
+  `set_tools_dirs`, `set_scratch_dir`, `retry_scratch` (see "The scratch
+  disk"), `choose_folder` (the system's folder picker, through
   `tauri-plugin-dialog` from Rust; the page gives no path), `show_licences`,
   `open_lightkeeper`, `clear_cache`,
   `disconnect`, `quit`, `keep_working`), the update's two
   (`update_check`, `update_install`, from `src-tauri/src/update.rs`),
-  seventeen in all, the events `view` and `close-asked`, and the window's close.
+  nineteen in all, the events `view` and `close-asked`, and the window's close.
   Each command has its own permission (`src-tauri/build.rs`);
   `capabilities/default.json` grants those and the listening to events,
   nothing else (none of the updater plugin's own commands: the update is
@@ -120,8 +121,7 @@ Tests that run no encode take nothing.
   only a failure to start it counts. A folder that is not there, or a file
   manager that cannot be started, is the error `licences`, and Settings
   then says "the folder could not be opened." under the button.
-- `open_lightkeeper` (`src-tauri/src/lightkeeper.rs`), the seventeenth
-  command, opens the person's default browser at
+- `open_lightkeeper` (`src-tauri/src/lightkeeper.rs`) opens the person's default browser at
   `https://app.lkpr.site/queue?add=transcoder`, where the web client opens
   its "Add transcoder" form: Connect's quieter button "Get a code in
   Lightkeeper", under Connect. The address is the product's public site, a
@@ -145,7 +145,8 @@ Tests that run no encode take nothing.
 - One copy of the app runs at a time: `tauri-plugin-single-instance` makes a
   second launch bring the first window to the front and end. Behind it,
   `Engine::start` takes an exclusive lock of the system on
-  `<data_dir>/lock` before it touches `work/`, held until the engine's loop
+  `<data_dir>/lock` before it touches `originals/` or `work/` (in the
+  scratch root, see "The scratch disk"), held until the engine's loop
   has ended (the system frees it when the process dies); a second engine on
   the same folder is refused with "Another copy of the app is already using
   this data folder."
@@ -179,7 +180,7 @@ Tests that run no encode take nothing.
 
 ## The screens
 
-- Connect, Work and Settings (`src/lib/screens/`) only draw the `View` the
+- Connect, Work, Settings and the scratch screen (`src/lib/screens/`) only draw the `View` the
   back end sends and call it through `src/lib/app.svelte.ts`, which takes
   the back end as an argument so that tests pass a fake.
   `src/lib/backend.ts` is the only module that imports `@tauri-apps/api`.
@@ -291,6 +292,52 @@ Tests that run no encode take nothing.
   install and update: `src-tauri/windows/hooks.nsh`, the post-install hook
   that `bundle.windows.nsis.installerHooks` names (`SHChangeNotify` with
   `SHCNE_ASSOCCHANGED`).
+
+## The scratch disk
+
+- The originals downloaded (`originals/`, the cache, `crates/engine/src/cache.rs`)
+  and the work folder (`work/`, one folder per job, emptied at each start)
+  live in the scratch root; the lock, `settings.json`, `tools/` and the GPU
+  trial's files stay in the data folder always. `settings.json`'s
+  `scratchDir` (an absolute path, read like `ffmpegDir`) is the folder the
+  person chose; absent, the scratch root is the data folder itself (where
+  every install kept them before), set, it is
+  `<scratchDir>\lightkeeper-transcoder`: the app never works directly in the
+  chosen folder, which may be `D:\` or hold a `work` of the person's own.
+  The engine's `Config::scratch_dir` is that root, resolved by the app
+  (`scratch_root` in `src-tauri/src/app.rs`). No limit is added: the
+  download's check of free space asks the cache's folder, so the scratch
+  drive. The status carries `scratchFreeBytes`, the free space of the scratch
+  root's drive (`null` when the system cannot be asked), beside `cacheBytes`.
+- Before an engine starts with `scratchDir` set, the app makes the scratch
+  root and proves it can write there (a small file made and removed). When
+  that fails, no engine starts, the key is kept, and the view says
+  `scratch.unusable`: the page shows the scratch screen in place of Work
+  (after the tools gate, never over Connect or Update required), "the folder
+  <path> cannot be made or written to…", with "try again" (`retry_scratch`,
+  the error `unusable` while it still fails), "choose another folder" and
+  "use the app's own folder" (`set_scratch_dir`). The app never falls back
+  to the data folder by itself: a silent fallback would fill the drive the
+  person meant to spare. Without `scratchDir`, a data folder that cannot be
+  used is Connect with `data_dir`, as before.
+- `set_scratch_dir(dir)` (empty or `null` is the app's own folder) is ruled
+  as `set_tools_dirs` is: `folder` for a path that is not whole, nothing for
+  the same folder with the engine running, `job` while a job is in hand
+  (also when the check-in out brings one), then the engine stops, the new
+  root is made and proved (`unusable`: nothing saved, the engine started
+  again as it was), `scratchDir` saved (`settings`: nothing changed), and the
+  old place cleared: the cache's own files in its `originals/` (and the
+  folder when then empty) and its `work/`, then the old root itself when it
+  was a `lightkeeper-transcoder` of the app's making and is empty. Nothing
+  is copied across drives; nothing else is removed, never the data folder,
+  never a folder that holds the new root, and a place that cannot be reached
+  is left alone. Then the engine starts there through the gate.
+- Settings' "scratch disk" (once "downloaded originals"): what is kept there,
+  the folder as a field like the tools' (saved when left or on Enter),
+  "choose folder…" and "use the app's own folder", that a change removes
+  the originals kept before, the size used and the free space, "clear
+  cache", disabled while a job is in hand, with a sentence for each of
+  `folder`, `unusable`, `job` and `settings`.
 
 ## Video jobs
 
@@ -861,8 +908,10 @@ root: this repository is public and its build must never read a workspace's
   keeps to `work/out.<ext>`, so the quality search keeps its best file while it
   tries others; only `out.<ext>` is left.
 - A failure's detail is sent to the server and shown in the app with the
-  data directory's path replaced by `<data folder>`: a tool's line
-  often quotes a file, and the path holds the name of the system's account.
+  data directory's path replaced by `<data folder>` and the scratch root's
+  by `<scratch folder>` (`without_folders` in `job.rs`; a scratch root that
+  is the data folder is `<data folder>`): a tool's line often quotes a
+  file, and the path holds the name of the system's account.
 - A signed address of the storage must be `https`; plain `http` to
   `localhost` or `127.0.0.1` is taken only when the paired server's own
   address is one of those two (`signed_address_allowed` in

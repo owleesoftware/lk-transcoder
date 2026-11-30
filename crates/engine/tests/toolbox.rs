@@ -987,6 +987,58 @@ fn the_folders_of_ones_own_survive() {
     }
 }
 
+#[test]
+fn the_scratch_folder_survives() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    // Absent: the app's own data folder.
+    assert_eq!(settings::load(dir.path()).scratch_dir, None);
+
+    // Kept and read back, beside the other keys, which it leaves alone.
+    let mine = dir.path().join("my scratch");
+    let kept = Settings {
+        force_software: true,
+        ffmpeg_dir: Some(dir.path().join("ffmpeg")),
+        scratch_dir: Some(mine.clone()),
+        ..Settings::default()
+    };
+    settings::save(dir.path(), &kept).expect("saved");
+    assert_eq!(settings::load(dir.path()), kept);
+    let written: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({
+            "forceSoftware": true,
+            "ffmpegDir": dir.path().join("ffmpeg").to_str().unwrap(),
+            "scratchDir": mine.to_str().unwrap(),
+        })
+    );
+    // None again: no key.
+    settings::save(dir.path(), &Settings::default()).expect("saved");
+    let written: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(written, json!({ "forceSoftware": false }));
+
+    // Missing, empty, not a string or relative: the app's own, and the rest
+    // still read.
+    for text in [
+        r#"{"forceSoftware": true, "vipsDir": "VIPS"}"#,
+        r#"{"forceSoftware": true, "vipsDir": "VIPS", "scratchDir": ""}"#,
+        r#"{"forceSoftware": true, "vipsDir": "VIPS", "scratchDir": 5}"#,
+        r#"{"forceSoftware": true, "vipsDir": "VIPS", "scratchDir": null}"#,
+        r#"{"forceSoftware": true, "vipsDir": "VIPS", "scratchDir": ["D:\\"]}"#,
+        r#"{"forceSoftware": true, "vipsDir": "VIPS", "scratchDir": "scratch"}"#,
+    ] {
+        let vips = dir.path().join("vips");
+        let text = text.replace("VIPS", &vips.to_str().unwrap().replace('\\', "\\\\"));
+        std::fs::write(&file, &text).unwrap();
+        let read = settings::load(dir.path());
+        assert!(read.force_software, "{text}");
+        assert_eq!(read.vips_dir, Some(vips), "{text}");
+        assert_eq!(read.scratch_dir, None, "{text}");
+        assert_eq!(std::fs::read(&file).unwrap(), text.as_bytes());
+    }
+}
+
 #[tokio::test]
 async fn a_fresh_fetch_replaces_a_ready_copy_that_does_not_run() {
     // Before the first process is started.

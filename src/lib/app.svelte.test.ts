@@ -12,6 +12,7 @@ const status: Status = {
 	job: null,
 	recent: [],
 	cacheBytes: 0,
+	scratchFreeBytes: null,
 	gpu: null,
 	lookingForGpu: false,
 	gpuGivenUp: false,
@@ -21,8 +22,9 @@ const status: Status = {
 	toolsMissing: false
 };
 
-const connectView: View = { screen: 'connect', status: null, version: '0.1.0', notice: null, tools: READY };
-const workView: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY };
+const OWN_SCRATCH = { dir: null, unusable: false };
+const connectView: View = { screen: 'connect', status: null, version: '0.1.0', notice: null, tools: READY, scratch: OWN_SCRATCH };
+const workView: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY, scratch: OWN_SCRATCH };
 
 /** A backend that records the calls and lets the test send the events. */
 function fake(
@@ -101,6 +103,14 @@ function fake(
 		chooseFolder: async () => {
 			calls.push('chooseFolder');
 			return chosen;
+		},
+		setScratchDir: async (dir) => {
+			calls.push(`setScratchDir ${dir}`);
+			return dirsAnswer;
+		},
+		retryScratch: async () => {
+			calls.push('retryScratch');
+			return dirsAnswer;
 		},
 		onView: async (handler) => {
 			sendView = handler;
@@ -497,5 +507,113 @@ describe('tools_held_and_busy', () => {
 		// The job ends: the tools can be changed again.
 		f.sendView({ ...workView, tools: { ...READY, pins: PINS } });
 		expect(app.toolsHeld).toBe(false);
+	});
+});
+
+describe('scratch', () => {
+	const UNUSABLE = { dir: 'E:\\scratch', unusable: true };
+
+	test('a scratch folder that cannot be used is shown instead of work, after the tools, never over connect', async () => {
+		const f = fake({ ...workView, status: null, scratch: UNUSABLE });
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.page).toBe('scratch');
+		f.sendView({ ...connectView, scratch: UNUSABLE });
+		expect(app.page).toBe('connect');
+		f.sendView({ ...workView, status: null, scratch: UNUSABLE, tools: { ...READY, state: 'checking' } as ToolsView });
+		expect(app.page).toBe('tools');
+		f.sendView(workView);
+		expect(app.page).toBe('work');
+	});
+
+	test('an update required comes before it', async () => {
+		const app = new AppState(fake({ ...workView, status: null, scratch: UNUSABLE }, null, async () => '0.2.0').backend);
+		await app.init();
+		expect(app.page).toBe('update');
+	});
+
+	test('the scratch screen\'s three buttons', async () => {
+		const f = fake({ ...workView, status: null, scratch: UNUSABLE }, null, async () => null, null, 'F:\\other');
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.retryScratch();
+		await app.chooseScratch();
+		await app.useOwnScratch();
+		expect(f.calls).toEqual(['view', 'retryScratch', 'chooseFolder', 'setScratchDir F:\\other', 'setScratchDir null']);
+		expect(app.scratchMessage).toBe('');
+	});
+
+	test('a folder typed is saved trimmed, once; empty is the app\'s own folder', async () => {
+		const f = fake({ ...workView, scratch: { dir: 'D:\\scratch', unusable: false } });
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.scratchText).toBe('D:\\scratch');
+		app.editScratch('  E:\\big  ');
+		expect(app.scratchText).toBe('  E:\\big  ');
+		await app.commitScratch();
+		// Unchanged: nothing is sent.
+		app.editScratch('D:\\scratch');
+		await app.commitScratch();
+		app.editScratch('   ');
+		await app.commitScratch();
+		expect(f.calls).toEqual(['view', 'setScratchDir E:\\big', 'setScratchDir null']);
+		expect(app.scratchText).toBe('D:\\scratch');
+	});
+
+	test('each word has its sentence, and the field goes back', async () => {
+		for (const [word, sentence] of [
+			['folder', 'enter the whole path of a folder, or leave it empty.'],
+			['unusable', 'that folder cannot be used: it cannot be made or written to.'],
+			['job', 'the folder was not changed: a job is in hand. change it when the job has finished.'],
+			['settings', 'the setting could not be saved. try again.']
+		]) {
+			const f = fake(workView, null, async () => null, word);
+			const app = new AppState(f.backend);
+			await app.init();
+			app.editScratch('scratch');
+			await app.commitScratch();
+			expect(app.scratchText, word).toBe('');
+			expect(app.scratchMessage, word).toBe(sentence);
+			// A try again that fails says it too.
+			await app.retryScratch();
+			expect(app.scratchMessage, word).toBe(sentence);
+		}
+	});
+
+	test('a folder picker that fails says the setting could not be saved; one closed saves nothing', async () => {
+		const f = fake(workView);
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.chooseScratch();
+		expect(f.calls).toEqual(['view', 'chooseFolder']);
+		f.backend.chooseFolder = async () => {
+			throw 'Command choose_folder not allowed';
+		};
+		await app.chooseScratch();
+		expect(app.scratchMessage).toBe('the setting could not be saved. try again.');
+	});
+
+	test('a job in hand holds the scratch folder, and says so', () => {
+		const app = new AppState(fake(connectView).backend);
+		app.view = workView;
+		expect(app.scratchHeld).toBe(false);
+		expect(app.scratchHeldMessage).toBe('');
+		const job = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+		app.view = { ...workView, status: { ...status, job } };
+		expect(app.scratchHeld).toBe(true);
+		expect(app.scratchHeldMessage).toBe('the scratch disk can be changed when the job in hand has finished.');
+	});
+
+	test('while a change is saved, the buttons wait', async () => {
+		let end: (word: string | null) => void = () => {};
+		const f = fake(workView);
+		f.backend.setScratchDir = () => new Promise((resolve) => (end = resolve));
+		const app = new AppState(f.backend);
+		await app.init();
+		const saving = app.useOwnScratch();
+		expect(app.scratchBusy).toBe(true);
+		end(null);
+		await saving;
+		expect(app.scratchBusy).toBe(false);
 	});
 });

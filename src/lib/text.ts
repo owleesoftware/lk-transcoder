@@ -99,8 +99,16 @@ export const text = {
 		},
 		noLimit: 'no limit',
 		badLimit: 'enter a whole number, or leave it empty.',
-		cache: 'downloaded originals',
-		cacheHint: 'kept for 7 days after their last use.',
+		scratch: 'scratch disk',
+		scratchHint:
+			'the originals downloaded are kept here for 7 days after their last use, with the files of the job in hand.',
+		scratchDir: 'folder for the large working files',
+		scratchDirHint: "leave empty to use the app's own folder.",
+		scratchChange: 'a change removes the originals kept in the folder before.',
+		useOwnFolder: "use the app's own folder",
+		scratchHeld: 'the scratch disk can be changed when the job in hand has finished.',
+		used: (size: string) => `${size} used`,
+		free: (size: string) => `${size} free on this disk`,
 		clear: 'clear cache',
 		clearing: 'clearing…',
 		version: (version: string) => `version ${version}`,
@@ -111,6 +119,21 @@ export const text = {
 		disconnect: 'disconnect',
 		disconnecting: 'disconnecting…',
 		disconnectHint: "forgets this PC's key. to use it again, get a new code under queue."
+	},
+	scratch: {
+		heading: 'the scratch folder cannot be used',
+		body: (dir: string) =>
+			`the folder ${dir} cannot be made or written to. plug its drive back in and try again, or choose another folder.`,
+		tryAgain: 'try again',
+		chooseAnother: 'choose another folder',
+		useOwnFolder: "use the app's own folder",
+		/** What a change or a try of the scratch folder answered. */
+		errors: {
+			folder: 'enter the whole path of a folder, or leave it empty.',
+			unusable: 'that folder cannot be used: it cannot be made or written to.',
+			job: 'the folder was not changed: a job is in hand. change it when the job has finished.',
+			settings: 'the setting could not be saved. try again.'
+		} as Record<string, string>
 	},
 	close: {
 		heading: 'quit while a job is running?',

@@ -91,6 +91,7 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
             credentials,
             app_version: engine::VERSION.to_owned(),
             data_dir: data.path().to_owned(),
+            scratch_dir: data.path().to_owned(),
             tools: tools.clone(),
             check_in_every: Duration::from_millis(500),
             tools_present: ToolsPresent::always(),

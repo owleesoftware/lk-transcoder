@@ -28,6 +28,7 @@ const status: Status = {
 	job: null,
 	recent: [],
 	cacheBytes: 0,
+	scratchFreeBytes: null,
 	gpu: 'NVENC',
 	lookingForGpu: false,
 	gpuGivenUp: false,
@@ -39,7 +40,7 @@ const status: Status = {
 
 function page(shown: Status): string {
 	const app = new AppState({} as Backend);
-	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY };
+	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
 	app.view = view;
 	const { body } = render(Work, { props: { app, status: shown } });
 	return body.replace(/<!--.*?-->/g, '');

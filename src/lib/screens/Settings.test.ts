@@ -17,6 +17,7 @@ const status: Status = {
 	job: null,
 	recent: [],
 	cacheBytes: 0,
+	scratchFreeBytes: null,
 	gpu: null,
 	lookingForGpu: false,
 	gpuGivenUp: false,
@@ -60,7 +61,7 @@ function limitFields(body: string) {
 /** The app showing a view of work with this status. */
 function appWith(backend: Backend, shown: Status): AppState {
 	const app = new AppState(backend);
-	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY };
+	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
 	app.view = view;
 	return app;
 }
@@ -79,13 +80,13 @@ function theSwitch(body: string): string {
 describe('settings_screen_words', () => {
 	beforeEach(() => invoke.mockReset());
 
-	test('the encoder found, above the cache', () => {
+	test('the encoder found, above the scratch disk', () => {
 		const body = page(appWith(fake(true).backend, { ...status, gpu: 'NVENC' }));
 		expect(body).toContain('video encoder');
 		expect(body).toContain('NVENC found on this PC');
 		expect(body).not.toContain('No GPU encoder found.');
 		expect(body).not.toContain('Looking for a GPU encoder');
-		expect(body.indexOf('video encoder')).toBeLessThan(body.indexOf('downloaded originals'));
+		expect(body.indexOf('video encoder')).toBeLessThan(body.indexOf('scratch disk'));
 	});
 
 	test('no encoder found', () => {
@@ -226,13 +227,13 @@ describe('settings_screen_words', () => {
 });
 
 describe('settings_screen_limits', () => {
-	test('five fields under the encoder, above the cache, with their labels and the hint', () => {
+	test('five fields under the encoder, above the scratch disk, with their labels and the hint', () => {
 		const body = page(appWith(fake(true).backend, status));
 		expect(body).toContain('>limits<');
 		expect(body).toContain('leave a field empty for no limit. a change applies from the next job.');
 		const at = (words: string) => body.indexOf(words);
 		expect(at('video encoder')).toBeLessThan(at('>limits<'));
-		expect(at('>limits<')).toBeLessThan(at('downloaded originals'));
+		expect(at('>limits<')).toBeLessThan(at('scratch disk'));
 		const fields = limitFields(body);
 		expect(fields).toHaveLength(5);
 		LABELS.forEach((label, n) => {
@@ -400,7 +401,8 @@ describe('settings_screen_tools', () => {
 		expect(body).toContain('libvips 8.18.8, downloaded');
 		expect(body).toContain('folder with ffmpeg.exe and ffprobe.exe');
 		expect(body).toContain('folder with vips.exe and vipsheader.exe');
-		expect(body.match(/choose folder…/g)).toHaveLength(2);
+		// Two in the tools' part, above the encoder (the scratch disk has its own).
+		expect(body.slice(0, body.indexOf('video encoder')).match(/choose folder…/g)).toHaveLength(2);
 		expect(body).toContain('leave empty to use the copies this app downloads.');
 		expect(body).toMatch(/<button[^>]*>\s*download again\s*<\/button>/);
 		expect(body.indexOf('>tools<')).toBeLessThan(body.indexOf('video encoder'));
@@ -515,5 +517,126 @@ describe('settings_screen_tools', () => {
 		expect(page(app)).not.toContain('The download failed.');
 		await app.fetchTools();
 		expect(page(app)).toContain('the download failed. the copies already here are still used.');
+	});
+});
+
+describe('settings_screen_scratch', () => {
+	const JOB = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+
+	/** The app showing work with `shown`, the scratch folder `dir`, and a back end answering `word`. */
+	function withScratch(shown: Status, dir: string | null, word: string | null = null) {
+		const calls: (string | null)[] = [];
+		const backend = {
+			setScratchDir: async (folder: string | null) => {
+				calls.push(folder);
+				return word;
+			},
+			chooseFolder: async () => 'F:\\chosen'
+		} as Backend;
+		const app = appWith(backend, shown);
+		app.view = { ...app.view!, scratch: { dir, unusable: false } };
+		return { app, calls };
+	}
+
+	function button(body: string, name: string): string {
+		const found = [...body.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].find((b) => b[1].trim() === name);
+		expect(found, name).toBeDefined();
+		return found![0];
+	}
+
+	function field(body: string): string {
+		return body.match(/<input[^>]*id="scratch-dir"[^>]*>/)![0];
+	}
+
+	test('the section: what is kept there, the folder, its two buttons, the size used and free', () => {
+		const body = page(withScratch({ ...status, cacheBytes: 1_500_000_000, scratchFreeBytes: 2_340_000_000_000 }, 'D:\\scratch').app);
+		expect(body).toMatch(/<h2[^>]*>scratch disk<\/h2>/);
+		expect(body).toContain(
+			'the originals downloaded are kept here for 7 days after their last use, with the files of the job in hand.'
+		);
+		expect(body).toContain('folder for the large working files');
+		expect(field(body)).toContain('value="D:\\scratch"');
+		expect(field(body)).not.toMatch(DISABLED);
+		expect(button(body, 'choose folder…')).not.toMatch(DISABLED);
+		expect(button(body, "use the app's own folder")).not.toMatch(DISABLED);
+		expect(body).toContain("leave empty to use the app's own folder.");
+		expect(body).toContain('a change removes the originals kept in the folder before.');
+		expect(body).toContain('1.5 GB used');
+		expect(body).toContain('2.3 TB free on this disk');
+		expect(button(body, 'clear cache')).not.toMatch(DISABLED);
+		expect(body.indexOf('>limits<')).toBeLessThan(body.indexOf('scratch disk'));
+		// The lines of its errors and of a job in hand are in the page, empty.
+		expect(body).toMatch(/<p id="scratch-message"[^>]*role="alert"[^>]*>\s*<\/p>/);
+		expect(body).toMatch(/<p id="scratch-held"[^>]*role="status"[^>]*>\s*<\/p>/);
+	});
+
+	test("the app's own folder: the field is empty and its button cannot be pressed", () => {
+		const body = page(withScratch(status, null).app);
+		expect(field(body)).toContain('value=""');
+		expect(button(body, "use the app's own folder")).toMatch(DISABLED);
+		expect(button(body, 'choose folder…')).not.toMatch(DISABLED);
+	});
+
+	test('no free space said when the system cannot be asked', () => {
+		const body = page(withScratch({ ...status, cacheBytes: 0, scratchFreeBytes: null }, null).app);
+		expect(body).toContain('0 B used');
+		expect(body).not.toContain('free on this disk');
+	});
+
+	test('a job in hand: the folder cannot be changed, and the line says why', () => {
+		const body = page(withScratch({ ...status, job: JOB }, 'D:\\scratch').app);
+		expect(body).toMatch(/role="status"[^>]*>\s*the scratch disk can be changed when the job in hand has finished\./);
+		expect(field(body)).toMatch(DISABLED);
+		expect(button(body, 'choose folder…')).toMatch(DISABLED);
+		expect(button(body, "use the app's own folder")).toMatch(DISABLED);
+	});
+
+	test('each word has its sentence under the field', async () => {
+		for (const [word, sentence] of [
+			['folder', 'enter the whole path of a folder, or leave it empty.'],
+			['unusable', 'that folder cannot be used: it cannot be made or written to.'],
+			['job', 'the folder was not changed: a job is in hand. change it when the job has finished.'],
+			['settings', 'the setting could not be saved. try again.']
+		]) {
+			const { app, calls } = withScratch(status, null, word);
+			app.editScratch('E:\\big');
+			await app.commitScratch();
+			expect(calls).toEqual(['E:\\big']);
+			const body = page(app);
+			expect(body, word).toMatch(new RegExp(`<p id="scratch-message"[^>]*role="alert"[^>]*>\\s*${sentence.replace('.', '\\.')}`));
+			expect(field(body), word).toContain('aria-invalid="true"');
+			expect(field(body), word).toContain('value=""');
+		}
+	});
+
+	test('choose folder saves the folder chosen; the own folder saves none', async () => {
+		const { app, calls } = withScratch(status, 'D:\\scratch');
+		await app.chooseScratch();
+		await app.useOwnScratch();
+		expect(calls).toEqual(['F:\\chosen', null]);
+	});
+
+	test('set_scratch_dir and retry_scratch, with nothing from the page but the folder', async () => {
+		const { backend } = await import('$lib/backend');
+		invoke.mockResolvedValueOnce(null);
+		expect(await backend.setScratchDir('D:\\scratch')).toBeNull();
+		expect(invoke).toHaveBeenLastCalledWith('set_scratch_dir', { dir: 'D:\\scratch' });
+		invoke.mockResolvedValueOnce(null);
+		expect(await backend.setScratchDir(null)).toBeNull();
+		expect(invoke).toHaveBeenLastCalledWith('set_scratch_dir', { dir: null });
+		for (const word of ['folder', 'job', 'unusable', 'settings']) {
+			invoke.mockRejectedValueOnce(word);
+			expect(await backend.setScratchDir('x')).toBe(word);
+		}
+		// A refused permission or a broken bridge: said as not saved, never swallowed.
+		invoke.mockRejectedValueOnce('Command set_scratch_dir not allowed');
+		expect(await backend.setScratchDir('D:\\scratch')).toBe('settings');
+		invoke.mockResolvedValueOnce(null);
+		expect(await backend.retryScratch()).toBeNull();
+		expect(invoke).toHaveBeenLastCalledWith('retry_scratch');
+		invoke.mockRejectedValueOnce('unusable');
+		expect(await backend.retryScratch()).toBe('unusable');
+		invoke.mockRejectedValueOnce('Command retry_scratch not allowed');
+		expect(await backend.retryScratch()).toBe('settings');
 	});
 });

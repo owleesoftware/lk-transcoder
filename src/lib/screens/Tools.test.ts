@@ -23,7 +23,7 @@ const PINS = [
 function page(state: object, dirs: Partial<ToolsView> = {}): string {
 	const app = new AppState({} as Backend);
 	const tools = { pins: PINS, ffmpegDir: null, vipsDir: null, downloadFailed: false, ...state, ...dirs } as ToolsView;
-	const view: View = { screen: 'connect', status: null, version: '0.1.0', notice: null, tools };
+	const view: View = { screen: 'connect', status: null, version: '0.1.0', notice: null, tools, scratch: { dir: null, unusable: false } };
 	app.view = view;
 	const { body } = render(Tools, { props: { app } });
 	return body.replace(/<!--.*?-->/g, '');

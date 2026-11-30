@@ -3,8 +3,10 @@
 //! (`maxMegapixels`, `imageMinutes`, `videoHours`, `quietMinutes`,
 //! `gpuFailures`: each a whole number, or absent for no limit), and the
 //! folders of one's own copy of the tools (`ffmpegDir`, `vipsDir`: each an
-//! absolute path, or absent for the app's own download). Nothing secret is ever kept
-//! there: the key is in the system's credential store.
+//! absolute path, or absent for the app's own download), and the folder of
+//! the scratch disk (`scratchDir`: an absolute path, or absent for the data
+//! folder itself). Nothing secret is ever kept there: the key is in the
+//! system's credential store.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -34,6 +36,11 @@ pub struct Settings {
     /// `None` for the app's own download.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vips_dir: Option<PathBuf>,
+    /// The folder chosen for the large working files (the originals
+    /// downloaded and the job's work folder), or `None` for the data folder
+    /// itself. The app works in a folder of its own inside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch_dir: Option<PathBuf>,
 }
 
 /// The limits of this device, as the person set them: each a whole number
@@ -125,7 +132,8 @@ impl From<&Limits> for JobLimits {
 /// own: a missing key, or one whose value is not what it should be, is the
 /// default for that key alone (for a limit, a value that is not a whole
 /// number from 1 to `MAX_LIMIT` is no limit; for a folder, a value that is not
-/// a string, an empty one or a relative path is the app's own). The file is
+/// a string, an empty one or a relative path is the app's own, or the data
+/// folder for the scratch disk). The file is
 /// left as it is.
 pub fn load(data_dir: &Path) -> Settings {
     let Some(Value::Object(kept)) = std::fs::read(data_dir.join(FILE))
@@ -148,6 +156,7 @@ pub fn load(data_dir: &Path) -> Settings {
         },
         ffmpeg_dir: folder(&kept, "ffmpegDir"),
         vips_dir: folder(&kept, "vipsDir"),
+        scratch_dir: folder(&kept, "scratchDir"),
     }
 }
 

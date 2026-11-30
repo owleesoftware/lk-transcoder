@@ -18,6 +18,8 @@ fn main() {
         "fetch_tools",
         "cancel_fetch_tools",
         "set_tools_dirs",
+        "set_scratch_dir",
+        "retry_scratch",
         "choose_folder",
         "show_licences",
         "open_lightkeeper",

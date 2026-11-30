@@ -113,6 +113,8 @@ async fn world_with(free: u64, limit: Duration) -> World {
         cache: Cache::open(dir.path()).unwrap(),
         tools: support::tools(),
         host: Arc::new(FakeHost(free)),
+        data_dir: dir.path().to_owned(),
+        scratch_dir: dir.path().to_owned(),
         work_dir: dir.path().join("work"),
         encoders: Encoders::default(),
         limits: Mutex::new(JobLimits::NONE),

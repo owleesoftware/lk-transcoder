@@ -78,6 +78,8 @@ export interface Status {
 	/** Newest first. */
 	recent: Finished[];
 	cacheBytes: number;
+	/** The bytes free on the scratch folder's disk, or `null` when the system cannot be asked. */
+	scratchFreeBytes: number | null;
 	/** The GPU encoder found at start (`NVENC`, `QSV`, `AMF`), or `null`. */
 	gpu: string | null;
 	/** The GPU is still looked for: `gpu` says nothing yet. */
@@ -156,6 +158,14 @@ export function megabytes(n: number): number {
 	return Math.round(n / 1_000_000);
 }
 
+/** The scratch folder, which keeps the originals downloaded and the job's files. */
+export interface ScratchView {
+	/** As the person gave it; `null` is the app's own data folder. */
+	dir: string | null;
+	/** It cannot be made or written to: no engine runs, and the scratch screen is shown in place of Work. */
+	unusable: boolean;
+}
+
 export interface View {
 	screen: 'connect' | 'work';
 	status: Status | null;
@@ -164,10 +174,11 @@ export interface View {
 	notice: string | null;
 	/** Anything but `ready` is shown before Connect or Work. */
 	tools: ToolsView;
+	scratch: ScratchView;
 }
 
 /** What the window shows, in this order of precedence. */
-export type Page = 'checking' | 'update' | 'tools' | 'connect' | 'work';
+export type Page = 'checking' | 'update' | 'tools' | 'connect' | 'scratch' | 'work';
 
 /** The back end's commands and two events. */
 export interface Backend {
@@ -204,6 +215,10 @@ export interface Backend {
 	setToolsDirs(ffmpegDir: string | null, vipsDir: string | null): Promise<string | null>;
 	/** The system's folder picker: the folder chosen, or `null`; rejects when the picker failed. */
 	chooseFolder(): Promise<string | null>;
+	/** Keeps the scratch folder (`null`: the app's own); `null` once kept, else the word `folder`, `job`, `unusable` or `settings`. */
+	setScratchDir(dir: string | null): Promise<string | null>;
+	/** Tries the scratch folder kept again; `null` once the engine runs there, else `unusable` (or `settings` for a failed command). */
+	retryScratch(): Promise<string | null>;
 	onView(handler: (view: View) => void): Promise<() => void>;
 	onCloseAsked(handler: () => void): Promise<() => void>;
 }
@@ -261,6 +276,13 @@ export class AppState {
 	#refused = $state(false);
 	/** The last download failed as a command: the view could not say how it ended. */
 	#fetchFailed = $state(false);
+
+	/** What is typed in the scratch folder's field and not yet saved. */
+	#scratchDraft = $state<string | undefined>(undefined);
+	/** The word the last change or try of the scratch folder answered. */
+	scratchError = $state<string | null>(null);
+	/** A change or a try of the scratch folder has not answered yet. */
+	#scratchPending = $state(false);
 
 	#backend: Backend;
 	#heard = false;
@@ -337,7 +359,10 @@ export class AppState {
 		if (this.required) return 'update';
 		if (!this.view) return null;
 		if (this.view.tools.state !== 'ready') return 'tools';
-		if (this.view.screen === 'work') return this.view.status ? 'work' : null;
+		if (this.view.screen === 'work') {
+			if (this.view.scratch?.unusable) return 'scratch';
+			return this.view.status ? 'work' : null;
+		}
 		return 'connect';
 	}
 
@@ -499,6 +524,94 @@ export class AppState {
 	/** Settings' sentence: a download again failed, and the copies in place are used. */
 	get toolsDownloadFailed(): boolean {
 		return Boolean(this.tools?.downloadFailed) || this.#fetchFailed;
+	}
+
+	get scratch(): ScratchView | null {
+		return this.view?.scratch ?? null;
+	}
+
+	/** What the scratch folder's field shows: what is typed, else the folder kept. */
+	get scratchText(): string {
+		return this.#scratchDraft ?? this.scratch?.dir ?? '';
+	}
+
+	editScratch(typed: string) {
+		this.#scratchDraft = typed;
+	}
+
+	/** Saves what is typed in the scratch folder's field (when it loses focus, or on Enter); empty is the app's own folder. */
+	async commitScratch() {
+		const typed = this.#scratchDraft;
+		if (typed === undefined) return;
+		const folder = typed.trim() || null;
+		if (folder === (this.scratch?.dir ?? null)) {
+			this.#scratchDraft = undefined;
+			return;
+		}
+		await this.#saveScratch(folder);
+	}
+
+	/** The system's folder picker; the folder chosen is saved at once. A picker that fails is said. */
+	async chooseScratch() {
+		let chosen: string | null;
+		try {
+			chosen = await this.#backend.chooseFolder();
+		} catch {
+			this.scratchError = 'settings';
+			return;
+		}
+		if (chosen) await this.#saveScratch(chosen);
+	}
+
+	/** Back to the app's own data folder. */
+	async useOwnScratch() {
+		await this.#saveScratch(null);
+	}
+
+	/** Tries the scratch folder kept again (its drive is back). */
+	async retryScratch() {
+		if (this.#scratchPending) return;
+		this.scratchError = null;
+		this.#scratchPending = true;
+		try {
+			this.scratchError = await this.#backend.retryScratch();
+		} finally {
+			this.#scratchPending = false;
+		}
+	}
+
+	async #saveScratch(folder: string | null) {
+		if (this.#scratchPending) return;
+		this.scratchError = null;
+		this.#scratchPending = true;
+		try {
+			const word = await this.#backend.setScratchDir(folder);
+			// Saved, the view says the folder; refused, the field goes back.
+			this.#scratchDraft = undefined;
+			this.scratchError = word;
+		} finally {
+			this.#scratchPending = false;
+		}
+	}
+
+	/** A change or a try of the scratch folder is under way: its buttons wait. */
+	get scratchBusy(): boolean {
+		return this.#scratchPending;
+	}
+
+	/** A job in hand: the scratch folder is left as it is until it has finished. */
+	get scratchHeld(): boolean {
+		return Boolean(this.status?.job);
+	}
+
+	get scratchHeldMessage(): string {
+		return this.scratchHeld ? text.settings.scratchHeld : '';
+	}
+
+	/** The sentence of the last word a change or a try of the scratch folder answered. */
+	get scratchMessage(): string {
+		if (!this.scratchError) return '';
+		return text.scratch.errors[this.scratchError] ?? text.scratch.errors.settings;
 	}
 
 	get screen(): View['screen'] | null {
