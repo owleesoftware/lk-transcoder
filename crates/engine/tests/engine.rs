@@ -1141,12 +1141,12 @@ async fn the_look_before_a_check_in_writes_nothing() {
     };
     let before = touched();
     let asked = w.check_in_bodies().await.len();
-    // Ten times the check-ins' interval.
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(
-        w.check_in_bodies().await.len() > asked + 3,
-        "check-ins go on"
-    );
+    // Four more check-ins, however loaded the machine is.
+    let limit = tokio::time::Instant::now() + Duration::from_secs(10);
+    while w.check_in_bodies().await.len() < asked + 4 {
+        assert!(tokio::time::Instant::now() < limit, "check-ins go on");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert_eq!(touched(), before, "something was written in work");
     assert!(
         std::fs::read_dir(root.join("work"))

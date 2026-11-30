@@ -1222,6 +1222,12 @@ mod tests {
         if let Err(e) = std::os::windows::fs::symlink_dir(&target, &link) {
             // Making a directory link needs a privilege (or Developer Mode)
             // the machine may not grant; only then is this case not tried.
+            // The workflow's runner grants it, and there the case must run:
+            // it is the only proof on Windows that a dangling link stays.
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "a directory link cannot be made on the runner ({e})"
+            );
             eprintln!("a directory link cannot be made here ({e}): the case is not tried");
             return;
         }
