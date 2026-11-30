@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use engine::api::{
-    ApiError, CheckIn, Client, Credentials, JobInHand, Kind, Output, PairedTranscoder, Reason,
-    SentPart, pair,
+    ApiError, CheckIn, Client, Credentials, ImageSettings, JobInHand, Kind, Metadata, Output,
+    PairedTranscoder, Reason, SentPart, VideoSettings, pair,
 };
 use engine::code::{CodeError, PairingCode, parse_code};
 use serde_json::json;
@@ -188,7 +188,7 @@ async fn client_speaks_the_routes() {
     let client = client(&server);
     let answer = client
         .check_in(&CheckIn {
-            app_version: "0.1.0".into(),
+            app_version: "0.2.0".into(),
             gpu_encoder: None,
             paused: false,
             job: Some(JobInHand {
@@ -256,7 +256,7 @@ async fn client_speaks_the_routes() {
     assert!(seen[0].headers.get("authorization").is_none());
     assert_eq!(
         bodies[1],
-        json!({"appVersion": "0.1.0", "gpuEncoder": null, "paused": false, "job": {"id": job, "progress": 40}})
+        json!({"appVersion": "0.2.0", "gpuEncoder": null, "paused": false, "job": {"id": job, "progress": 40}})
     );
     assert_eq!(
         seen[1].headers.get("authorization").unwrap(),
@@ -297,7 +297,7 @@ async fn check_in_without_a_job_or_with_a_cancel() {
         .await;
     let answer = client(&server)
         .check_in(&CheckIn {
-            app_version: "0.1.0".into(),
+            app_version: "0.2.0".into(),
             gpu_encoder: Some("nvenc".into()),
             paused: true,
             job: None,
@@ -308,7 +308,7 @@ async fn check_in_without_a_job_or_with_a_cancel() {
     let seen = server.received_requests().await.unwrap();
     assert_eq!(
         body_of(&seen[0]),
-        json!({"appVersion": "0.1.0", "gpuEncoder": "nvenc", "paused": true, "job": null})
+        json!({"appVersion": "0.2.0", "gpuEncoder": "nvenc", "paused": true, "job": null})
     );
 }
 
@@ -350,7 +350,7 @@ async fn client_maps_refusals() {
 
     let client = client(&server);
     let check = CheckIn {
-        app_version: "0.1.0".into(),
+        app_version: "0.2.0".into(),
         gpu_encoder: None,
         paused: false,
         job: None,
@@ -420,7 +420,7 @@ fn all_text(e: &ApiError) -> String {
 
 fn check() -> CheckIn {
     CheckIn {
-        app_version: "0.1.0".into(),
+        app_version: "0.2.0".into(),
         gpu_encoder: None,
         paused: false,
         job: None,
@@ -599,4 +599,58 @@ async fn an_answer_that_cannot_be_read_is_unreadable() {
     }
     let code = ok(&format!("{}#{TOKEN}", server.uri()));
     assert!(matches!(pair(&code).await, Err(ApiError::Unreadable)));
+}
+
+#[test]
+fn metadata_is_keep_unless_it_says_strip() {
+    let image = |extra: serde_json::Value| {
+        let mut v =
+            json!({"maxWidth": 2000, "maxHeight": 2000, "maxBytes": 800000, "format": "WEBP"});
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value::<ImageSettings>(v)
+    };
+    assert_eq!(image(json!({})).unwrap().metadata, Metadata::Keep);
+    assert_eq!(
+        image(json!({"metadata": "KEEP"})).unwrap().metadata,
+        Metadata::Keep
+    );
+    assert_eq!(
+        image(json!({"metadata": "STRIP"})).unwrap().metadata,
+        Metadata::Strip
+    );
+    let video: VideoSettings = serde_json::from_value(
+        json!({"maxWidth": 1920, "maxHeight": 1080, "codec": "H264", "quality": 60, "metadata": "STRIP"}),
+    )
+    .unwrap();
+    assert_eq!(video.metadata, Metadata::Strip);
+}
+
+#[tokio::test]
+async fn a_check_in_below_the_minimum_is_update_required() {
+    let server = serving(
+        "check-in",
+        json_answer(
+            426,
+            json!({ "error": "update_required", "minimumVersion": "0.2.0" }),
+        ),
+    )
+    .await;
+    let error = client(&server).check_in(&check()).await.unwrap_err();
+    assert!(
+        matches!(&error, ApiError::Refused { status: 426, code } if code == "update_required"),
+        "{error:?}"
+    );
+    assert!(error.is_update_required());
+
+    for answer in [
+        json_answer(426, json!({ "error": "other" })),
+        ResponseTemplate::new(426),
+        json_answer(400, json!({ "error": "update_required" })),
+    ] {
+        let server = serving("check-in", answer).await;
+        let error = client(&server).check_in(&check()).await.unwrap_err();
+        assert!(!error.is_update_required(), "{error:?}");
+    }
 }

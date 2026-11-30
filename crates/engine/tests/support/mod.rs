@@ -286,6 +286,52 @@ impl Pictures {
         path
     }
 
+    /// As `with_orientation`, with the EXIF a camera writes: the model, the
+    /// orientation `n`, the time it was taken and where (`camera_exif`).
+    // Named for where such a file comes from, not a conversion.
+    #[allow(clippy::wrong_self_convention)]
+    pub fn from_a_camera(&self, file: &Path, n: u16) -> PathBuf {
+        let bare = self.name("jpg");
+        vips(&["copy", s(file), &format!("{}[Q=95,keep=icc]", s(&bare))]);
+        let jpeg = std::fs::read(&bare).expect("the JPEG");
+        assert_eq!(&jpeg[..2], b"\xff\xd8", "a JPEG starts with SOI");
+        let mut out = jpeg[..2].to_vec();
+        out.extend_from_slice(&camera_exif(n));
+        out.extend_from_slice(&jpeg[2..]);
+        let path = self.name("jpg");
+        std::fs::write(&path, out).expect("written");
+        path
+    }
+
+    /// A JPEG whose three bands are `x × 255 ÷ (w − 1)`: dark on the left,
+    /// light on the right.
+    pub fn ramp(&self, w: u32, h: u32) -> PathBuf {
+        let xy = self.name("v");
+        vips(&["xyz", s(&xy), &w.to_string(), &h.to_string()]);
+        let x = self.name("v");
+        vips(&["extract_band", s(&xy), s(&x), "0"]);
+        let scale = 255.0 / f64::from(w.max(2) - 1);
+        let grey = self.name("v");
+        vips(&[
+            "linear",
+            s(&x),
+            s(&grey),
+            &scale.to_string(),
+            "0",
+            "--uchar",
+        ]);
+        let three = self.name("v");
+        vips_in(
+            self.dir.path(),
+            &["bandjoin", &image_list(&[&grey, &grey, &grey]), s(&three)],
+        );
+        let rgb = self.name("v");
+        vips(&["copy", s(&three), s(&rgb), "--interpretation", "srgb"]);
+        let out = self.name("jpg");
+        vips(&["copy", s(&rgb), &format!("{}[Q=95]", s(&out))]);
+        out
+    }
+
     /// A PNG with transparency: the left half is clear, the right half opaque.
     pub fn with_alpha(&self, w: u32, h: u32) -> PathBuf {
         let rgb = self.colour(w, h, [20, 90, 160]);
@@ -617,6 +663,87 @@ fn exif_segment(orientation: u16, model: &str) -> Vec<u8> {
     tiff.extend_from_slice(&[0, 0]);
     tiff.extend_from_slice(&0u32.to_le_bytes());
     tiff.extend_from_slice(&model);
+
+    let mut body = b"Exif\0\0".to_vec();
+    body.extend_from_slice(&tiff);
+    let mut segment = vec![0xff, 0xe1];
+    segment.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
+    segment.extend_from_slice(&body);
+    segment
+}
+
+/// One IFD of little-endian TIFF: its entries (tag, type, count, value
+/// bytes), sorted by tag. A value of more than four bytes goes into `data`,
+/// at `data_at` onwards, and the entry holds its offset. Answers the IFD's
+/// bytes and the data's; `next` is the offset of the IFD that follows it.
+fn ifd(entries: &[(u16, u16, u32, Vec<u8>)], at: u32, next: u32) -> (Vec<u8>, Vec<u8>) {
+    let mut data_at = at + 2 + 12 * entries.len() as u32 + 4;
+    let mut table = (entries.len() as u16).to_le_bytes().to_vec();
+    let mut data = Vec::new();
+    for (tag, kind, count, value) in entries {
+        table.extend_from_slice(&tag.to_le_bytes());
+        table.extend_from_slice(&kind.to_le_bytes());
+        table.extend_from_slice(&count.to_le_bytes());
+        if value.len() <= 4 {
+            let mut inline = value.clone();
+            inline.resize(4, 0);
+            table.extend_from_slice(&inline);
+        } else {
+            table.extend_from_slice(&data_at.to_le_bytes());
+            data.extend_from_slice(value);
+            if value.len() % 2 == 1 {
+                data.push(0);
+            }
+            data_at += value.len().next_multiple_of(2) as u32;
+        }
+    }
+    table.extend_from_slice(&next.to_le_bytes());
+    (table, data)
+}
+
+/// A JPEG APP1 segment of EXIF as a camera writes it: IFD0 with `Model`
+/// (`CAMERA`), `Orientation` `n`, `DateTime` 2024:05:06 07:08:09 and the
+/// pointer to a GPS IFD with `GPSLatitudeRef` N and `GPSLatitude` 51° 30′ 0″.
+fn camera_exif(orientation: u16) -> Vec<u8> {
+    let text = |t: &str| {
+        let mut b = t.as_bytes().to_vec();
+        b.push(0);
+        b
+    };
+    let model = text(CAMERA);
+    let time = text("2024:05:06 07:08:09");
+    let ifd0_len = |gps_at: u32| {
+        ifd(
+            &[
+                (0x0110, 2, model.len() as u32, model.clone()),
+                (0x0112, 3, 1, orientation.to_le_bytes().to_vec()),
+                (0x0132, 2, time.len() as u32, time.clone()),
+                (0x8825, 4, 1, gps_at.to_le_bytes().to_vec()),
+            ],
+            8,
+            0,
+        )
+    };
+    let (table, data) = ifd0_len(0);
+    let gps_at = 8 + (table.len() + data.len()) as u32;
+    let (table, data) = ifd0_len(gps_at);
+    let mut latitude = Vec::new();
+    for (n, d) in [(51u32, 1u32), (30, 1), (0, 1)] {
+        latitude.extend_from_slice(&n.to_le_bytes());
+        latitude.extend_from_slice(&d.to_le_bytes());
+    }
+    let (gps_table, gps_data) = ifd(
+        &[(0x0001, 2, 2, text("N")), (0x0002, 5, 3, latitude)],
+        gps_at,
+        0,
+    );
+
+    let mut tiff = b"II*\0".to_vec();
+    tiff.extend_from_slice(&8u32.to_le_bytes());
+    tiff.extend_from_slice(&table);
+    tiff.extend_from_slice(&data);
+    tiff.extend_from_slice(&gps_table);
+    tiff.extend_from_slice(&gps_data);
 
     let mut body = b"Exif\0\0".to_vec();
     body.extend_from_slice(&tiff);

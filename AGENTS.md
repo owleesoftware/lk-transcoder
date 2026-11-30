@@ -58,9 +58,15 @@ children of the test process come from `ps` on Unix and from
 `crates/engine/tests/support/mod.rs`), and the test of a tool's large output
 writes it with `/bin/sh` or PowerShell.
 
-The video tests need `ffmpeg` and `ffprobe` built with x264 and x265, from
+The video tests need `ffmpeg` and `ffprobe` built with x264, x265 and
+libzimg (the filters `zscale` and `tonemap`, for the tone map of HDR), from
 `$LK_TRANSCODER_TOOLS` (`ffmpeg/` under it) when it is set, else from the
-path (`brew install ffmpeg`), and fail with that sentence without them. They
+path, and fail with that sentence without them (`Clips::new` asks
+`ffmpeg -filters`). Homebrew's own `ffmpeg` 9.1 has no `zscale`: on a Mac it
+is `brew install homebrew-ffmpeg/ffmpeg/ffmpeg --with-zimg` (the tap's
+formula, 9.1 with x264 and x265). With Homebrew's own, every test that
+makes a clip fails at `Clips::new`; the pinned Windows build has both
+filters, so the `check` workflow runs them all. They
 make their own clips, two seconds of `testsrc2` and a tone, 640 by 360 unless
 a test says otherwise (`crates/engine/tests/support/clips.rs`); no video file
 is kept, only the small probe answers under `crates/engine/tests/fixtures/`.
@@ -96,15 +102,17 @@ Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: seventeen commands (`view`, `connect`, `set_paused`,
+  the thin layer: eighteen commands (`view`, `connect`, `set_paused`,
   `set_force_software`, `set_limits`, `fetch_tools`, `cancel_fetch_tools`,
   `set_tools_dirs`, `set_scratch_dir`, `retry_scratch` (see "The scratch
   disk"), `choose_folder` (the system's folder picker, through
   `tauri-plugin-dialog` from Rust; the page gives no path), `show_licences`,
-  `open_lightkeeper`, `clear_cache`,
+  `open_lightkeeper`, `clear_cache`, `check_in_again` (one check-in more
+  after `update_required`),
   `disconnect`, `quit`, `keep_working`), the update's two
-  (`update_check`, `update_install`, from `src-tauri/src/update.rs`),
-  nineteen in all, the events `view` and `close-asked`, and the window's close.
+  (`update_check`, which takes `again`, and `update_install`, from
+  `src-tauri/src/update.rs`),
+  twenty in all, the events `view` and `close-asked`, and the window's close.
   Each command has its own permission (`src-tauri/build.rs`);
   `capabilities/default.json` grants those and the listening to events,
   nothing else (none of the updater plugin's own commands: the update is
@@ -247,7 +255,33 @@ Tests that run no encode take nothing.
   out of the engine's loop answers a `stop_if_idle` that waits: a check-in
   refused its key ends the loop (`true`, the status `unauthorized`), and the
   command then forgets the key and shows Connect with the notice
-  `unauthorized`, which stays when the gate goes on with no key. A command of
+  `unauthorized`, which stays when the gate goes on with no key. A check-in
+  answered 426 `update_required` (`ApiError::is_update_required`: that
+  status with that code only; any other refusal is still a server away)
+  ends the loop the same way, the status `update_required`
+  (`Connection::UpdateRequired`): the job in hand is cancelled and reports
+  nothing (the server has put it back, and its routes answer 404), its work
+  directory goes, no check-in follows by itself, and the screens' commands
+  are still served. One check-in is sent when the page asks for it
+  (`check_in_again`, `Handle::check_in_again`, answering `CheckedAgain`):
+  taken, the work starts again from its answer and the connection is
+  `online`; refused `update_required` again, or not answered, nothing
+  changes; refused its key, the status is `unauthorized` and Connect
+  follows. At work it sends nothing and answers `working`. Like every
+  check-in of the work, it first asks whether the tools are there: without
+  them it sends nothing, answers `tools_missing` and sets the status's
+  `toolsMissing`, so the app stops the engine and shows the Tools screen
+  rather than take work without its tools; and, with a scratch folder of
+  one's own, whether it is still there (see "The scratch disk"): without
+  it, nothing is sent, the answer is `scratch_missing` and the status's
+  `scratchMissing` is set, so the app shows the scratch screen. `App` holds
+  `lifecycle` while that check-in is out, as `clear_cache` does, so a stop
+  of the engine (a disconnect, tools gone, a key refused) waits for its
+  answer and then owns the handle alone: no loop goes on after a
+  disconnect, and the data folder's lock is free for a reconnect at once
+  (`a_disconnect_during_a_check_in_asked_again_leaves_nothing_running`). A
+  quit asks the loop to stop first, which ends the check-in. The key is kept, and the view stays
+  on Work with that connection, which the page shows as Update required. A command of
   the page that fails as a command (a refused permission, a broken bridge)
   is never swallowed: `fetch_tools` then shows "The
   download failed. Check the connection and try again." on the Tools screen
@@ -430,12 +464,13 @@ goes however the job ends. A job of a kind the app does not know is still
   for the fields it reads (`format=format_name,duration`, the streams'
   `codec_type,codec_name,width,height,pix_fmt,sample_aspect_ratio,field_order,duration`
   and their four colour fields, `stream_disposition=attached_pic`,
-  `stream_tags=rotate`, `stream_side_data=side_data_type,rotation`), so that
+  `stream_tags=rotate`, `stream_side_data=side_data_type,rotation,dv_profile`), so that
   no tag of the file, which may be megabytes, makes the answer longer than
   `run` keeps. A cover picture (`attached_pic`) is never the video. Taken:
   an MP4 or MOV with one video stream in H.264 or HEVC, turned by a quarter,
-  not Dolby Vision, neither PQ nor HLG, 8 bits in `yuv420p` or `yuvj420p`
-  with square pixels, progressive (a `field_order` of `progressive`,
+  Dolby Vision only of profile 7 or 8, in standard range or HDR (PQ or HLG:
+  `VideoFacts::hdr`), 8 bits in `yuv420p` or `yuvj420p` or 10 bits in
+  `yuv420p10le`, with square pixels, progressive (a `field_order` of `progressive`,
   `unknown` or none), and no audio or one AAC stream. The detail names the
   first rule broken, in this order:
   1. no answer, no format or no video stream: "not a video the app can read";
@@ -447,10 +482,19 @@ goes however the job ends. A job of a kind the app does not know is still
   3. "2 video streams";
   4. "video codec vp9";
   5. a turn that is not a quarter: "rotation 45 degrees";
-  6. "Dolby Vision video";
-  7. "HDR video (PQ)", "HDR video (HLG)";
-  8. "10-bit video";
-  9. "pixel format yuv422p";
+  6. a `DOVI configuration record` whose `dv_profile` is not 7 or 8:
+     "Dolby Vision profile 5 video", and without a profile "Dolby Vision
+     video" (profiles 7, a disc's with its enhancement layer in the same
+     track, and 8, a phone's, are taken when their base layer is a plain PQ
+     or HLG stream, read as such, `VideoFacts::dolby_vision`; over any other
+     picture, a BT.709 one (profile 8.2) or one with no transfer, they are
+     refused as "Dolby Vision profile 8 video, its picture not PQ or HLG
+     (bt709)", the transfer found named, or `unknown`);
+  7. HDR is no longer refused: `smpte2084` is `Hdr::Pq`, `arib-std-b67`
+     `Hdr::Hlg`, in 8 bits too;
+  8. more than 10 bits: "12-bit video";
+  9. a pixel format other than `yuv420p`, `yuvj420p` and `yuv420p10le`:
+     "pixel format yuv422p" (`p010le` and `yuv422p10le` too);
   10. pixels that are not square: "pixels that are not square (4:3)";
   11. a `field_order` of `tt`, `bb`, `tb` or `bt`: "interlaced video";
   12. "2 audio streams";
@@ -475,14 +519,25 @@ goes however the job ends. A job of a kind the app does not know is still
   tracks, is then mapped and the encode fails); `-map 0:a:0?` the audio when
   there is some, copied (`-c:a copy`); `-dn -sn -map_chapters -1` drop data
   streams, subtitles and chapters, and `-write_tmcd 0` writes no timecode;
-  `-vf scale=W:H:flags=lanczos` only when the size changes; software is
-  `-c:v libx264` or `libx265 -preset medium -crf <n>` with the source's pixel
-  format; the colour tags the source has (`-color_range`,
-  `-color_primaries`, `-color_trc`, `-colorspace`); `-fps_mode passthrough
+  `-vf` from `video_filter`: `scale=W:H:flags=lanczos` only when the size
+  changes, first (on the source's picture, so the tone map runs at the
+  target's size), then the tone map of an HDR source (below); software is
+  `-c:v libx264` or `libx265 -preset medium -crf <n>` (for a Dolby Vision
+  source `libx265 -dolbyvision 0 -preset ...`, so that x265 writes none of
+  it; only then, since an FFmpeg of one's own older than 7.1 has no such
+  option, and an ordinary HEVC encode keeps exactly its arguments of
+  before), with `-pix_fmt
+  yuvj420p` for a full-range source and `yuv420p` for every other (an HDR
+  source too, even a full-range one: the tone map writes standard range),
+  so a 10-bit source becomes 8 bits; the colour tags the source has
+  (`-color_range`, `-color_primaries`, `-color_trc`, `-colorspace`), or for
+  an HDR source `tv` and `bt709` in all three; `-fps_mode passthrough
   -enc_time_base demux` keep every frame and its time; `-movflags
   +faststart+use_metadata_tags` put the index first, so the variant plays
   before it has fully arrived, and keep the container's tags;
-  `-map_metadata 0` copies them; `-progress pipe:1 -nostats` give the
+  `-map_metadata 0` copies them (a recipe whose `metadata` is `STRIP` writes
+  `-map_metadata -1` and `-movflags +faststart` in their place, and nothing
+  else differs); `-progress pipe:1 -nostats` give the
   percent; `-v error` leaves only errors on the error output (FFmpeg 9.1
   still writes `-progress` to its pipe at `-v error`, tried). HEVC is tagged `hvc1`, as Apple's players want it. Only numbers
   and fixed words of the recipe are used, never its text.
@@ -498,14 +553,57 @@ goes however the job ends. A job of a kind the app does not know is still
   time relative to the first frame, and the step between the video and the
   audio stays; the muxer moves the start to zero, so the absolute start time
   is not kept, and packets an edit list hides are not encoded (the tests
-  compare displayed frames, never packets). The four colour options are
+  compare displayed frames, never packets). Stripped (`STRIP`), a variant
+  keeps its rotation and nothing else of the source's: its format tags are
+  only `major_brand`, `minor_version`, `compatible_brands` and `encoder`,
+  its streams `language` `und` and the handlers `VideoHandler` and
+  `SoundHandler`, and the display matrix (stream side data, not metadata)
+  is carried by `-noautorotate` as for `KEEP`, through a `scale` too and a
+  mirrored one too (`Clips::from_a_phone` is the tests' phone MOV). Nothing is
+  written for an older `rotate` tag: FFmpeg 9.1 reads the turn of an MP4 or
+  MOV only as a display matrix, and `-metadata:s:v:0 rotate=90` writes
+  neither a tag nor a matrix (tried), so `-noautorotate` with
+  `-map_metadata -1` keeps every turn the probe reads; a turn lost by an
+  older FFmpeg of one's own fails `check_result` ("turned 0 degrees, not
+  90"). The four colour options are
   the tags the probe read. When the stream's own colour tags disagree with
   the container's (its `colr` box), the options make FFmpeg convert the
   pixels, not only tag them. Such files are rare; this is recorded as
   known, not fixed.
+- **The tone map** (`tone_map_filter`), of a PQ or HLG source (`<T>` its
+  transfer, `<R>` `pc` when the probe says `pc`, else `tv`; only fixed
+  words reach the filter):
+  `zscale=tin=<T>:pin=bt2020:min=bt2020nc:rin=<R>:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0:peak=4.926,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,`
+  then `sidedata=mode=delete:type=` each of `MASTERING_DISPLAY_METADATA`,
+  `CONTENT_LIGHT_LEVEL`, `DOVI_RPU_BUFFER` and `DOVI_METADATA`. Linear 1.0
+  is HDR's reference white of BT.2408, 203 nits, and the peak is fixed at
+  1000 nits for PQ and HLG alike (4.926 times it; the file's mastering
+  display and light levels are not read); `mobius` keeps what is under the
+  reference nearly as it is and bends only the highlights (a flat grey at
+  reference white comes out at Y 202 of 255; `hable` gave 164 to 181).
+  Without the deletes an H.264 or HEVC result carries the mastering
+  display and light level as stream side data and on its frames, even
+  tagged BT.709. It runs in software, before any encoder: a GPU found still
+  encodes an HDR or 10-bit source (`encoder_for`), and its retry in software
+  uses the same chain. At each HDR job, right after the probe,
+  `toolbox::missing_filter` is asked; an FFmpeg without `zscale` or
+  `tonemap` fails the job before any encode, `encoder_error` "FFmpeg has no
+  zscale filter, which HDR video needs" (the tool lacks it, not the file).
+  The tests' clips: `pq()` mastered as HDR10, `hlg()`, `rotated_hlg(90)`,
+  `reference_white(hdr)` and `ten_bit()`, with the mean Y of each frame
+  read by `luma_means` (`signalstats`). FFmpeg 9.1 keeps a frame's own
+  transfer and primaries over `-color_trc` and `-color_primaries` when no
+  filter changes them, so the tests' `keeps_mastering()` relabels its
+  frames with `setparams` to make a BT.709 result that keeps the mastering
+  display. The look of a phone's own HLG or Dolby Vision clip beside the
+  phone's own SDR export is still to be judged by eye.
 - **The check of the result** (`check_result`), before anything is sent:
   an MP4 (not a MOV, told by its brand) with one video stream in the codec
-  asked for, of the target size and the source's rotation, inside the
+  asked for, in 8 bits (`yuv420p` or `yuvj420p`, else "yuv420p10le, not 8
+  bits"), for an HDR source with the transfer `bt709` ("it keeps HDR
+  (<transfer>)"), carrying no stream side data `Mastering display
+  metadata`, `Content light level metadata` or `DOVI configuration record`
+  ("it carries <type>"), of the target size and the source's rotation, inside the
   recipe's limits and no larger than the source, lasting the source's video
   stream's own duration (else the container's) within one second, or a
   tenth of it when that is less, never under a tenth of a second, and with
@@ -527,8 +625,10 @@ goes however the job ends. A job of a kind the app does not know is still
   `-preset p5 -rc vbr -cq <n> -b:v 0` with `yuv420p`, Quick Sync `-preset
   medium -global_quality <n>` with `nv12`, AMF `-quality quality -rc cqp
   -qp_i <n> -qp_p <n>`, plus `-qp_b <n>` for H.264 only (FFmpeg 9.1's
-  `hevc_amf` has no `qp_b`), with `nv12`. A full-range source (`yuvj420p`)
-  is always encoded in software, which keeps its range.
+  `hevc_amf` has no `qp_b`), with `nv12`, an HDR source after the
+  software tone map and a 10-bit one converted by FFmpeg to that format. A
+  full-range source (`yuvj420p`) is always encoded in software, which keeps
+  its range.
 - **Why a GPU encoder is not used.** For each kind tried and not taken
   because its trial failed, `find_gpu` keeps a reason (`GpuFound::skipped`):
   the trial's error output under `-v error` with FFmpeg's `[name @ address] `
@@ -688,7 +788,13 @@ goes however the job ends. A job of a kind the app does not know is still
   one's own) answers at once. "Works" means
   `ffmpeg -version`, `ffprobe -version`, `vips --version` and
   `vipsheader --version` each exit 0 and `ffmpeg -hide_banner -encoders`
-  lists `libx264` and `libx265`.
+  lists `libx264` and `libx265` (each the whole second field of a line,
+  `first_missing` in `toolbox.rs`). The filters an HDR video's tone map
+  needs, `zscale` and `tonemap` (`TONE_MAPPING`), are not part of it: a
+  folder of one's own without them passes the gate, pictures and standard
+  video still work, and `missing_filter` (`ffmpeg -hide_banner -filters`,
+  read the same way; a run that fails answers `zscale`) is asked at each
+  HDR job, which fails saying which filter is missing.
 - The gate (`App` in `src-tauri/src/app.rs`): after the update check and
   before pairing, the app looks for its tools; until they are ready the
   engine is not started (no check-in, no job), and the page shows the Tools
@@ -798,22 +904,46 @@ goes however the job ends. A job of a kind the app does not know is still
   seconds; any failure is no answer). The page shows only "Checking for
   updates…" meanwhile. A newer version shows only Update required, and the
   engine is never started, so an old version never checks in; nothing newer,
-  or no answer, starts the app. Installing is `passive` on Windows: the
+  or no answer, starts the app. That first answer is kept (`Latest` in
+  `update.rs`, whose lock is held across a look, so two callers share one).
+  When a check-in is answered `update_required` (below "The screens"), the
+  page shows Update required too, before the tools: it looks once by itself
+  (`update_check` with `again`, whose answer replaces the kept one, and
+  which `update_install` then installs). A version found shows "version
+  <n> is needed to go on." and "update and restart"; none yet, "the server
+  asks for a newer version of this app.", and after a look that found
+  nothing "no newer version of this app is out yet. check again to ask the
+  server once more." Its button, "check again" (`checkAgain` in
+  `app.svelte.ts`), looks for the update again and, when none is out,
+  checks in once more (`check_in_again`): a server that takes it (one that
+  asked by mistake, or was put right) lets the work go on and the screen
+  goes away, with no restart; refused again, the screen says "the server
+  still asks for a newer version, and none is out yet. try again later.",
+  and not answered, "the server could not be reached. try again later."
+  The engine never checks in by itself after `update_required`. Installing is `passive` on Windows: the
   installer ends the app and starts the new version. A debug build skips the
-  check (`bun run tauri dev` never asks).
+  check (`bun run tauri dev` never asks). An app below the server's minimum
+  version (`0.2.0` from sites stage 3) stops at Update required too, once
+  its check-in is answered `update_required`, and looks for the update
+  again (below "The screens" and above).
 - Work ends with the version and "check for updates": `update_check` with
   `again` true (the startup's is `false`), which looks anew and keeps its
   answer for `update_install` (`Latest` in `src-tauri/src/update.rs`, the
-  shape pull request 8 gave it). The button says "looking for updates…"
-  while it looks (at most the same 10 seconds), then "no newer version was
-  found." (also when GitHub was not reached: the check cannot tell the two
-  apart) or "version X is out." with "update and restart" (the install of
-  Update required, its busy word and failure sentence), and, while a job is
-  in hand, that the job is started again after the update. A version found
-  there never shows Update required and never stops the engine: the app
-  works on until the person installs it (or starts the app again, where the
-  startup check holds). Nothing looks by itself while the app runs; a later
-  look takes away the sentence of a failed install.
+  same kept answer the look of Update required replaces). The button says
+  "looking for updates…" while it looks (at most the same 10 seconds), then
+  "no newer version was found." (also when GitHub was not reached: the
+  check cannot tell the two apart) or "version X is out." with "update and
+  restart" (the install of Update required, its busy word and failure
+  sentence), and, while a job is in hand, that the job is started again
+  after the update. A version found there never shows Update required and
+  never stops the engine: the app works on until the person installs it (or
+  starts the app again, where the startup check holds). Nothing looks by
+  itself while the app works; a later look takes away the sentence of a
+  failed install. The two ways meet only in that kept answer and the state
+  of the page (`newer`, `lookingForUpdates` for Work's button; `required`,
+  `looking`, `lookedAgain`, `checkedAgain` for Update required, in
+  `app.svelte.ts`): a version offered on Work is required only once the
+  server answers `update_required`, which then looks again by itself.
 - `update_install` (in `lib.rs`) stops the engine before the installer is
   launched (`App::stop_for_update`): the job in hand is cancelled and the
   engine stopped as `App::quit` does it, within the same `QUIT_LIMIT`, so
@@ -821,8 +951,11 @@ goes however the job ends. A job of a kind the app does not know is still
   keep the new version's engine from emptying it). Work stays shown, the
   job ended. When the download or the install fails, the engine that ran
   starts again through the gate (`App::go_on_after_update`) and the failure
-  sentence is shown; from Update required no engine runs, and none is
-  started.
+  sentence is shown; from Update required no engine is started: at startup
+  none runs, and an engine the server answered `update_required` is left
+  as it is (its job has already ended and no tool runs; started again, it
+  would check in by itself), so `check_in_again` still reaches it
+  (`an_update_installed_from_update_required_leaves_the_engine_as_it_is`).
 - The updater checks each update against the public key in
   `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). The release
   workflow refuses to build while that value is missing or is the placeholder
@@ -960,11 +1093,21 @@ stops the server with one `SIGTERM`. It needs `../lk-services` checked out
 beside this repository (its seed `scripts/e2e-seeds/transcoder.sql` and
 `transcoder.env` hold what the server's database and stand-in bucket need),
 Go, the `lk-postgres` container, and `vips` and `ffmpeg` (with x264 and
-x265) on the path. It proves, on the real wire: pairing, an image variant, a
-video variant (a 2-second clip made 320 by 180 in H.264, probed after its
-download), an HDR clip refused as "HDR video (PQ)" and counted as not
-supported, a file failed with `fail`, and a job cancelled by a person. It
-takes about 25 seconds once the server is built. The server makes a
+x265) and libzimg on the path (the HDR clip is tone-mapped: Homebrew's
+own `ffmpeg` lacks `zscale`, see "Test"). What it covers, on the real wire:
+pairing, an image variant, a video variant of a recipe that strips (a
+2-second clip made 320 by 180 in H.264, probed after its download, with no
+`creation_time` left), an HDR clip made by the same recipe (`yuv420p`,
+`color_transfer` `bt709`), a Matroska file refused as "not an MP4 or MOV
+file (matroska,webm)" and counted as not supported, a file failed with
+`fail`, a job cancelled by a person, and, last, an engine on the same key
+that says it is `0.1.3`: its check-in is answered `update_required`, its
+status says so within 15 seconds, and the server lists the transcoder with
+`appVersion` `0.1.3` and `updateRequired` true. This version of the test
+has not been run yet: it needs the server of sites stage 3 and an FFmpeg
+with libzimg, so neither its result nor its length is known (stage 1's
+test, without the HDR encode and the old engine, took about 25 seconds).
+The server makes a
 database of its own and drops it, so the local `lk` database is never touched.
 The server's log, which holds sign-in keys, is `target/e2e/api.log`: never
 print it. Plain `cargo test` skips the test.
@@ -1019,6 +1162,19 @@ root: this repository is public and its build must never read a workspace's
   write) with `uhdrload`, ahead of `jpegload`. The app takes it as a JPEG.
   `keep=all` keeps the gain map, scaled, in a JPEG result, which `vipsheader`
   then reads as `uhdrload` too; a WebP or AVIF result does not carry it.
+- What a picture keeps follows the job's `metadata` setting (`Metadata` in
+  `api.rs`; settings without it are `KEEP`; any other value, a string or
+  not, fails the job before anything is fetched, `encoder_error` "a metadata
+  setting the app does not know (<value>)", the value quoted as the probe
+  quotes a file's text). `KEEP` writes `keep=all` and `--no-rotate`: the
+  result has every field of the source, its orientation tag and its pixels
+  as stored. `STRIP` writes `keep=icc` and no `--no-rotate`, and gives
+  `vips thumbnail` the sides as displayed: it turns the picture upright
+  before it sizes it, and the result has its colour profile and nothing
+  else (no `exif-` field, no XMP or IPTC, no orientation, and no gain map:
+  a stripped Ultra HDR JPEG reads back as `jpegload`). The tests' camera
+  file (`Pictures::from_a_camera`) has a model, an orientation, a date and
+  a GPS latitude.
 - The facts of an image are read with `vipsheader -f <field>`, one field a
   run, never from the listing of `vipsheader -a`: a metadata value (a PNG text
   chunk, say) may hold newlines and forge a `name: value` line there. Even

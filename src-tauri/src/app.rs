@@ -34,8 +34,8 @@ use engine::api::{ApiError, Credentials, pair};
 use engine::cache::Cache;
 use engine::code::{CodeError, parse_code};
 use engine::engine::{
-    Config, Connection, Engine, GpuSearch, Handle, StartError, Status, ToolsPresent, Tuning,
-    lock_data_dir, prove_writable,
+    CheckedAgain, Config, Connection, Engine, GpuSearch, Handle, StartError, Status, ToolsPresent,
+    Tuning, lock_data_dir, prove_writable,
 };
 use engine::host::Host;
 use engine::settings::{self, Limits};
@@ -387,8 +387,9 @@ enum Looked {
 struct Running {
     /// Which start this is: a status of an engine since stopped is never shown.
     run: u64,
-    /// Shared only with `clear_cache`, which holds `lifecycle` while it has a
-    /// clone, so whoever holds `lifecycle` is its only owner.
+    /// Shared only with `clear_cache` and `check_in_again`, which hold
+    /// `lifecycle` while they have a clone, so whoever holds `lifecycle` is
+    /// its only owner.
     handle: Arc<Handle>,
     forward: JoinHandle<()>,
 }
@@ -755,11 +756,19 @@ impl App {
     /// Before the installer of an update is launched: the job in hand is
     /// cancelled and the engine stopped, as `quit` does it (within the same
     /// bound), so that no tool is left running. Answers whether an engine
-    /// was running, which `go_on_after_update` starts again when the install
-    /// fails.
+    /// was stopped, which `go_on_after_update` starts again when the install
+    /// fails. An engine the server answered `update_required` is left as it
+    /// is: its job has ended and no tool runs, and one started again after a
+    /// failed install would check in by itself, which it never does after
+    /// `update_required` (`check_in_again` still reaches it).
     pub async fn stop_for_update(&self) -> bool {
         // Asked under the guard, as `quit` asks: no clone of the handle.
         match self.inner.running().as_ref() {
+            Some(running)
+                if running.handle.status().borrow().connection == Connection::UpdateRequired =>
+            {
+                return false;
+            }
             Some(running) => running.handle.ask_to_stop(),
             None => return false,
         }
@@ -845,6 +854,33 @@ impl App {
             running.handle.set_limits(limits);
         }
         Ok(())
+    }
+
+    /// After the server answered `update_required`, checks in once more:
+    /// `working` when the server took it (the work goes on and the view says
+    /// so), `update_required` when it still refuses, `unreachable` when it
+    /// cannot be reached or no engine runs, `unauthorized` when the key is
+    /// refused (the view then goes to Connect). It holds `lifecycle` while
+    /// its check-in is out, as `clear_cache` does, so no stop of the engine
+    /// (a disconnect, tools gone, a key refused) overlaps it: a stop waits for
+    /// its answer and then owns the handle alone. A quit does not wait: it
+    /// asks the loop to stop first, which ends the check-in.
+    pub async fn check_in_again(&self) -> String {
+        let _turn = self.inner.lifecycle.lock().await;
+        let handle = self.inner.running().as_ref().map(|r| r.handle.clone());
+        let checked = match handle {
+            Some(handle) => handle.check_in_again().await,
+            None => CheckedAgain::Unreachable,
+        };
+        match checked {
+            CheckedAgain::Working => "working",
+            CheckedAgain::UpdateRequired => "update_required",
+            CheckedAgain::Unreachable => "unreachable",
+            CheckedAgain::Unauthorized => "unauthorized",
+            CheckedAgain::ToolsMissing => "tools_missing",
+            CheckedAgain::ScratchMissing => "scratch_missing",
+        }
+        .to_owned()
     }
 
     /// Removes the cached originals but the job in hand's; answers the bytes freed.

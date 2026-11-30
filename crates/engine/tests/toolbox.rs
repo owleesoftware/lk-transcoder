@@ -844,6 +844,64 @@ async fn a_tool_that_does_not_work_is_not_ready() {
     );
 }
 
+/// The two lines the pinned build's `ffmpeg -hide_banner -filters` has for
+/// the filters of a tone map.
+const TONEMAP_LINE: &str =
+    " .S tonemap           V->V       Conversion to/from different dynamic ranges.\n";
+const ZSCALE_LINE: &str =
+    " .S zscale            V->V       Apply resizing, colorspace and bit depth conversion.\n";
+
+#[tokio::test]
+async fn missing_filter_reads_the_listing() {
+    let cancel = CancellationToken::new();
+    let dir = tempfile::tempdir().unwrap();
+    let with = |ffmpeg: PathBuf| Tools {
+        ffmpeg,
+        ..support::tools()
+    };
+    let both = with(support::stand_in(
+        dir.path(),
+        "both",
+        &format!("{TONEMAP_LINE}{ZSCALE_LINE}"),
+    ));
+    assert_eq!(toolbox::missing_filter(&both, &cancel).await, None);
+    let one = with(support::stand_in(dir.path(), "one", TONEMAP_LINE));
+    assert_eq!(
+        toolbox::missing_filter(&one, &cancel).await,
+        Some("zscale".to_owned())
+    );
+    let failing = dir
+        .path()
+        .join(format!("failing{}", std::env::consts::EXE_SUFFIX));
+    support::stand_in_at(
+        &failing,
+        &format!("{TONEMAP_LINE}{ZSCALE_LINE}"),
+        "it failed",
+        1,
+    );
+    assert_eq!(
+        toolbox::missing_filter(&with(failing), &cancel).await,
+        Some("zscale".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_missing_filter_does_not_close_the_gate() {
+    let cancel = CancellationToken::new();
+    let dir = tempfile::tempdir().unwrap();
+    let says = " V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC (codec h264)\n \
+                V....D libx265              libx265 H.265 / HEVC (codec hevc)\n";
+    let tools = Tools {
+        ffmpeg: support::stand_in(dir.path(), "ffmpeg", says),
+        ..support::tools()
+    };
+    assert_eq!(
+        toolbox::missing_filter(&tools, &cancel).await,
+        Some("zscale".to_owned())
+    );
+    assert_eq!(toolbox::probe(&tools, &cancel).await, Ok(()));
+}
+
 #[tokio::test]
 async fn a_folder_of_ones_own_is_used() {
     let w = world().await;

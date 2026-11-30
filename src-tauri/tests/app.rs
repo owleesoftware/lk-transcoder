@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine::api::Credentials;
-use engine::engine::GpuSearch;
+use engine::engine::{Connection, GpuSearch};
 use engine::host::Host;
 use engine::settings::Limits;
 use engine::toolbox::{self, FetchError, Missing, Own, Pin};
@@ -146,7 +146,7 @@ impl World {
             Arc::new(PlentyOfSpace),
             support::tools(),
             self.dir.path().to_owned(),
-            "0.1.0".into(),
+            "0.2.0".into(),
             GpuSearch::Found(None),
         )
     }
@@ -369,7 +369,7 @@ async fn connect_says_when_the_key_or_the_folder_fails() {
         Arc::new(PlentyOfSpace),
         support::tools(),
         file,
-        "0.1.0".into(),
+        "0.2.0".into(),
         GpuSearch::Found(None),
     );
     app.start().await;
@@ -439,6 +439,172 @@ async fn unauthorized_goes_back_to_connect() {
     assert_eq!(view.notice.as_deref(), Some("unauthorized"));
     assert!(view.status.is_none());
     assert!(w.stored().is_none(), "the key is forgotten");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_required_shows_in_the_view_and_keeps_the_key() {
+    let w = world().await;
+    w.pairs().await;
+    w.check_ins(|_| {
+        ResponseTemplate::new(426)
+            .set_body_json(json!({ "error": "update_required", "minimumVersion": "0.2.0" }))
+    })
+    .await;
+
+    let app = w.app();
+    app.start().await;
+    app.connect(&w.code()).await.unwrap();
+    let view = until(&app, "update required", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::UpdateRequired)
+    })
+    .await;
+    assert_eq!(view.screen, Screen::Work);
+    assert!(json(&view).contains(r#""connection":"update_required""#));
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let view = app.view().borrow().clone();
+    assert_eq!(view.screen, Screen::Work);
+    assert_eq!(
+        view.status.as_ref().map(|s| s.connection),
+        Some(Connection::UpdateRequired)
+    );
+    assert_eq!(w.stored().map(|c| c.key).as_deref(), Some(KEY));
+    assert_eq!(w.requests_to(CHECK_IN).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_in_asked_again_goes_back_to_work_once_the_server_takes_it() {
+    let w = world().await;
+    w.pairs().await;
+    let refuse = Arc::new(AtomicBool::new(true));
+    let said = refuse.clone();
+    w.check_ins(move |_| {
+        if said.load(Ordering::SeqCst) {
+            ResponseTemplate::new(426)
+                .set_body_json(json!({ "error": "update_required", "minimumVersion": "0.2.0" }))
+        } else {
+            answer(None)
+        }
+    })
+    .await;
+
+    let app = w.app();
+    app.start().await;
+    app.connect(&w.code()).await.unwrap();
+    until(&app, "update required", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::UpdateRequired)
+    })
+    .await;
+    // Still refused: the screen stays.
+    assert_eq!(app.check_in_again().await, "update_required");
+    assert_eq!(
+        app.view().borrow().status.as_ref().map(|s| s.connection),
+        Some(Connection::UpdateRequired)
+    );
+    assert_eq!(w.requests_to(CHECK_IN).await, 2);
+    // The server put right: taken, and the work goes on.
+    refuse.store(false, Ordering::SeqCst);
+    assert_eq!(app.check_in_again().await, "working");
+    let view = until(&app, "online", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::Online)
+    })
+    .await;
+    assert_eq!(view.screen, Screen::Work);
+    assert_eq!(w.stored().map(|c| c.key).as_deref(), Some(KEY));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_installed_from_update_required_leaves_the_engine_as_it_is() {
+    let w = world().await;
+    w.pairs().await;
+    let refuse = Arc::new(AtomicBool::new(true));
+    let said = refuse.clone();
+    w.check_ins(move |_| {
+        if said.load(Ordering::SeqCst) {
+            ResponseTemplate::new(426)
+                .set_body_json(json!({ "error": "update_required", "minimumVersion": "0.2.0" }))
+        } else {
+            answer(None)
+        }
+    })
+    .await;
+
+    let app = w.app();
+    app.start().await;
+    app.connect(&w.code()).await.unwrap();
+    until(&app, "update required", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::UpdateRequired)
+    })
+    .await;
+    // No job and no tool runs: nothing is stopped, so a failed install
+    // starts nothing that would check in by itself.
+    assert!(!app.stop_for_update().await);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(w.requests_to(CHECK_IN).await, 1);
+    assert_eq!(
+        app.view().borrow().status.as_ref().map(|s| s.connection),
+        Some(Connection::UpdateRequired)
+    );
+    // The engine is still there for the check-in asked again.
+    refuse.store(false, Ordering::SeqCst);
+    assert_eq!(app.check_in_again().await, "working");
+    app.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_during_a_check_in_asked_again_leaves_nothing_running() {
+    let w = world().await;
+    let pics = Pictures::new();
+    let job = w.long_job(&pics).await;
+    w.pairs().await;
+    // The check-in asked again is slow, and hands out a job.
+    w.check_ins(move |n| match n {
+        0 => ResponseTemplate::new(426)
+            .set_body_json(json!({ "error": "update_required", "minimumVersion": "0.2.0" })),
+        1 => answer(Some(job.clone())).set_delay(Duration::from_millis(1500)),
+        _ => answer(None),
+    })
+    .await;
+
+    let app = w.app();
+    app.start().await;
+    app.connect(&w.code()).await.unwrap();
+    until(&app, "update required", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::UpdateRequired)
+    })
+    .await;
+    let asking = tokio::spawn({
+        let app = app.clone();
+        async move { app.check_in_again().await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    app.disconnect().await;
+    assert_eq!(app.view().borrow().screen, Screen::Connect);
+    assert!(w.stored().is_none());
+    assert!(!app.busy());
+    let sources = w.requests_to("/source").await;
+    // The data folder is free: connecting again at once works.
+    assert_eq!(app.connect(&w.code()).await, Ok(()));
+    asking.await.unwrap();
+    // No job is taken after the disconnect (the new engine's check-ins hand
+    // out none).
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(w.requests_to("/source").await, sources);
+    until(&app, "online again", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::Online)
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -713,7 +879,7 @@ async fn the_view_says_why_a_gpu_is_not_used() {
         Arc::new(PlentyOfSpace),
         support::tools(),
         w.dir.path().to_owned(),
-        "0.1.0".into(),
+        "0.2.0".into(),
         GpuSearch::Answered(GpuFound {
             encoder: None,
             skipped: vec![Skipped {
@@ -1074,7 +1240,7 @@ impl World {
             Arc::new(PlentyOfSpace),
             ToolSource::Toolbox(toolbox),
             self.dir.path().to_owned(),
-            "0.1.0".into(),
+            "0.2.0".into(),
             GpuSearch::Found(None),
         )
     }
@@ -1886,7 +2052,7 @@ async fn the_app_downloads_the_pinned_tools_for_real() {
         Arc::new(SystemHost::new()),
         ToolSource::Toolbox(Arc::new(Downloads)),
         data.path().to_owned(),
-        "0.1.0".into(),
+        "0.2.0".into(),
         GpuSearch::Found(None),
     );
     app.start().await;

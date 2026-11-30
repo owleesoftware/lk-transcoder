@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::api::{ImageFormat, ImageSettings};
+use crate::api::{ImageFormat, ImageSettings, Metadata};
 use crate::error::JobError;
 use crate::settings::JobLimits;
 use crate::size::fit;
@@ -205,20 +205,30 @@ pub async fn make_image(
         )));
     }
     let source_sides = facts.displayed();
-    // As displayed; `encode` is given the sides as stored.
+    // As displayed. To keep the metadata, `encode` is given the sides as
+    // stored and the picture is not turned; to strip it, `vips thumbnail`
+    // turns the picture upright before it sizes it, so it takes them as
+    // displayed.
     let mut sides = fit(
         source_sides.0,
         source_sides.1,
         settings.max_width,
         settings.max_height,
     );
-    let stored = |(w, h): (u32, u32)| if facts.turned() { (h, w) } else { (w, h) };
+    let stored = |(w, h): (u32, u32)| {
+        if facts.turned() && settings.metadata == Metadata::Keep {
+            (h, w)
+        } else {
+            (w, h)
+        }
+    };
 
     let mut encoder = Encoder {
         tools,
         input: &input,
         next: &next,
         format: settings.format,
+        metadata: settings.metadata,
         progress,
         cancel,
         limit: limits.image_tool,
@@ -316,6 +326,7 @@ struct Encoder<'a> {
     input: &'a Path,
     next: &'a Path,
     format: ImageFormat,
+    metadata: Metadata,
     progress: &'a (dyn Fn(f32) + Sync),
     cancel: &'a CancellationToken,
     /// Of each run.
@@ -326,16 +337,22 @@ struct Encoder<'a> {
 impl Encoder<'_> {
     /// Writes `next` at this quality and size, and answers its size in bytes.
     async fn encode(&mut self, quality: u8, (width, height): (u32, u32)) -> Result<u64, JobError> {
+        // `keep=icc` keeps the colour profile and nothing else: no EXIF, XMP
+        // or IPTC, and no gain map of an Ultra HDR JPEG.
+        let keep = match self.metadata {
+            Metadata::Keep => "all",
+            Metadata::Strip => "icc",
+        };
         let options = match self.format {
             ImageFormat::Jpeg => {
-                format!("Q={quality},keep=all,optimize_coding,background=255 255 255")
+                format!("Q={quality},keep={keep},optimize_coding,background=255 255 255")
             }
-            ImageFormat::Webp => format!("Q={quality},keep=all"),
-            ImageFormat::Avif => format!("Q={quality},keep=all,compression=av1"),
+            ImageFormat::Webp => format!("Q={quality},keep={keep}"),
+            ImageFormat::Avif => format!("Q={quality},keep={keep},compression=av1"),
         };
         let mut out = vips_arg(self.next);
         out.push(format!("[{options}]"));
-        let args = [
+        let mut args = vec![
             OsString::from("thumbnail"),
             vips_arg(self.input),
             out,
@@ -344,8 +361,12 @@ impl Encoder<'_> {
             OsString::from(height.to_string()),
             OsString::from("--size"),
             OsString::from("force"),
-            OsString::from("--no-rotate"),
         ];
+        // Kept, the orientation tag stays and the pixels are left as stored;
+        // stripped, the tag goes, so the pixels are turned upright.
+        if self.metadata == Metadata::Keep {
+            args.push(OsString::from("--no-rotate"));
+        }
         let ran = run(&self.tools.vips, &args, self.cancel, self.limit).await?;
         if !ran.ok {
             let line = last_line(&ran.stderr);
@@ -392,6 +413,7 @@ mod tests {
             max_height,
             max_bytes,
             format: ImageFormat::Webp,
+            metadata: crate::api::Metadata::Keep,
         }
     }
 

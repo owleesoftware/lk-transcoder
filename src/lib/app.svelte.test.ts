@@ -35,11 +35,12 @@ const workView: View = { screen: 'work', status, version: '0.1.0', notice: null,
 function fake(
 	first: View,
 	connectAnswer: string | null = null,
-	update: () => Promise<string | null> = async () => null,
+	update: (again: boolean) => Promise<string | null> = async () => null,
 	dirsAnswer: string | null = null,
 	chosen: string | null = null,
 	fetchAnswer: string | null = null,
-	fetchEnds: Promise<void> = Promise.resolve()
+	fetchEnds: Promise<void> = Promise.resolve(),
+	checkedAgain: string[] = []
 ) {
 	const calls: string[] = [];
 	/** The `again` of each update check, in order. */
@@ -50,7 +51,7 @@ function fake(
 	const backend: Backend = {
 		updateCheck: (again) => {
 			checks.push(again);
-			return update();
+			return update(again);
 		},
 		updateInstall: async () => {
 			calls.push('updateInstall');
@@ -83,6 +84,10 @@ function fake(
 		openLightkeeper: async () => {
 			calls.push('openLightkeeper');
 			return true;
+		},
+		checkInAgain: async () => {
+			calls.push('checkInAgain');
+			return checkedAgain.shift() ?? 'unreachable';
 		},
 		clearCache: async () => {
 			calls.push('clearCache');
@@ -241,6 +246,134 @@ describe('update_gate', () => {
 		await app.installUpdate();
 		expect(f.calls).toEqual(['updateInstall', 'updateInstall']);
 		expect(app.updateMessage).toBe('');
+	});
+});
+
+/** Lets the promises that are due run. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const requiredView: View = { ...workView, status: { ...status, connection: 'update_required' } };
+
+describe('update_required', () => {
+	test('update_required from the server shows update required and looks again', async () => {
+		const asked: boolean[] = [];
+		let answer: (version: string | null) => void = () => {};
+		const f = fake(workView, null, (again) => {
+			asked.push(again);
+			return again ? new Promise((resolve) => (answer = resolve)) : Promise.resolve(null);
+		});
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(asked).toEqual([false]);
+		expect(app.page).toBe('work');
+		f.sendView(requiredView);
+		expect(app.page).toBe('update');
+		expect(app.required).toBeNull();
+		expect(asked).toEqual([false, true]);
+		expect(app.looking).toBe(true);
+		// A second such view, and a look asked while one is out, do nothing.
+		f.sendView(requiredView);
+		await app.lookForUpdate();
+		expect(asked).toEqual([false, true]);
+		answer('0.2.1');
+		await settle();
+		expect(app.looking).toBe(false);
+		expect(app.required).toBe('0.2.1');
+		expect(app.page).toBe('update');
+	});
+
+	test('a look that finds nothing leaves update required with nothing to install', async () => {
+		const answers: Array<(again: boolean) => Promise<string | null>> = [
+			async () => null,
+			(again) => (again ? Promise.reject(new Error('offline')) : Promise.resolve(null))
+		];
+		for (const update of answers) {
+			const f = fake(workView, null, update);
+			const app = new AppState(f.backend);
+			await app.init();
+			expect(app.lookedAgain).toBe(false);
+			f.sendView(requiredView);
+			await settle();
+			expect(app.page).toBe('update');
+			expect(app.required).toBeNull();
+			expect(app.lookedAgain).toBe(true);
+			expect(app.looking).toBe(false);
+		}
+	});
+
+	test('check again, when no newer version is out, checks in once more: refused again, the screen stays', async () => {
+		const asked: boolean[] = [];
+		const f = fake(workView, null, async (again) => {
+			asked.push(again);
+			return null;
+		}, null, null, null, Promise.resolve(), ['update_required', 'unreachable']);
+		const app = new AppState(f.backend);
+		await app.init();
+		f.sendView(requiredView);
+		await settle();
+		expect(app.lookedAgain).toBe(true);
+		expect(f.calls).not.toContain('checkInAgain');
+		await app.checkAgain();
+		expect(asked).toEqual([false, true, true]);
+		expect(f.calls.filter((c) => c === 'checkInAgain')).toHaveLength(1);
+		expect(app.checkedAgain).toBe('update_required');
+		expect(app.page).toBe('update');
+		await app.checkAgain();
+		expect(app.checkedAgain).toBe('unreachable');
+		expect(app.page).toBe('update');
+	});
+
+	test('check again taken by the server: the work goes on and the screen goes away', async () => {
+		const f = fake(workView, null, async () => null, null, null, null, Promise.resolve(), ['working']);
+		const app = new AppState(f.backend);
+		await app.init();
+		f.sendView(requiredView);
+		await settle();
+		await app.checkAgain();
+		expect(app.checkedAgain).toBe('working');
+		f.sendView(workView);
+		expect(app.page).toBe('work');
+		// Asked again later, the server's answer is looked at anew.
+		f.sendView(requiredView);
+		expect(app.checkedAgain).toBeNull();
+		expect(app.page).toBe('update');
+	});
+
+	test('check again that finds a newer version does not check in', async () => {
+		let n = 0;
+		const f = fake(workView, null, async () => (n++ < 2 ? null : '0.2.1'));
+		const app = new AppState(f.backend);
+		await app.init();
+		f.sendView(requiredView);
+		await settle();
+		await app.checkAgain();
+		expect(app.required).toBe('0.2.1');
+		expect(f.calls).not.toContain('checkInAgain');
+	});
+
+	test('a version offered by check for updates is required only once the server answers update_required', async () => {
+		const f = fake(workView, null, async (again) => (again ? '0.2.1' : null));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.checkForUpdates();
+		expect(app.newer).toBe('0.2.1');
+		expect(app.required).toBeNull();
+		expect(app.page).toBe('work');
+		f.sendView(requiredView);
+		await settle();
+		expect(app.required).toBe('0.2.1');
+		expect(app.page).toBe('update');
+		expect(f.checks).toEqual([false, true, true]);
+	});
+
+	test('the start looks once, not again', async () => {
+		const asked: boolean[] = [];
+		const f = fake(workView, null, async (again) => {
+			asked.push(again);
+			return null;
+		});
+		await new AppState(f.backend).init();
+		expect(asked).toEqual([false]);
 	});
 });
 

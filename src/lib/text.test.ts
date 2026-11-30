@@ -2,6 +2,19 @@ import { describe, expect, test } from 'vitest';
 import { CONNECT_WORDS, REASONS, STAGES, bytes, connectMessage, connectionText, reasonText, stageText, text } from './text';
 
 describe('text_table', () => {
+	test('the update screen says why it is shown', () => {
+		expect(text.update.server).toBe('the server asks for a newer version of this app.');
+		expect(text.update.notFound).toBe(
+			'no newer version of this app is out yet. check again to ask the server once more.'
+		);
+		expect(text.update.notYet).toBe(
+			'the server still asks for a newer version, and none is out yet. try again later.'
+		);
+		expect(text.update.away).toBe('the server could not be reached. try again later.');
+		expect(text.update.again).toBe('check again');
+		expect(text.update.looking).toBe('looking for updates…');
+	});
+
 	test('each connect word has its sentence', () => {
 		expect(CONNECT_WORDS).toEqual([
 			'empty',
