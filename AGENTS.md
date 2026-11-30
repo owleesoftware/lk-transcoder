@@ -108,7 +108,8 @@ Tests that run no encode take nothing.
   `tauri-plugin-dialog` from Rust; the page gives no path), `show_licences`,
   `open_lightkeeper`, `clear_cache`,
   `disconnect`, `quit`, `keep_working`), the update's two
-  (`update_check`, `update_install`, from `src-tauri/src/update.rs`),
+  (`update_check`, which takes `again`, and `update_install`, from
+  `src-tauri/src/update.rs`),
   seventeen in all, the events `view` and `close-asked`, and the window's close.
   Each command has its own permission (`src-tauri/build.rs`);
   `capabilities/default.json` grants those and the listening to events,
@@ -754,7 +755,18 @@ goes however the job ends. A job of a kind the app does not know is still
   seconds; any failure is no answer). The page shows only "Checking for
   updates…" meanwhile. A newer version shows only Update required, and the
   engine is never started, so an old version never checks in; nothing newer,
-  or no answer, starts the app. Installing is `passive` on Windows: the
+  or no answer, starts the app. That first answer is kept (`Latest` in
+  `update.rs`, whose lock is held across a look, so two callers share one).
+  When a check-in is answered `update_required` (below "The screens"), the
+  page shows Update required too, before the tools: it looks once by itself
+  (`update_check` with `again`, whose answer replaces the kept one, and
+  which `update_install` then installs), and then each time "look again"
+  is pressed. A version found shows "version <n> is needed to go on." and
+  "update and restart"; none yet, "the server asks for a newer version of
+  this app.", and after a look that found nothing "no newer version was
+  found. look again in a while." (`lookForUpdate`, `looking` and
+  `lookedAgain` in `app.svelte.ts`). The engine checks in no more until the
+  app starts again. Installing is `passive` on Windows: the
   installer ends the app and starts the new version. A debug build skips the
   check (`bun run tauri dev` never asks).
 - The updater checks each update against the public key in

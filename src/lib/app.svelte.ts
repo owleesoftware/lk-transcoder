@@ -5,7 +5,7 @@
 import { connectMessage, text } from './text';
 
 export type Stage = 'downloading' | 'encoding' | 'uploading';
-export type Connection = 'connecting' | 'online' | 'unreachable' | 'unauthorized';
+export type Connection = 'connecting' | 'online' | 'unreachable' | 'unauthorized' | 'update_required';
 
 export interface JobStatus {
 	id: string;
@@ -171,8 +171,11 @@ export type Page = 'checking' | 'update' | 'tools' | 'connect' | 'work';
 
 /** The back end's commands and two events. */
 export interface Backend {
-	/** The newer version this one must update to, or `null`. */
-	updateCheck(): Promise<string | null>;
+	/**
+	 * The newer version this one must update to, or `null`. The start's look
+	 * is kept; `again` looks anew (the server answered `update_required`).
+	 */
+	updateCheck(again: boolean): Promise<string | null>;
 	/** Installs it and restarts; rejects when it could not. */
 	updateInstall(): Promise<void>;
 	view(): Promise<View>;
@@ -217,6 +220,10 @@ export class AppState {
 	required = $state<string | null>(null);
 	installing = $state(false);
 	installFailed = $state(false);
+	/** A look for the update, asked after the server's `update_required`, has not answered. */
+	looking = $state(false);
+	/** Such a look has answered at least once. */
+	lookedAgain = $state(false);
 	#view = $state<View | null>(null);
 	tab = $state<Tab>('work');
 	code = $state('');
@@ -275,7 +282,7 @@ export class AppState {
 	 */
 	async init(): Promise<() => void> {
 		try {
-			this.required = await this.#backend.updateCheck();
+			this.required = await this.#backend.updateCheck(false);
 		} catch {
 			// A check that fails is no answer: the app goes on.
 			this.required = null;
@@ -299,6 +306,10 @@ export class AppState {
 	}
 
 	#show(view: View) {
+		// The server asks for a newer version: the update screen, and one look
+		// by itself, the first time the connection says so.
+		const turned =
+			view.status?.connection === 'update_required' && this.view?.status?.connection !== 'update_required';
 		if (view.screen === 'work' && this.view?.screen !== 'work') {
 			this.tab = 'work';
 			this.code = '';
@@ -307,6 +318,25 @@ export class AppState {
 		if (view.status?.forceSoftware === this.#forceSoftware) this.#forceSoftware = null;
 		if (view.status && sameLimits(allLimits(view.status.limits), this.#limits)) this.#limits = null;
 		this.view = view;
+		if (turned) void this.lookForUpdate();
+	}
+
+	/**
+	 * Looks for the update again, after the server asked for a newer version;
+	 * a version found is kept in `required`, and nothing (or a look that
+	 * fails) leaves it `null`. Nothing is done while a look is out.
+	 */
+	async lookForUpdate() {
+		if (this.looking) return;
+		this.looking = true;
+		try {
+			this.required = await this.#backend.updateCheck(true);
+		} catch {
+			this.required = null;
+		} finally {
+			this.lookedAgain = true;
+			this.looking = false;
+		}
 	}
 
 	get view(): View | null {
@@ -331,11 +361,16 @@ export class AppState {
 		this.#view = view;
 	}
 
-	/** What the window shows: the update check, then Update required, then the tools, then Connect or Work. */
+	/**
+	 * What the window shows: the update check, then Update required (a newer
+	 * version found, or the server asking for one), then the tools, then
+	 * Connect or Work.
+	 */
 	get page(): Page | null {
 		if (this.checking) return 'checking';
 		if (this.required) return 'update';
 		if (!this.view) return null;
+		if (this.view.status?.connection === 'update_required') return 'update';
 		if (this.view.tools.state !== 'ready') return 'tools';
 		if (this.view.screen === 'work') return this.view.status ? 'work' : null;
 		return 'connect';

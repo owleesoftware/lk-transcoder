@@ -28,7 +28,7 @@ const workView: View = { screen: 'work', status, version: '0.1.0', notice: null,
 function fake(
 	first: View,
 	connectAnswer: string | null = null,
-	update: () => Promise<string | null> = async () => null,
+	update: (again: boolean) => Promise<string | null> = async () => null,
 	dirsAnswer: string | null = null,
 	chosen: string | null = null,
 	fetchAnswer: string | null = null,
@@ -221,6 +221,69 @@ describe('update_gate', () => {
 		await app.installUpdate();
 		expect(f.calls).toEqual(['updateInstall', 'updateInstall']);
 		expect(app.updateMessage).toBe('');
+	});
+});
+
+/** Lets the promises that are due run. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const requiredView: View = { ...workView, status: { ...status, connection: 'update_required' } };
+
+describe('update_required', () => {
+	test('update_required from the server shows update required and looks again', async () => {
+		const asked: boolean[] = [];
+		let answer: (version: string | null) => void = () => {};
+		const f = fake(workView, null, (again) => {
+			asked.push(again);
+			return again ? new Promise((resolve) => (answer = resolve)) : Promise.resolve(null);
+		});
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(asked).toEqual([false]);
+		expect(app.page).toBe('work');
+		f.sendView(requiredView);
+		expect(app.page).toBe('update');
+		expect(app.required).toBeNull();
+		expect(asked).toEqual([false, true]);
+		expect(app.looking).toBe(true);
+		// A second such view, and a look asked while one is out, do nothing.
+		f.sendView(requiredView);
+		await app.lookForUpdate();
+		expect(asked).toEqual([false, true]);
+		answer('0.2.1');
+		await settle();
+		expect(app.looking).toBe(false);
+		expect(app.required).toBe('0.2.1');
+		expect(app.page).toBe('update');
+	});
+
+	test('a look that finds nothing leaves update required with nothing to install', async () => {
+		const answers: Array<(again: boolean) => Promise<string | null>> = [
+			async () => null,
+			(again) => (again ? Promise.reject(new Error('offline')) : Promise.resolve(null))
+		];
+		for (const update of answers) {
+			const f = fake(workView, null, update);
+			const app = new AppState(f.backend);
+			await app.init();
+			expect(app.lookedAgain).toBe(false);
+			f.sendView(requiredView);
+			await settle();
+			expect(app.page).toBe('update');
+			expect(app.required).toBeNull();
+			expect(app.lookedAgain).toBe(true);
+			expect(app.looking).toBe(false);
+		}
+	});
+
+	test('the start looks once, not again', async () => {
+		const asked: boolean[] = [];
+		const f = fake(workView, null, async (again) => {
+			asked.push(again);
+			return null;
+		});
+		await new AppState(f.backend).init();
+		expect(asked).toEqual([false]);
 	});
 });
 

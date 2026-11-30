@@ -55,7 +55,7 @@
 <main class="min-h-dvh bg-page font-sans text-ink">
 	{#if app.page === 'checking'}
 		<p class="mx-auto w-full max-w-md px-4 py-10 text-muted" role="status">{text.update.checking}</p>
-	{:else if app.page === 'update' && app.required}
+	{:else if app.page === 'update'}
 		<UpdateRequired {app} version={app.required} />
 	{:else if app.page === 'tools'}
 		<Tools {app} />
