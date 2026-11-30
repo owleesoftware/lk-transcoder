@@ -811,7 +811,12 @@ pub fn encode_args(
             encoder,
             settings.codec,
             factor,
-            &facts.pixel_format,
+            // The tone map writes standard range, whatever the source's.
+            if facts.hdr.is_some() {
+                "yuv420p"
+            } else {
+                &facts.pixel_format
+            },
             facts.dolby_vision.is_some(),
         )
         .into_iter()
@@ -1482,6 +1487,17 @@ mod tests {
             );
             let h264 = words(&dolby, Codec::H264, target, Encoder::Software);
             assert!(!h264.contains("-dolbyvision"), "{h264}");
+            // A full-range HDR source: the tone map writes standard range, so
+            // the encode is `yuv420p` too, never expanded back to `yuvj420p`.
+            let full = VideoFacts {
+                pixel_format: "yuvj420p".to_owned(),
+                range: Some("pc".to_owned()),
+                ..hdr.clone()
+            };
+            let args = words(&full, Codec::H264, target, Encoder::Software);
+            assert!(args.contains("-pix_fmt yuv420p "), "{args}");
+            assert!(args.contains("rin=pc"), "{args}");
+            assert!(args.contains("-color_range tv "), "{args}");
             for encoder in [Encoder::Nvenc, Encoder::Qsv, Encoder::Amf] {
                 let gpu = words(&dolby, Codec::Hevc, target, encoder);
                 assert!(!gpu.contains("-dolbyvision"), "{gpu}");

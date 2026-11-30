@@ -390,8 +390,9 @@ goes however the job ends. A job of a kind the app does not know is still
   it; only then, since an FFmpeg of one's own older than 7.1 has no such
   option, and an ordinary HEVC encode keeps exactly its arguments of
   before), with `-pix_fmt
-  yuvj420p` for a full-range source and `yuv420p` for every other, so a
-  10-bit source becomes 8 bits; the colour tags the source has
+  yuvj420p` for a full-range source and `yuv420p` for every other (an HDR
+  source too, even a full-range one: the tone map writes standard range),
+  so a 10-bit source becomes 8 bits; the colour tags the source has
   (`-color_range`, `-color_primaries`, `-color_trc`, `-colorspace`), or for
   an HDR source `tv` and `bt709` in all three; `-fps_mode passthrough
   -enc_time_base demux` keep every frame and its time; `-movflags
