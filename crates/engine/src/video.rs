@@ -70,7 +70,8 @@ pub struct VideoFacts {
     /// The transfer, when it is PQ or HLG: tone-mapped to BT.709.
     pub hdr: Option<Hdr>,
     /// The Dolby Vision profile, 7 or 8, when the stream has one; its own
-    /// metadata is dropped and the picture under it read as `hdr` says.
+    /// metadata is dropped, the picture under it read as `hdr` says, and a
+    /// software HEVC encode of it is given `-dolbyvision 0`.
     pub dolby_vision: Option<u8>,
     pub has_audio: bool,
     /// Seconds, more than 0: the container's, which for a MOV whose audio or
@@ -466,11 +467,19 @@ const TRIAL_FACTOR: u8 = 30;
 /// The arguments that pick the encoder and its quality, and the pixel format
 /// it is given: `factor` is the constant rate factor in software, the
 /// constant quality value on a GPU (held between 1 and 51 there). HEVC is
-/// tagged `hvc1`, as Apple's players want it, and x265 never writes Dolby
-/// Vision. `pixel_format` is the source's: the software encode keeps a full
+/// tagged `hvc1`, as Apple's players want it. For a Dolby Vision source
+/// (`dolby_vision`) x265 is told to write none of it (`-dolbyvision 0`); any
+/// other source has no such option, which an FFmpeg older than 7.1 lacks.
+/// `pixel_format` is the source's: the software encode keeps a full
 /// range (`yuvj420p`) and writes every other in 8-bit `yuv420p`; each GPU
 /// encoder is given its own 8-bit 4:2:0 format.
-fn video_args(encoder: Encoder, codec: Codec, factor: u8, pixel_format: &str) -> Vec<String> {
+fn video_args(
+    encoder: Encoder,
+    codec: Codec,
+    factor: u8,
+    pixel_format: &str,
+    dolby_vision: bool,
+) -> Vec<String> {
     let hevc = codec == Codec::Hevc;
     let family = if hevc { "hevc" } else { "h264" };
     let crf = factor.to_string();
@@ -479,7 +488,7 @@ fn video_args(encoder: Encoder, codec: Codec, factor: u8, pixel_format: &str) ->
     let software = if hevc { "libx265" } else { "libx264" };
     let (nvenc, qsv, amf) = (name("nvenc"), name("qsv"), name("amf"));
     let (words, pixels): (Vec<&str>, &str) = match encoder {
-        Encoder::Software if hevc => (
+        Encoder::Software if hevc && dolby_vision => (
             vec![
                 "-c:v",
                 software,
@@ -593,7 +602,7 @@ fn trial_args(encoder: Encoder) -> Vec<OsString> {
     .map(OsString::from)
     .to_vec();
     args.extend(
-        video_args(encoder, Codec::H264, TRIAL_FACTOR, "yuv420p")
+        video_args(encoder, Codec::H264, TRIAL_FACTOR, "yuv420p", false)
             .into_iter()
             .map(OsString::from),
     );
@@ -787,9 +796,15 @@ pub fn encode_args(
     }
     let factor = rate_factor(settings.codec, settings.quality);
     args.extend(
-        video_args(encoder, settings.codec, factor, &facts.pixel_format)
-            .into_iter()
-            .map(OsString::from),
+        video_args(
+            encoder,
+            settings.codec,
+            factor,
+            &facts.pixel_format,
+            facts.dolby_vision.is_some(),
+        )
+        .into_iter()
+        .map(OsString::from),
     );
     // A tone map's result is BT.709 in standard range, whatever the source
     // said; any other keeps the source's tags.
@@ -1441,9 +1456,25 @@ mod tests {
             }
             let hevc = words(&hdr, Codec::Hevc, target, Encoder::Software);
             assert!(
+                hevc.contains("-c:v libx265 -preset medium -crf 31 -tag:v hvc1 -pix_fmt yuv420p "),
+                "{hevc}"
+            );
+            // A Dolby Vision source: x265 is told to write none of it.
+            let dolby = VideoFacts {
+                dolby_vision: Some(8),
+                ..hdr.clone()
+            };
+            let hevc = words(&dolby, Codec::Hevc, target, Encoder::Software);
+            assert!(
                 hevc.contains("-c:v libx265 -dolbyvision 0 -preset medium -crf 31 -tag:v hvc1 -pix_fmt yuv420p "),
                 "{hevc}"
             );
+            let h264 = words(&dolby, Codec::H264, target, Encoder::Software);
+            assert!(!h264.contains("-dolbyvision"), "{h264}");
+            for encoder in [Encoder::Nvenc, Encoder::Qsv, Encoder::Amf] {
+                let gpu = words(&dolby, Codec::Hevc, target, encoder);
+                assert!(!gpu.contains("-dolbyvision"), "{gpu}");
+            }
             let h264 = words(&hdr, Codec::H264, target, Encoder::Software);
             assert!(
                 h264.contains("-c:v libx264 -preset medium -crf 27 -pix_fmt yuv420p "),

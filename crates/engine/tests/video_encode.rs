@@ -133,8 +133,10 @@ fn encode_args_table() {
         out,
     ));
     assert_eq!(after(&hevc, "-c:v"), Some("libx265"));
-    assert_eq!(after(&hevc, "libx265"), Some("-dolbyvision"));
-    assert_eq!(after(&hevc, "-dolbyvision"), Some("0"));
+    // Only a Dolby Vision source has `-dolbyvision 0`: an FFmpeg of one's
+    // own older than 7.1 has no such option.
+    assert_eq!(after(&hevc, "libx265"), Some("-preset"));
+    assert!(!hevc.iter().any(|a| a == "-dolbyvision"));
     assert_eq!(after(&hevc, "-crf"), Some("31"));
     assert_eq!(after(&hevc, "-tag:v"), Some("hvc1"));
     assert_eq!(after(&args, "-tag:v"), None);

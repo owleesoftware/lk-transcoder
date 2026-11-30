@@ -382,8 +382,11 @@ goes however the job ends. A job of a kind the app does not know is still
   `-vf` from `video_filter`: `scale=W:H:flags=lanczos` only when the size
   changes, first (on the source's picture, so the tone map runs at the
   target's size), then the tone map of an HDR source (below); software is
-  `-c:v libx264` or `libx265 -dolbyvision 0 -preset medium -crf <n>` (x265
-  never writes Dolby Vision, whatever the frames carry), with `-pix_fmt
+  `-c:v libx264` or `libx265 -preset medium -crf <n>` (for a Dolby Vision
+  source `libx265 -dolbyvision 0 -preset ...`, so that x265 writes none of
+  it; only then, since an FFmpeg of one's own older than 7.1 has no such
+  option, and an ordinary HEVC encode keeps exactly its arguments of
+  before), with `-pix_fmt
   yuvj420p` for a full-range source and `yuv420p` for every other, so a
   10-bit source becomes 8 bits; the colour tags the source has
   (`-color_range`, `-color_primaries`, `-color_trc`, `-colorspace`), or for

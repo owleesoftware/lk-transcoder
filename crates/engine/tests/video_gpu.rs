@@ -89,13 +89,7 @@ fn gpu_args_table() {
                 // FFmpeg 9.1's `hevc_amf` has no `qp_b`: no B-frames to set.
                 let (family, software_codec, tag, qp_b) = match codec {
                     Codec::H264 => ("h264", "libx264", "", format!(" -qp_b {n}")),
-                    // Software HEVC never writes Dolby Vision.
-                    Codec::Hevc => (
-                        "hevc",
-                        "libx265 -dolbyvision 0",
-                        " -tag:v hvc1",
-                        String::new(),
-                    ),
+                    Codec::Hevc => ("hevc", "libx265", " -tag:v hvc1", String::new()),
                 };
                 let software = strings(&encode_args(
                     facts,
