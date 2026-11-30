@@ -926,7 +926,7 @@ beside this repository (its seed `scripts/e2e-seeds/transcoder.sql` and
 `transcoder.env` hold what the server's database and stand-in bucket need),
 Go, the `lk-postgres` container, and `vips` and `ffmpeg` (with x264 and
 x265) and libzimg on the path (the HDR clip is tone-mapped: Homebrew's
-own `ffmpeg` lacks `zscale`, see "Test"). It proves, on the real wire:
+own `ffmpeg` lacks `zscale`, see "Test"). What it covers, on the real wire:
 pairing, an image variant, a video variant of a recipe that strips (a
 2-second clip made 320 by 180 in H.264, probed after its download, with no
 `creation_time` left), an HDR clip made by the same recipe (`yuv420p`,
@@ -935,8 +935,11 @@ file (matroska,webm)" and counted as not supported, a file failed with
 `fail`, a job cancelled by a person, and, last, an engine on the same key
 that says it is `0.1.3`: its check-in is answered `update_required`, its
 status says so within 15 seconds, and the server lists the transcoder with
-`appVersion` `0.1.3` and `updateRequired` true. It
-takes about 25 seconds once the server is built. The server makes a
+`appVersion` `0.1.3` and `updateRequired` true. This version of the test
+has not been run yet: it needs the server of sites stage 3 and an FFmpeg
+with libzimg, so neither its result nor its length is known (stage 1's
+test, without the HDR encode and the old engine, took about 25 seconds).
+The server makes a
 database of its own and drops it, so the local `lk` database is never touched.
 The server's log, which holds sign-in keys, is `target/e2e/api.log`: never
 print it. Plain `cargo test` skips the test.
