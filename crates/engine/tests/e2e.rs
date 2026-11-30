@@ -69,8 +69,8 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     let asset = server.upload(&root, "p.jpg", "image/jpeg", &photo).await;
     let recipe = server
         .recipe(json!({
-            "name": "web", "kind": "IMAGE", "private": false,
-            "locationId": location, "suffix": "-web",
+            "name": "WEB", "kind": "IMAGE", "private": false,
+            "locationId": location,
             "settings": { "maxWidth": 800, "maxHeight": 800, "maxBytes": 200_000, "format": "WEBP" },
         }))
         .await;
@@ -109,7 +109,7 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
             .variants(&asset)
             .await
             .into_iter()
-            .find(|v| v["name"] == "p-web.webp");
+            .find(|v| v["name"] == "p__WEB.webp");
         if let Some(found) = found {
             break found;
         }
@@ -174,8 +174,8 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         .await;
     let hd = server
         .recipe(json!({
-            "name": "hd", "kind": "VIDEO", "private": false,
-            "locationId": location, "suffix": "-hd",
+            "name": "HD", "kind": "VIDEO", "private": false,
+            "locationId": location,
             "settings": { "maxWidth": 320, "maxHeight": 320, "codec": "H264", "quality": 60 },
         }))
         .await;
@@ -188,7 +188,7 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
             .variants(&clip)
             .await
             .into_iter()
-            .find(|v| v["name"] == "clip-hd.mp4");
+            .find(|v| v["name"] == "clip__HD.mp4");
         let refused = server
             .jobs(&transcoder, "FAILED")
             .await
@@ -268,8 +268,8 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         .await;
     let slow = server
         .recipe(json!({
-            "name": "slow", "kind": "IMAGE", "private": false,
-            "locationId": location, "suffix": "-slow",
+            "name": "SLOW", "kind": "IMAGE", "private": false,
+            "locationId": location,
             "settings": { "maxWidth": 6000, "maxHeight": 4000, "maxBytes": 10_000, "format": "AVIF" },
         }))
         .await;
