@@ -154,7 +154,7 @@ fn unreadable() -> JobError {
 
 /// The file's own text as a refusal quotes it: only `[A-Za-z0-9_,.-]`, at
 /// most 40 characters of it.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let plain: String = text
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ',' | '.' | '-'))

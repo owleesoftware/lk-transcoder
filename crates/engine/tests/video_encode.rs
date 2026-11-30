@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use clips::{
     CREATED, Clips, MAKE, display_matrix, duration, is_mirror, probe, run_ffprobe, streams,
 };
-use engine::api::{Codec, VideoSettings};
+use engine::api::{Codec, Metadata, VideoSettings};
 use engine::error::JobError;
 use engine::image::Made;
 use engine::settings::JobLimits;
@@ -26,6 +26,7 @@ fn settings(max_width: u32, max_height: u32, codec: Codec) -> VideoSettings {
         max_height,
         codec,
         quality: 60,
+        metadata: Metadata::Keep,
     }
 }
 

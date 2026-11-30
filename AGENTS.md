@@ -872,6 +872,19 @@ root: this repository is public and its build must never read a workspace's
   write) with `uhdrload`, ahead of `jpegload`. The app takes it as a JPEG.
   `keep=all` keeps the gain map, scaled, in a JPEG result, which `vipsheader`
   then reads as `uhdrload` too; a WebP or AVIF result does not carry it.
+- What a picture keeps follows the job's `metadata` setting (`Metadata` in
+  `api.rs`; settings without it are `KEEP`; any other value, a string or
+  not, fails the job before anything is fetched, `encoder_error` "a metadata
+  setting the app does not know (<value>)", the value quoted as the probe
+  quotes a file's text). `KEEP` writes `keep=all` and `--no-rotate`: the
+  result has every field of the source, its orientation tag and its pixels
+  as stored. `STRIP` writes `keep=icc` and no `--no-rotate`, and gives
+  `vips thumbnail` the sides as displayed: it turns the picture upright
+  before it sizes it, and the result has its colour profile and nothing
+  else (no `exif-` field, no XMP or IPTC, no orientation, and no gain map:
+  a stripped Ultra HDR JPEG reads back as `jpegload`). The tests' camera
+  file (`Pictures::from_a_camera`) has a model, an orientation, a date and
+  a GPS latitude.
 - The facts of an image are read with `vipsheader -f <field>`, one field a
   run, never from the listing of `vipsheader -a`: a metadata value (a PNG text
   chunk, say) may hold newlines and forge a `name: value` line there. Even

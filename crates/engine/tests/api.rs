@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use engine::api::{
-    ApiError, CheckIn, Client, Credentials, JobInHand, Kind, Output, PairedTranscoder, Reason,
-    SentPart, pair,
+    ApiError, CheckIn, Client, Credentials, ImageSettings, JobInHand, Kind, Metadata, Output,
+    PairedTranscoder, Reason, SentPart, VideoSettings, pair,
 };
 use engine::code::{CodeError, PairingCode, parse_code};
 use serde_json::json;
@@ -599,4 +599,30 @@ async fn an_answer_that_cannot_be_read_is_unreadable() {
     }
     let code = ok(&format!("{}#{TOKEN}", server.uri()));
     assert!(matches!(pair(&code).await, Err(ApiError::Unreadable)));
+}
+
+#[test]
+fn metadata_is_keep_unless_it_says_strip() {
+    let image = |extra: serde_json::Value| {
+        let mut v =
+            json!({"maxWidth": 2000, "maxHeight": 2000, "maxBytes": 800000, "format": "WEBP"});
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value::<ImageSettings>(v)
+    };
+    assert_eq!(image(json!({})).unwrap().metadata, Metadata::Keep);
+    assert_eq!(
+        image(json!({"metadata": "KEEP"})).unwrap().metadata,
+        Metadata::Keep
+    );
+    assert_eq!(
+        image(json!({"metadata": "STRIP"})).unwrap().metadata,
+        Metadata::Strip
+    );
+    let video: VideoSettings = serde_json::from_value(
+        json!({"maxWidth": 1920, "maxHeight": 1080, "codec": "H264", "quality": 60, "metadata": "STRIP"}),
+    )
+    .unwrap();
+    assert_eq!(video.metadata, Metadata::Strip);
 }

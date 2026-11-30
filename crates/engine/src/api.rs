@@ -87,6 +87,18 @@ pub enum ImageFormat {
     Avif,
 }
 
+/// What a variant keeps of the source's metadata. `Keep` keeps everything;
+/// `Strip` keeps a picture's colour profile only, written upright, and a
+/// video's rotation only. Settings without it are `Keep`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Metadata {
+    #[default]
+    #[serde(rename = "KEEP")]
+    Keep,
+    #[serde(rename = "STRIP")]
+    Strip,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageSettings {
@@ -94,6 +106,8 @@ pub struct ImageSettings {
     pub max_height: u32,
     pub max_bytes: u64,
     pub format: ImageFormat,
+    #[serde(default)]
+    pub metadata: Metadata,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +126,8 @@ pub struct VideoSettings {
     pub max_height: u32,
     pub codec: Codec,
     pub quality: u8,
+    #[serde(default)]
+    pub metadata: Metadata,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

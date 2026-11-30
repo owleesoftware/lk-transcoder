@@ -4,7 +4,7 @@ mod clips;
 use std::path::Path;
 
 use clips::Clips;
-use engine::api::{Codec, VideoSettings};
+use engine::api::{Codec, Metadata, VideoSettings};
 use engine::error::JobError;
 use engine::video::{VideoFacts, probe, read_probe};
 use tokio_util::sync::CancellationToken;
@@ -314,6 +314,7 @@ fn video_settings_read_the_servers_shape() {
             max_height: 1080,
             codec: Codec::Hevc,
             quality: 60,
+            metadata: Metadata::Keep,
         }
     );
     let h264: VideoSettings = serde_json::from_value(serde_json::json!({

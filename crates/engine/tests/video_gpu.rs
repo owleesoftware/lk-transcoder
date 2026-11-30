@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use clips::{Clips, probe, streams};
-use engine::api::{Codec, VideoSettings};
+use engine::api::{Codec, Metadata, VideoSettings};
 use engine::error::JobError;
 use engine::image::Made;
 use engine::settings::{self, JobLimits, Limits, Settings};
@@ -35,6 +35,7 @@ fn settings(codec: Codec, quality: u8) -> VideoSettings {
         max_height: 1080,
         codec,
         quality,
+        metadata: Metadata::Keep,
     }
 }
 

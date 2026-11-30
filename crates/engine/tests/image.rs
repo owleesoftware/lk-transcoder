@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use engine::api::{ImageFormat, ImageSettings};
+use engine::api::{ImageFormat, ImageSettings, Metadata};
 use engine::error::JobError;
 use engine::image::{Made, make_image, read_facts};
 use engine::settings::JobLimits;
@@ -22,6 +22,7 @@ fn settings(max_width: u32, max_height: u32, max_bytes: u64, format: ImageFormat
         max_height,
         max_bytes,
         format,
+        metadata: Metadata::Keep,
     }
 }
 
@@ -223,7 +224,7 @@ async fn image_that_cannot_fit() {
 async fn image_keeps_what_it_had() {
     let _encodes = support::heavy().await;
     let pics = Pictures::new();
-    let source = pics.with_orientation(&pics.with_p3(&pics.photo(4000, 3000)), 6);
+    let source = pics.from_a_camera(&pics.with_p3(&pics.photo(4000, 3000)), 6);
     let before = header(&source);
     assert_eq!(
         (before["width"].as_str(), before["height"].as_str()),
@@ -231,6 +232,8 @@ async fn image_keeps_what_it_had() {
     );
     assert_eq!(before["orientation"], "6");
     assert!(before["exif-ifd0-Model"].starts_with(CAMERA));
+    assert!(before["exif-ifd0-DateTime"].starts_with("2024:05:06 07:08:09"));
+    assert!(before.contains_key("exif-ifd3-GPSLatitude"));
     let description = profile_description(&source);
     assert!(
         description.contains("P3"),
@@ -255,7 +258,78 @@ async fn image_keeps_what_it_had() {
     assert_eq!(after["orientation"], "6");
     assert_eq!((made.width, made.height), (750, 1000), "as displayed");
     assert_eq!(after["exif-ifd0-Model"], before["exif-ifd0-Model"]);
+    assert_eq!(after["exif-ifd0-DateTime"], before["exif-ifd0-DateTime"]);
+    assert_eq!(
+        after["exif-ifd3-GPSLatitude"],
+        before["exif-ifd3-GPSLatitude"]
+    );
     assert_eq!(profile_description(&made.path), description);
+}
+
+#[tokio::test]
+async fn image_strips_what_it_had() {
+    let _encodes = support::heavy().await;
+    let pics = Pictures::new();
+    let source = pics.from_a_camera(&pics.with_p3(&pics.ramp(4000, 3000)), 6);
+    let before = header(&source);
+    assert_eq!(before["orientation"], "6");
+    assert!(before.contains_key("exif-ifd3-GPSLatitude"));
+    for format in FORMATS {
+        let work = pics.subdir(&format!("work-{format:?}"));
+        let stripped = ImageSettings {
+            metadata: Metadata::Strip,
+            ..settings(1000, 1000, 5_000_000, format)
+        };
+        let (made, _) = make(&source, &stripped, &work).await.made();
+        check_made(&made, format, &work);
+        let after = header(&made.path);
+        let kept: Vec<&String> = after
+            .keys()
+            .filter(|k| k.starts_with("exif-") || *k == "xmp-data" || *k == "iptc-data")
+            .collect();
+        assert!(kept.is_empty(), "{format:?} keeps {kept:?}");
+        let description = profile_description(&made.path);
+        assert!(description.contains("P3"), "{format:?}: {description}");
+        let facts = read_facts(
+            &support::tools(),
+            &made.path,
+            &CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(facts.orientation, 1, "{format:?}");
+        assert_eq!(
+            (after["width"].as_str(), after["height"].as_str()),
+            ("750", "1000"),
+            "{format:?} is stored upright"
+        );
+        assert_eq!((made.width, made.height), (750, 1000));
+        // Upright: the stored left column, dark, is now the top.
+        let top = pixel(&made.path, 375, 2);
+        let bottom = pixel(&made.path, 375, 997);
+        assert!(top.iter().all(|v| *v < 60.0), "{format:?} top {top:?}");
+        assert!(
+            bottom.iter().all(|v| *v > 190.0),
+            "{format:?} bottom {bottom:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_stripped_ultra_hdr_loses_its_gain_map() {
+    let _encodes = support::heavy().await;
+    let pics = Pictures::new();
+    let source = pics.ultra_hdr(64, 48);
+    for (metadata, loader) in [(Metadata::Strip, "jpegload"), (Metadata::Keep, "uhdrload")] {
+        let work = pics.subdir(&format!("work-{metadata:?}"));
+        let asked = ImageSettings {
+            metadata,
+            ..settings(32, 32, 5_000_000, ImageFormat::Jpeg)
+        };
+        let (made, _) = make(&source, &asked, &work).await.made();
+        assert_eq!(header(&made.path)["vips-loader"], loader, "{metadata:?}");
+    }
 }
 
 #[tokio::test]

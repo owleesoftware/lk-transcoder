@@ -413,7 +413,23 @@ enum Recipe {
 }
 
 /// The job's settings as `T`; settings that do not decode are an `Encoder` error.
+/// A `metadata` that is there and is neither `KEEP` nor `STRIP` fails the
+/// job naming it, before the rest is read.
 fn settings_of<T: serde::de::DeserializeOwned>(job: &Job) -> Result<T, JobError> {
+    match job.settings.get("metadata") {
+        None => {}
+        Some(serde_json::Value::String(text)) if text == "KEEP" || text == "STRIP" => {}
+        Some(value) => {
+            let text = match value {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            return Err(JobError::Encoder(format!(
+                "a metadata setting the app does not know ({})",
+                crate::video::quoted(&text)
+            )));
+        }
+    }
     serde_json::from_value(job.settings.clone())
         .map_err(|_| JobError::Encoder(UNREADABLE_SETTINGS.into()))
 }

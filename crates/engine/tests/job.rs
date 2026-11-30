@@ -624,6 +624,42 @@ async fn job_failures_are_reported() {
     assert!(w.requests("POST", &route("fail")).await.is_empty());
 }
 
+#[tokio::test]
+async fn an_unknown_metadata_setting_fails_the_job() {
+    for (value, detail) in [
+        (
+            json!("DROP"),
+            "a metadata setting the app does not know (DROP)",
+        ),
+        (json!(3), "a metadata setting the app does not know (3)"),
+        (
+            json!("a b\n<c>"),
+            "a metadata setting the app does not know (abc)",
+        ),
+    ] {
+        let w = world().await;
+        w.answer("fail", 204, json!({})).await;
+        let mut settings = webp(100_000);
+        settings["metadata"] = value;
+        let the_job = job(Kind::Image, 10, settings);
+        assert_eq!(
+            w.run(&the_job).await,
+            Outcome::Failed {
+                reason: "encoder_error".into(),
+                detail: detail.into(),
+                reported: true,
+            }
+        );
+        let fails = w.requests("POST", &route("fail")).await;
+        assert_eq!(
+            body_of(&fails[0]),
+            json!({ "reason": "encoder_error", "detail": detail })
+        );
+        assert!(w.requests("POST", &route("source")).await.is_empty());
+        assert!(w.requests("GET", "/bucket/original").await.is_empty());
+    }
+}
+
 /// Fails each of the routes a few times with no answer (a 503, a timeout's 408, a 429).
 async fn away(w: &World, action: &str, statuses: &[u16]) {
     for status in statuses {
