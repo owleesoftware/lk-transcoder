@@ -414,7 +414,9 @@ enum Recipe {
 
 /// The job's settings as `T`; settings that do not decode are an `Encoder` error.
 /// A `metadata` that is there and is neither `KEEP` nor `STRIP` fails the
-/// job naming it, before the rest is read.
+/// job naming it, before the rest is read. Only settings without the field
+/// are `KEEP`: `null` is a value the server never sends, and fails as any
+/// other.
 fn settings_of<T: serde::de::DeserializeOwned>(job: &Job) -> Result<T, JobError> {
     match job.settings.get("metadata") {
         None => {}

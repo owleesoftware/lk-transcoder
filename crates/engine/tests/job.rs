@@ -633,6 +633,12 @@ async fn an_unknown_metadata_setting_fails_the_job() {
             "a metadata setting the app does not know (DROP)",
         ),
         (json!(3), "a metadata setting the app does not know (3)"),
+        // Settings without the field are `KEEP`; `null` is a value, which
+        // the server never sends.
+        (
+            serde_json::Value::Null,
+            "a metadata setting the app does not know (null)",
+        ),
         (
             json!("a b\n<c>"),
             "a metadata setting the app does not know (abc)",
