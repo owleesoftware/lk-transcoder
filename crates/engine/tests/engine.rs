@@ -1118,6 +1118,45 @@ async fn one_engine_at_a_time_on_a_scratch_folder() {
     .await;
 }
 
+/// The look at the scratch folder before each check-in only looks: an idle
+/// engine writes nothing there (an external disk may spin down, and a full
+/// one is no reason to stop).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_look_before_a_check_in_writes_nothing() {
+    let w = world().await;
+    w.check_ins(|_, _| answer(None, false)).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    let h = Engine::start_with(scratch_config(&w, &root), w.host.clone(), no_gpu())
+        .expect("the engine starts");
+    until(&h, Duration::from_secs(5), "the first check-in", |s| {
+        s.name.is_some()
+    })
+    .await;
+    let touched = || {
+        std::fs::metadata(root.join("work"))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let before = touched();
+    let asked = w.check_in_bodies().await.len();
+    // Ten times the check-ins' interval.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        w.check_in_bodies().await.len() > asked + 3,
+        "check-ins go on"
+    );
+    assert_eq!(touched(), before, "something was written in work");
+    assert!(
+        std::fs::read_dir(root.join("work"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    h.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scratch_folder_that_goes_away_stops_the_asking() {
     let w = world().await;

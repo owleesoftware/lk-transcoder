@@ -314,15 +314,19 @@ Tests that run no encode take nothing.
   root's drive (`null` when the system cannot be asked), beside `cacheBytes`.
 - Before an engine starts with `scratchDir` set, the app makes the scratch
   root and proves it can write there (`prove_writable` in `engine.rs`: a
-  small file made and removed; when it fails, the folders it made itself are
-  removed again, only those and only when empty). The engine then takes the
+  small file made and removed; the folders on the way are made one
+  `create_dir` at a time and recorded, and when the proof fails only those
+  are removed again, deepest first and only when empty: a link or a
+  junction already there, its target unplugged, is never removed). The engine then takes the
   root's lock, makes `originals/`, empties `work/` and writes there; what
   fails in a scratch root other than the data folder is
   `StartError::ScratchUnusable` (or `ScratchInUse`), never the data
   folder's error. When any of it fails, no engine starts, the key is kept,
   and the view says `scratch.unusable`: the page shows the scratch screen in place of Work
   (after the tools gate, never over Connect or Update required), "the folder
-  <path> cannot be made or written to…", with "try again" (`retry_scratch`,
+  <path> cannot be used: it cannot be made or written to, or another copy of
+  the app is using it. if its drive is unplugged, plug it back in and try
+  again, or choose another folder.", with "try again" (`retry_scratch`,
   the error `unusable` while it still fails), "choose another folder" and
   "use the app's own folder" (`set_scratch_dir`). The app never falls back
   to the data folder by itself: a silent fallback would fill the drive the
@@ -333,8 +337,10 @@ Tests that run no encode take nothing.
   `retry_scratch` answers `unusable` only then.
 - A scratch drive that goes away while the engine runs: before each
   check-in with no job in hand, the engine looks that the root still holds
-  `originals/` and `work/` and that `work/` can be written to (as it asks
-  for the tools); when not, it sends no check-in, so it takes no job and
+  `originals/` and `work/` as folders (a look only: nothing is written, so
+  an idle external disk may spin down, and a full drive is no reason to
+  stop: a job then fails for space, as before), as it asks for the tools;
+  when not, it sends no check-in, so it takes no job and
   fails none, and the status says `scratchMissing`. The app then stops the
   engine (`stop_if_idle`, as for tools that vanish) and the gate's usual
   path shows the scratch screen; "try again" brings it back once the drive

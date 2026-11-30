@@ -58,7 +58,7 @@ describe('scratch_screen', () => {
 		const body = page(onScratch().app);
 		expect(body).toMatch(/<h1[^>]*>the scratch folder cannot be used<\/h1>/);
 		expect(body).toContain(
-			`the folder ${DIR} cannot be made or written to. plug its drive back in and try again, or choose another folder.`
+			`the folder ${DIR} cannot be used: it cannot be made or written to, or another copy of the app is using it. if its drive is unplugged, plug it back in and try again, or choose another folder.`
 		);
 		const names = [...body.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((b) => b[1].trim());
 		expect(names).toEqual(BUTTONS);

@@ -128,7 +128,7 @@ export const text = {
 	scratch: {
 		heading: 'the scratch folder cannot be used',
 		body: (dir: string) =>
-			`the folder ${dir} cannot be made or written to. plug its drive back in and try again, or choose another folder.`,
+			`the folder ${dir} cannot be used: it cannot be made or written to, or another copy of the app is using it. if its drive is unplugged, plug it back in and try again, or choose another folder.`,
 		tryAgain: 'try again',
 		chooseAnother: 'choose another folder',
 		/** What a change or a try of the scratch folder answered; anything else is `settings.softwareFailed`. */

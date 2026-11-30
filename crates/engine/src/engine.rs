@@ -144,9 +144,9 @@ pub struct Status {
     /// The tools were not all there before the last check-in due, which was
     /// not made: no work is asked for until they are back.
     pub tools_missing: bool,
-    /// The scratch root (other than the data folder) could not be used
-    /// before the last check-in due with no job in hand, which was not made:
-    /// no job is taken until it is back.
+    /// The scratch root (other than the data folder) did not hold its
+    /// `originals/` and `work/` folders before the last check-in due with no
+    /// job in hand, which was not made: no job is taken until they are back.
     pub scratch_missing: bool,
 }
 
@@ -356,39 +356,78 @@ const WRITE_PROOF: &str = ".write-proof";
 /// making and removing a small file. When that fails, the folders it made
 /// itself are removed again (only those, and only when empty).
 pub fn prove_writable(root: &Path) -> std::io::Result<()> {
-    prove_with(root, |file| std::fs::write(file, b"lightkeeper transcoder"))
+    prove_with(
+        root,
+        |file| std::fs::write(file, b"lightkeeper transcoder"),
+        |dir| {
+            let _ = std::fs::remove_dir(dir);
+        },
+    )
 }
 
-fn prove_with(root: &Path, write: impl Fn(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
-    // The folders not there yet, the deepest first.
-    let made: Vec<PathBuf> = root
-        .ancestors()
-        .take_while(|dir| !dir.as_os_str().is_empty() && !dir.exists())
-        .map(Path::to_owned)
-        .collect();
+/// `prove_writable`, with the write of the proof and the removal of a
+/// folder given (tests refuse the one and record the other).
+fn prove_with(
+    root: &Path,
+    write: impl Fn(&Path) -> std::io::Result<()>,
+    remove: impl Fn(&Path),
+) -> std::io::Result<()> {
+    // Only the folders this very call creates, as it creates them: a link
+    // or a junction already there (its target unplugged, say) is never one.
+    let mut made = Vec::new();
     let proved = (|| {
-        std::fs::create_dir_all(root)?;
+        make_dirs(root, &mut made)?;
         let proof = root.join(WRITE_PROOF);
         write(&proof)?;
         std::fs::remove_file(&proof)
     })();
     if proved.is_err() {
-        for dir in &made {
-            let _ = std::fs::remove_dir(dir);
+        // The deepest first.
+        for dir in made.iter().rev() {
+            remove(dir);
         }
     }
     proved
 }
 
-/// Whether the scratch root still holds `originals/` and `work/` and `work/`
-/// can be written to: asked at the start and before each check-in with no
-/// job in hand, so a drive that went away is noticed before a job is taken.
-fn scratch_usable(root: &Path) -> std::io::Result<()> {
+/// Makes `dir` and the folders that lead to it, one `create_dir` at a time,
+/// and records each it made, the outermost first.
+fn make_dirs(dir: &Path, made: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = dir.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        make_dirs(parent, made)?;
+    }
+    match std::fs::create_dir(dir) {
+        Ok(()) => {
+            made.push(dir.to_owned());
+            Ok(())
+        }
+        // Made meanwhile by another: not this call's.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the scratch root still holds `originals/` and `work/`, as
+/// folders: a look only, nothing written, asked before each check-in with
+/// no job in hand, so that a drive that went away is noticed before a job
+/// is taken (a full drive is not: a job fails for space, as before).
+fn scratch_there(root: &Path) -> std::io::Result<()> {
     for dir in ["originals", "work"] {
         if !std::fs::metadata(root.join(dir))?.is_dir() {
             return Err(std::io::Error::other(format!("{dir} is not a folder")));
         }
     }
+    Ok(())
+}
+
+/// `scratch_there`, and `work/` can be written to: asked at the start.
+fn scratch_usable(root: &Path) -> std::io::Result<()> {
+    scratch_there(root)?;
     let proof = root.join("work").join(WRITE_PROOF);
     std::fs::write(&proof, b"lightkeeper transcoder")?;
     std::fs::remove_file(&proof)
@@ -871,7 +910,7 @@ impl Loop {
                         || self
                             .scratch_watched
                             .as_deref()
-                            .is_none_or(|root| scratch_usable(root).is_ok());
+                            .is_none_or(|root| scratch_there(root).is_ok());
                     self.publish(|s| {
                         s.tools_missing = !tools;
                         s.scratch_missing = !scratch;
@@ -1152,18 +1191,56 @@ mod tests {
         std::fs::write(theirs.join("mine.txt"), b"mine").unwrap();
         let root = theirs.join("a").join("b").join("lightkeeper-transcoder");
         let refused = |_: &Path| Err(std::io::Error::other("read-only"));
-        assert!(prove_with(&root, refused).is_err());
+        let remove = |dir: &Path| {
+            let _ = std::fs::remove_dir(dir);
+        };
+        assert!(prove_with(&root, refused, remove).is_err());
         assert!(!theirs.join("a").exists(), "a folder it made is left");
         assert_eq!(std::fs::read(theirs.join("mine.txt")).unwrap(), b"mine");
         // A folder there before that is empty stays too.
         let empty = dir.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
-        assert!(prove_with(&empty.join("x"), refused).is_err());
+        assert!(prove_with(&empty.join("x"), refused, remove).is_err());
         assert!(empty.is_dir());
         assert!(!empty.join("x").exists());
         // One that passes leaves the folders and no proof.
         assert!(prove_writable(&root).is_ok());
         assert!(root.is_dir());
         assert!(!root.join(WRITE_PROOF).exists());
+    }
+
+    /// A link to a folder whose target is not there (a junction to a drive
+    /// that is unplugged) was not made by the proof: it stays.
+    #[test]
+    fn a_failed_proof_leaves_a_dangling_link_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("scratch");
+        let target = dir.path().join("unplugged");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        #[cfg(windows)]
+        if let Err(e) = std::os::windows::fs::symlink_dir(&target, &link) {
+            // Making a directory link needs a privilege (or Developer Mode)
+            // the machine may not grant; only then is this case not tried.
+            eprintln!("a directory link cannot be made here ({e}): the case is not tried");
+            return;
+        }
+        let root = link.join("lightkeeper-transcoder");
+        // The removals asked for, whatever the system makes of them (a Mac
+        // refuses to remove a link as a folder; Windows removes a junction).
+        let asked = std::sync::Mutex::new(Vec::new());
+        let failed = prove_with(
+            &root,
+            |file| std::fs::write(file, b"lightkeeper transcoder"),
+            |dir| asked.lock().unwrap().push(dir.to_owned()),
+        );
+        assert!(failed.is_err(), "the target is not there");
+        assert_eq!(*asked.lock().unwrap(), Vec::<PathBuf>::new());
+        assert!(prove_writable(&root).is_err());
+        assert!(
+            std::fs::symlink_metadata(&link).is_ok(),
+            "the link was removed"
+        );
+        assert!(!target.exists());
     }
 }

@@ -700,12 +700,17 @@ impl App {
     }
 
     /// Keeps the scratch folder in `settings.json` (empty or `None` is the
-    /// app's own data folder), then starts the engine there. The error is a
-    /// word, and with it nothing changed: `folder` (not a whole path), `job`
-    /// (a job is in hand), `unusable` (the app's folder in it cannot be made
-    /// or written to) or `settings` (it was not saved). Once saved, the old
-    /// place's originals and work folder are removed (a cache: nothing is
-    /// copied across), and the app's folder there too when it is left empty.
+    /// app's own data folder) and starts the engine there through the gate.
+    /// The error is a word, and with it nothing changed: `folder` (not a
+    /// whole path), `job` (a job is in hand, or the check-in out brought
+    /// one), `unusable` (the app's folder in it cannot be made or written
+    /// to, or the engine refused it: a file in its way, another copy of the
+    /// app using it; the setting is then put back and the engine started
+    /// again where it was) or `settings` (it was not saved). Only once the
+    /// engine works in the new place are the old place's originals and work
+    /// folder removed (a cache: nothing is copied across), and the app's
+    /// folder there too when it is left empty; the same place under another
+    /// spelling is not cleared.
     pub async fn set_scratch_dir(&self, dir: Option<String>) -> Result<(), String> {
         let chosen = folder(dir)?;
         if settings::load(&self.inner.data_dir).scratch_dir == chosen && self.inner.is_running() {
@@ -753,24 +758,29 @@ impl App {
     /// was running, which `go_on_after_update` starts again when the install
     /// fails.
     pub async fn stop_for_update(&self) -> bool {
-        let Some(handle) = self.inner.running().as_ref().map(|r| r.handle.clone()) else {
-            return false;
-        };
-        handle.ask_to_stop();
-        let last = handle.status();
-        drop(handle);
+        // Asked under the guard, as `quit` asks: no clone of the handle.
+        match self.inner.running().as_ref() {
+            Some(running) => running.handle.ask_to_stop(),
+            None => return false,
+        }
         let ordinary = async {
             let _turn = self.inner.lifecycle.lock().await;
+            let last = self.inner.running().as_ref().map(|r| r.handle.status());
             self.inner.stop_engine().await;
+            // Work stays shown while the update downloads, with the job
+            // ended: the stopped engine's last status, published under the
+            // guard, as every view of the engine is.
+            if let Some(last) = last {
+                let last = last.borrow().clone();
+                let _running = self.inner.running();
+                self.inner.publish(|view| {
+                    if view.status.is_some() {
+                        view.status = Some(last);
+                    }
+                });
+            }
         };
         let _ = tokio::time::timeout(QUIT_LIMIT, ordinary).await;
-        // Work stays shown while the update downloads, with the job ended.
-        let last = last.borrow().clone();
-        self.inner.publish(|view| {
-            if view.status.is_some() {
-                view.status = Some(last);
-            }
-        });
         true
     }
 
