@@ -25,8 +25,8 @@ use std::time::Duration;
 use engine::api::{ApiError, Credentials, pair};
 use engine::code::{CodeError, parse_code};
 use engine::engine::{
-    Config, Connection, Engine, GpuSearch, Handle, StartError, Status, ToolsPresent, Tuning,
-    lock_data_dir,
+    CheckedAgain, Config, Connection, Engine, GpuSearch, Handle, StartError, Status, ToolsPresent,
+    Tuning, lock_data_dir,
 };
 use engine::host::Host;
 use engine::settings::{self, Limits};
@@ -656,6 +656,26 @@ impl App {
             running.handle.set_limits(limits);
         }
         Ok(())
+    }
+
+    /// After the server answered `update_required`, checks in once more:
+    /// `working` when the server took it (the work goes on and the view says
+    /// so), `update_required` when it still refuses, `unreachable` when it
+    /// cannot be reached or no engine runs, `unauthorized` when the key is
+    /// refused (the view then goes to Connect).
+    pub async fn check_in_again(&self) -> String {
+        let handle = self.inner.running().as_ref().map(|r| r.handle.clone());
+        let checked = match handle {
+            Some(handle) => handle.check_in_again().await,
+            None => CheckedAgain::Unreachable,
+        };
+        match checked {
+            CheckedAgain::Working => "working",
+            CheckedAgain::UpdateRequired => "update_required",
+            CheckedAgain::Unreachable => "unreachable",
+            CheckedAgain::Unauthorized => "unauthorized",
+        }
+        .to_owned()
     }
 
     /// Removes the cached originals but the job in hand's; answers the bytes freed.

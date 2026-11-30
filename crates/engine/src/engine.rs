@@ -414,6 +414,22 @@ enum Command {
     /// when a job is in hand (or a check-in out brought one), and the loop
     /// goes on.
     StopIfIdle(oneshot::Sender<bool>),
+    /// One check-in now, after `update_required`; at work, nothing is sent.
+    CheckInAgain(oneshot::Sender<CheckedAgain>),
+}
+
+/// What a check-in asked again (`Handle::check_in_again`) found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckedAgain {
+    /// The server took it, or the engine was at work: the work goes on.
+    Working,
+    /// The server still answers `update_required`.
+    UpdateRequired,
+    /// The server could not be reached, or the engine has stopped.
+    Unreachable,
+    /// The key was refused: the status says `unauthorized`.
+    Unauthorized,
 }
 
 /// The screens' side of the loop. Dropped without `stop`, it still ends the
@@ -473,6 +489,17 @@ impl Handle {
         }
         // A loop that ended without answering (refused its key) holds no job.
         ended.await.unwrap_or(true)
+    }
+
+    /// After `update_required`, sends one check-in: taken, the work starts
+    /// again (`Working`); refused again, nothing changes. At work it sends
+    /// nothing and answers `Working`.
+    pub async fn check_in_again(&self) -> CheckedAgain {
+        let (reply, answer) = oneshot::channel();
+        if self.commands.send(Command::CheckInAgain(reply)).is_err() {
+            return CheckedAgain::Unreachable;
+        }
+        answer.await.unwrap_or(CheckedAgain::Unreachable)
     }
 
     /// What `stop` does first, without waiting: the job in hand is cancelled
@@ -638,164 +665,206 @@ impl Loop {
             s.looking_for_gpu = false;
             s.gpu_skipped = found.skipped;
         });
-        let mut in_hand: Option<InHand> = None;
-        let mut in_flight: Option<InFlight> = None;
-        let mut next_at = Instant::now();
-        let mut failures = 0u32;
-        // A job ended while a check-in was out: when the next one goes (at
-        // once, or at the end of `held`).
-        let mut after_end: Option<Instant> = None;
-        // The last job that ended unreported, and the time before which no
-        // check-in follows its next end, set when it is offered again.
-        let mut unreported: Option<Unreported> = None;
-        let mut held: Option<Instant> = None;
-        // A stop asked for while a check-in was out: answered with its answer.
-        let mut idle_stop: Option<oneshot::Sender<bool>> = None;
-        let mut sweeps = interval_at(Instant::now() + SWEEP_EVERY, SWEEP_EVERY);
-        sweeps.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut refresh = interval(PROGRESS_EVERY);
-        refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        // The loop ends only with the connection it leaves: a key refused, or
-        // a version below the server's minimum.
-        let ended = loop {
-            tokio::select! {
-                biased;
-                () = shutdown.cancelled() => {
-                    self.end_job(&mut in_hand).await;
-                    return;
-                }
-                Some(command) = commands.recv() => match command {
-                    Command::StopIfIdle(reply) if in_hand.is_some() => {
-                        let _ = reply.send(false);
-                    }
-                    Command::StopIfIdle(reply) if in_flight.is_some() => idle_stop = Some(reply),
-                    Command::StopIfIdle(reply) => {
-                        let _ = reply.send(true);
+        // A check-in asked again after `update_required` and taken: the work
+        // starts again from its answer.
+        let mut resumed: Option<CheckInAnswer> = None;
+        loop {
+            let mut in_hand: Option<InHand> = None;
+            let mut in_flight: Option<InFlight> = None;
+            let mut next_at = Instant::now();
+            let mut failures = 0u32;
+            // A job ended while a check-in was out: when the next one goes (at
+            // once, or at the end of `held`).
+            let mut after_end: Option<Instant> = None;
+            // The last job that ended unreported, and the time before which no
+            // check-in follows its next end, set when it is offered again.
+            let mut unreported: Option<Unreported> = None;
+            let mut held: Option<Instant> = None;
+            // A stop asked for while a check-in was out: answered with its answer.
+            let mut idle_stop: Option<oneshot::Sender<bool>> = None;
+            let mut sweeps = interval_at(Instant::now() + SWEEP_EVERY, SWEEP_EVERY);
+            sweeps.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            let mut refresh = interval(PROGRESS_EVERY);
+            refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            if let Some(answer) = resumed.take() {
+                next_at = Instant::now() + self.every;
+                self.answered(answer, None, &mut in_hand);
+            }
+            // The loop ends only with the connection it leaves: a key refused, or
+            // a version below the server's minimum.
+            let ended = loop {
+                tokio::select! {
+                    biased;
+                    () = shutdown.cancelled() => {
+                        self.end_job(&mut in_hand).await;
                         return;
                     }
-                    command => self.command(command, in_hand.as_ref()),
-                },
-                outcome = job_end(&mut in_hand) => {
-                    let ended = in_hand.take().expect("the job that ended is in hand");
-                    let unauthorized = outcome == Outcome::Unauthorized;
-                    unreported = outcome.unreported().then(|| Unreported {
-                        job: ended.job.id,
-                        ends: match &unreported {
-                            Some(u) if u.job == ended.job.id => u.ends + 1,
-                            _ => 1,
-                        },
-                    });
-                    self.finished(&ended, outcome);
-                    if unauthorized {
-                        break Connection::Unauthorized;
-                    }
-                    // The next job starts without waiting, unless this one
-                    // came back after ending unreported.
-                    let now = Instant::now();
-                    let at = match held.take() {
-                        Some(until) if unreported.is_some() => until.max(now),
-                        _ => now,
-                    };
-                    if in_flight.is_some() {
-                        after_end = Some(at);
-                    } else {
-                        next_at = at;
-                    }
-                }
-                answer = answer_of(&mut in_flight) => {
-                    let named = in_flight.take().expect("the check-in answered is out").named;
-                    match answer {
-                        Ok(answer) => {
-                            failures = 0;
-                            next_at = after_end.unwrap_or_else(|| Instant::now() + self.every);
-                            // A job offered again after it ended unreported
-                            // is started, but the check-in after its next end
-                            // waits as for a server that is away, so that the
-                            // server's handing it out again at once is not a
-                            // loop of requests. Another job, or none, resets it.
-                            if in_hand.is_none() {
-                                match (&answer.job, &unreported) {
-                                    (Some(job), Some(u)) if job.id == u.job => {
-                                        let wait = away_wait(self.waits.server_unit, u.ends);
-                                        held = Some(Instant::now() + wait);
-                                    }
-                                    _ => {
-                                        unreported = None;
-                                        held = None;
-                                    }
-                                }
-                            }
-                            self.answered(answer, named, &mut in_hand);
-                        }
-                        Err(ApiError::Unauthorized) => break Connection::Unauthorized,
-                        // The server has put back the job in hand, if any:
-                        // nothing is sent for it.
-                        Err(e) if e.is_update_required() => break Connection::UpdateRequired,
-                        // Everything else that is not an answer means the server is
-                        // away: no answer or a 5xx (`Unreachable`), an answer this
-                        // version cannot read (`Unreadable`), any refusal
-                        // (`Refused`), and a 404 (`Gone`), which the server never
-                        // gives a check-in, so a wrong address or something in
-                        // between. None of them stops the job in hand.
-                        Err(
-                            ApiError::Unreachable(_)
-                            | ApiError::Unreadable
-                            | ApiError::Refused { .. }
-                            | ApiError::Gone,
-                        ) => {
-                            failures += 1;
-                            next_at = Instant::now() + away_wait(self.waits.server_unit, failures);
-                            self.publish(|s| s.connection = Connection::Unreachable);
-                        }
-                    }
-                    after_end = None;
-                    if let Some(reply) = idle_stop.take() {
-                        if in_hand.is_some() {
+                    Some(command) = commands.recv() => match command {
+                        Command::StopIfIdle(reply) if in_hand.is_some() => {
                             let _ = reply.send(false);
-                        } else {
+                        }
+                        Command::StopIfIdle(reply) if in_flight.is_some() => idle_stop = Some(reply),
+                        Command::StopIfIdle(reply) => {
                             let _ = reply.send(true);
                             return;
                         }
+                        command => self.command(command, in_hand.as_ref()),
+                    },
+                    outcome = job_end(&mut in_hand) => {
+                        let ended = in_hand.take().expect("the job that ended is in hand");
+                        let unauthorized = outcome == Outcome::Unauthorized;
+                        unreported = outcome.unreported().then(|| Unreported {
+                            job: ended.job.id,
+                            ends: match &unreported {
+                                Some(u) if u.job == ended.job.id => u.ends + 1,
+                                _ => 1,
+                            },
+                        });
+                        self.finished(&ended, outcome);
+                        if unauthorized {
+                            break Connection::Unauthorized;
+                        }
+                        // The next job starts without waiting, unless this one
+                        // came back after ending unreported.
+                        let now = Instant::now();
+                        let at = match held.take() {
+                            Some(until) if unreported.is_some() => until.max(now),
+                            _ => now,
+                        };
+                        if in_flight.is_some() {
+                            after_end = Some(at);
+                        } else {
+                            next_at = at;
+                        }
                     }
-                }
-                () = sleep_until(next_at), if in_flight.is_none() && idle_stop.is_none() => {
-                    // Tools that are gone stop the asking for work; the job
-                    // in hand ends as it would have.
-                    if self.tools_present.ask() {
-                        self.publish(|s| s.tools_missing = false);
-                        in_flight = Some(self.send_check_in(in_hand.as_ref()));
-                    } else {
-                        self.publish(|s| s.tools_missing = true);
-                        next_at = Instant::now() + self.every;
+                    answer = answer_of(&mut in_flight) => {
+                        let named = in_flight.take().expect("the check-in answered is out").named;
+                        match answer {
+                            Ok(answer) => {
+                                failures = 0;
+                                next_at = after_end.unwrap_or_else(|| Instant::now() + self.every);
+                                // A job offered again after it ended unreported
+                                // is started, but the check-in after its next end
+                                // waits as for a server that is away, so that the
+                                // server's handing it out again at once is not a
+                                // loop of requests. Another job, or none, resets it.
+                                if in_hand.is_none() {
+                                    match (&answer.job, &unreported) {
+                                        (Some(job), Some(u)) if job.id == u.job => {
+                                            let wait = away_wait(self.waits.server_unit, u.ends);
+                                            held = Some(Instant::now() + wait);
+                                        }
+                                        _ => {
+                                            unreported = None;
+                                            held = None;
+                                        }
+                                    }
+                                }
+                                self.answered(answer, named, &mut in_hand);
+                            }
+                            Err(ApiError::Unauthorized) => break Connection::Unauthorized,
+                            // The server has put back the job in hand, if any:
+                            // nothing is sent for it.
+                            Err(e) if e.is_update_required() => break Connection::UpdateRequired,
+                            // Everything else that is not an answer means the server is
+                            // away: no answer or a 5xx (`Unreachable`), an answer this
+                            // version cannot read (`Unreadable`), any refusal
+                            // (`Refused`), and a 404 (`Gone`), which the server never
+                            // gives a check-in, so a wrong address or something in
+                            // between. None of them stops the job in hand.
+                            Err(
+                                ApiError::Unreachable(_)
+                                | ApiError::Unreadable
+                                | ApiError::Refused { .. }
+                                | ApiError::Gone,
+                            ) => {
+                                failures += 1;
+                                next_at = Instant::now() + away_wait(self.waits.server_unit, failures);
+                                self.publish(|s| s.connection = Connection::Unreachable);
+                            }
+                        }
+                        after_end = None;
+                        if let Some(reply) = idle_stop.take() {
+                            if in_hand.is_some() {
+                                let _ = reply.send(false);
+                            } else {
+                                let _ = reply.send(true);
+                                return;
+                            }
+                        }
                     }
+                    () = sleep_until(next_at), if in_flight.is_none() && idle_stop.is_none() => {
+                        // Tools that are gone stop the asking for work; the job
+                        // in hand ends as it would have.
+                        if self.tools_present.ask() {
+                            self.publish(|s| s.tools_missing = false);
+                            in_flight = Some(self.send_check_in(in_hand.as_ref()));
+                        } else {
+                            self.publish(|s| s.tools_missing = true);
+                            next_at = Instant::now() + self.every;
+                        }
+                    }
+                    _ = refresh.tick(), if in_hand.is_some() => self.copy_progress(&mut in_hand),
+                    _ = sweeps.tick() => self.sweep(in_hand.as_ref().map(|h| h.job.asset.object_id)),
                 }
-                _ = refresh.tick(), if in_hand.is_some() => self.copy_progress(&mut in_hand),
-                _ = sweeps.tick() => self.sweep(in_hand.as_ref().map(|h| h.job.asset.object_id)),
+            };
+            // A key refused, or `update_required`: the work ends and no request
+            // is sent again. The job in hand is cancelled and reports nothing
+            // (on `update_required` the server has put it back already). The
+            // screens' commands are still served until the loop is stopped.
+            drop(in_flight);
+            self.end_job(&mut in_hand).await;
+            self.publish(|s| s.connection = ended);
+            // A stop that waited for the check-in refused: no job is in hand
+            // now, so the loop ends, as a stop asked from here on would.
+            if let Some(reply) = idle_stop.take() {
+                let _ = reply.send(true);
+                return;
             }
-        };
-        // A key refused, or `update_required`: the work ends and no request
-        // is sent again. The job in hand is cancelled and reports nothing
-        // (on `update_required` the server has put it back already). The
-        // screens' commands are still served until the loop is stopped.
-        drop(in_flight);
-        self.end_job(&mut in_hand).await;
-        self.publish(|s| s.connection = ended);
-        // A stop that waited for the check-in refused: no job is in hand
-        // now, so the loop ends, as a stop asked from here on would.
-        if let Some(reply) = idle_stop.take() {
-            let _ = reply.send(true);
-            return;
-        }
-        loop {
-            tokio::select! {
-                biased;
-                () = shutdown.cancelled() => return,
-                Some(command) = commands.recv() => {
-                    if let Command::StopIfIdle(reply) = command {
-                        let _ = reply.send(true);
-                        return;
+            // Only the screens' commands are served from here, and one check-in
+            // asked again (`check_in_again`) after `update_required`: taken, the
+            // work starts again with its answer; refused again, nothing changes.
+            let mut ended = ended;
+            loop {
+                tokio::select! {
+                    biased;
+                    () = shutdown.cancelled() => return,
+                    Some(command) = commands.recv() => match command {
+                        Command::StopIfIdle(reply) => {
+                            let _ = reply.send(true);
+                            return;
+                        }
+                        Command::CheckInAgain(reply) if ended == Connection::UpdateRequired => {
+                            let call = self.send_check_in(None);
+                            let answer = tokio::select! {
+                                biased;
+                                () = shutdown.cancelled() => return,
+                                answer = call.answer => answer,
+                            };
+                            match answer {
+                                Ok(answer) => {
+                                    let _ = reply.send(CheckedAgain::Working);
+                                    resumed = Some(answer);
+                                    break;
+                                }
+                                Err(e) if e.is_update_required() => {
+                                    let _ = reply.send(CheckedAgain::UpdateRequired);
+                                }
+                                Err(ApiError::Unauthorized) => {
+                                    ended = Connection::Unauthorized;
+                                    self.publish(|s| s.connection = Connection::Unauthorized);
+                                    let _ = reply.send(CheckedAgain::Unauthorized);
+                                }
+                                Err(_) => {
+                                    let _ = reply.send(CheckedAgain::Unreachable);
+                                }
+                            }
+                        }
+                        Command::CheckInAgain(reply) => {
+                            let _ = reply.send(CheckedAgain::Unauthorized);
+                        }
+                        command => self.command(command, None),
                     }
-                    self.command(command, None);
                 }
             }
         }
@@ -992,6 +1061,10 @@ impl Loop {
             // check-in is out. `false` would change nothing.
             Command::StopIfIdle(reply) => {
                 let _ = reply.send(false);
+            }
+            // At work (or still looking for the GPU): nothing to ask again.
+            Command::CheckInAgain(reply) => {
+                let _ = reply.send(CheckedAgain::Working);
             }
             Command::ClearCache(reply) => {
                 // The original of the job in hand stays, and its download's part

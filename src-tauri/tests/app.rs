@@ -474,6 +474,51 @@ async fn update_required_shows_in_the_view_and_keeps_the_key() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_check_in_asked_again_goes_back_to_work_once_the_server_takes_it() {
+    let w = world().await;
+    w.pairs().await;
+    let refuse = Arc::new(AtomicBool::new(true));
+    let said = refuse.clone();
+    w.check_ins(move |_| {
+        if said.load(Ordering::SeqCst) {
+            ResponseTemplate::new(426)
+                .set_body_json(json!({ "error": "update_required", "minimumVersion": "0.2.0" }))
+        } else {
+            answer(None)
+        }
+    })
+    .await;
+
+    let app = w.app();
+    app.start().await;
+    app.connect(&w.code()).await.unwrap();
+    until(&app, "update required", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::UpdateRequired)
+    })
+    .await;
+    // Still refused: the screen stays.
+    assert_eq!(app.check_in_again().await, "update_required");
+    assert_eq!(
+        app.view().borrow().status.as_ref().map(|s| s.connection),
+        Some(Connection::UpdateRequired)
+    );
+    assert_eq!(w.requests_to(CHECK_IN).await, 2);
+    // The server put right: taken, and the work goes on.
+    refuse.store(false, Ordering::SeqCst);
+    assert_eq!(app.check_in_again().await, "working");
+    let view = until(&app, "online", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::Online)
+    })
+    .await;
+    assert_eq!(view.screen, Screen::Work);
+    assert_eq!(w.stored().map(|c| c.key).as_deref(), Some(KEY));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn busy_holds_the_close() {
     let w = world().await;
     let pics = Pictures::new();

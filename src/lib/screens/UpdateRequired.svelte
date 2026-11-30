@@ -4,7 +4,8 @@
 	import { text } from '$lib/text';
 
 	// With a version, the update found is installed; without one, the server
-	// asked for a newer version and none is known yet: the look is made again.
+	// asked for a newer version and none is known yet: the button looks again
+	// and, when none is out, checks in with the server once more.
 	let { app, version }: { app: AppState; version: string | null } = $props();
 </script>
 
@@ -31,11 +32,11 @@
 				busy={app.looking}
 				busyLabel={text.update.looking}
 				aria-describedby="update-message"
-				onclick={() => app.lookForUpdate()}>{text.update.again}</Button
+				onclick={() => app.checkAgain()}>{text.update.again}</Button
 			>
 			<!-- Always in the page, so that its sentence is read out when it comes. -->
-			<p id="update-message" role="status" class="text-sm text-muted {app.lookedAgain && !app.looking ? 'mt-2' : ''}">
-				{app.lookedAgain && !app.looking ? text.update.notFound : ''}
+			<p id="update-message" role="status" class="text-sm text-muted {app.updateNote ? 'mt-2' : ''}">
+				{app.updateNote}
 			</p>
 		</div>
 	{/if}

@@ -31,8 +31,8 @@ describe('update_required_screen', () => {
 		const app = new AppState(backend);
 		const words = shown(app, null);
 		expect(words).toContain('the server asks for a newer version of this app.');
-		expect(words).toContain('look again');
-		expect(words).not.toContain('no newer version was found');
+		expect(words).toContain('check again');
+		expect(words).not.toContain('no newer version');
 		expect(words).not.toContain('update and restart');
 	});
 
@@ -41,8 +41,19 @@ describe('update_required_screen', () => {
 		app.lookedAgain = true;
 		const words = shown(app, null);
 		expect(words).toContain('the server asks for a newer version of this app.');
-		expect(words).toContain('no newer version was found. look again in a while.');
-		expect(words).toContain('look again');
+		expect(words).toContain('no newer version of this app is out yet. check again to ask the server once more.');
+		expect(words).toContain('check again');
+	});
+
+	test('a check-in refused again, or not answered, says to try later', () => {
+		const app = new AppState(backend);
+		app.lookedAgain = true;
+		app.checkedAgain = 'update_required';
+		expect(shown(app, null)).toContain(
+			'the server still asks for a newer version, and none is out yet. try again later.'
+		);
+		app.checkedAgain = 'unreachable';
+		expect(shown(app, null)).toContain('the server could not be reached. try again later.');
 	});
 
 	test('while looking, the button says so', () => {

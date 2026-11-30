@@ -102,15 +102,16 @@ Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: fifteen commands (`view`, `connect`, `set_paused`,
+  the thin layer: sixteen commands (`view`, `connect`, `set_paused`,
   `set_force_software`, `set_limits`, `fetch_tools`, `cancel_fetch_tools`,
   `set_tools_dirs`, `choose_folder` (the system's folder picker, through
   `tauri-plugin-dialog` from Rust; the page gives no path), `show_licences`,
-  `open_lightkeeper`, `clear_cache`,
+  `open_lightkeeper`, `clear_cache`, `check_in_again` (one check-in more
+  after `update_required`),
   `disconnect`, `quit`, `keep_working`), the update's two
   (`update_check`, which takes `again`, and `update_install`, from
   `src-tauri/src/update.rs`),
-  seventeen in all, the events `view` and `close-asked`, and the window's close.
+  eighteen in all, the events `view` and `close-asked`, and the window's close.
   Each command has its own permission (`src-tauri/build.rs`);
   `capabilities/default.json` grants those and the listening to events,
   nothing else (none of the updater plugin's own commands: the update is
@@ -127,8 +128,7 @@ Tests that run no encode take nothing.
   only a failure to start it counts. A folder that is not there, or a file
   manager that cannot be started, is the error `licences`, and Settings
   then says "the folder could not be opened." under the button.
-- `open_lightkeeper` (`src-tauri/src/lightkeeper.rs`), the seventeenth
-  command, opens the person's default browser at
+- `open_lightkeeper` (`src-tauri/src/lightkeeper.rs`) opens the person's default browser at
   `https://app.lkpr.site/queue?add=transcoder`, where the web client opens
   its "Add transcoder" form: Connect's quieter button "Get a code in
   Lightkeeper", under Connect. The address is the product's public site, a
@@ -243,8 +243,13 @@ Tests that run no encode take nothing.
   ends the loop the same way, the status `update_required`
   (`Connection::UpdateRequired`): the job in hand is cancelled and reports
   nothing (the server has put it back, and its routes answer 404), its work
-  directory goes, no check-in follows until the app starts again, and the
-  screens' commands are still served. The key is kept, and the view stays
+  directory goes, no check-in follows by itself, and the screens' commands
+  are still served. One check-in is sent when the page asks for it
+  (`check_in_again`, `Handle::check_in_again`, answering `CheckedAgain`):
+  taken, the work starts again from its answer and the connection is
+  `online`; refused `update_required` again, or not answered, nothing
+  changes; refused its key, the status is `unauthorized` and Connect
+  follows. At work it sends nothing and answers `working`. The key is kept, and the view stays
   on Work with that connection, which the page shows as Update required. A command of
   the page that fails as a command (a refused permission, a broken bridge)
   is never swallowed: `fetch_tools` then shows "The
@@ -760,13 +765,18 @@ goes however the job ends. A job of a kind the app does not know is still
   When a check-in is answered `update_required` (below "The screens"), the
   page shows Update required too, before the tools: it looks once by itself
   (`update_check` with `again`, whose answer replaces the kept one, and
-  which `update_install` then installs), and then each time "look again"
-  is pressed. A version found shows "version <n> is needed to go on." and
-  "update and restart"; none yet, "the server asks for a newer version of
-  this app.", and after a look that found nothing "no newer version was
-  found. look again in a while." (`lookForUpdate`, `looking` and
-  `lookedAgain` in `app.svelte.ts`). The engine checks in no more until the
-  app starts again. Installing is `passive` on Windows: the
+  which `update_install` then installs). A version found shows "version
+  <n> is needed to go on." and "update and restart"; none yet, "the server
+  asks for a newer version of this app.", and after a look that found
+  nothing "no newer version of this app is out yet. check again to ask the
+  server once more." Its button, "check again" (`checkAgain` in
+  `app.svelte.ts`), looks for the update again and, when none is out,
+  checks in once more (`check_in_again`): a server that takes it (one that
+  asked by mistake, or was put right) lets the work go on and the screen
+  goes away, with no restart; refused again, the screen says "the server
+  still asks for a newer version, and none is out yet. try again later.",
+  and not answered, "the server could not be reached. try again later."
+  The engine never checks in by itself after `update_required`. Installing is `passive` on Windows: the
   installer ends the app and starts the new version. A debug build skips the
   check (`bun run tauri dev` never asks). An app below the server's minimum
   version (`0.2.0` from sites stage 3) stops at Update required too, once

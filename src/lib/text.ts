@@ -11,8 +11,10 @@ export const text = {
 		busy: 'downloading…',
 		failed: 'the update could not be installed. try again.',
 		server: 'the server asks for a newer version of this app.',
-		notFound: 'no newer version was found. look again in a while.',
-		again: 'look again',
+		notFound: 'no newer version of this app is out yet. check again to ask the server once more.',
+		notYet: 'the server still asks for a newer version, and none is out yet. try again later.',
+		away: 'the server could not be reached. try again later.',
+		again: 'check again',
 		looking: 'looking for updates…'
 	},
 	connect: {

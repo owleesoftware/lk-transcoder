@@ -1,7 +1,8 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: fifteen commands (`show_licences`, from `licences`;
+//! between the two: sixteen commands (`check_in_again`, after
+//! `update_required`; `show_licences`, from `licences`;
 //! `open_lightkeeper`, from `lightkeeper`; `choose_folder`, the system's
 //! folder picker), the two of the update check (`update`), the events, and
 //! the window's close.
@@ -163,6 +164,13 @@ async fn choose_folder(handle: AppHandle) -> Result<Option<String>, ()> {
 #[tauri::command]
 async fn clear_cache(app: State<'_, App>) -> Result<u64, ()> {
     Ok(app.clear_cache().await)
+}
+
+/// One check-in more after `update_required`: the word of what it found
+/// (`working`, `update_required`, `unreachable` or `unauthorized`).
+#[tauri::command]
+async fn check_in_again(app: State<'_, App>) -> Result<String, ()> {
+    Ok(app.check_in_again().await)
 }
 
 #[tauri::command]
@@ -331,6 +339,7 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             show_licences,
             open_lightkeeper,
             clear_cache,
+            check_in_again,
             disconnect,
             quit,
             keep_working,

@@ -190,6 +190,11 @@ export interface Backend {
 	showLicences(): Promise<boolean>;
 	/** Whether Lightkeeper's web client was opened in the browser, where a transcoder is added. */
 	openLightkeeper(): Promise<boolean>;
+	/**
+	 * After `update_required`, one check-in more: `working` (taken, the work
+	 * goes on), `update_required`, `unreachable` or `unauthorized`.
+	 */
+	checkInAgain(): Promise<string>;
 	clearCache(): Promise<number>;
 	disconnect(): Promise<void>;
 	quit(): Promise<void>;
@@ -224,6 +229,8 @@ export class AppState {
 	looking = $state(false);
 	/** Such a look has answered at least once. */
 	lookedAgain = $state(false);
+	/** What the last check-in asked again answered, since the server last asked for a newer version. */
+	checkedAgain = $state<string | null>(null);
 	#view = $state<View | null>(null);
 	tab = $state<Tab>('work');
 	code = $state('');
@@ -318,7 +325,10 @@ export class AppState {
 		if (view.status?.forceSoftware === this.#forceSoftware) this.#forceSoftware = null;
 		if (view.status && sameLimits(allLimits(view.status.limits), this.#limits)) this.#limits = null;
 		this.view = view;
-		if (turned) void this.lookForUpdate();
+		if (turned) {
+			this.checkedAgain = null;
+			void this.lookForUpdate();
+		}
 	}
 
 	/**
@@ -337,6 +347,34 @@ export class AppState {
 			this.lookedAgain = true;
 			this.looking = false;
 		}
+	}
+
+	/**
+	 * The button of Update required with no version to install: a look for
+	 * the update, and when none is out, one check-in more, so that a server
+	 * that asked by mistake, or was put right, lets the work go on without a
+	 * restart. Nothing is done while a look is out.
+	 */
+	async checkAgain() {
+		if (this.looking) return;
+		await this.lookForUpdate();
+		if (this.required) return;
+		this.looking = true;
+		try {
+			this.checkedAgain = await this.#backend.checkInAgain();
+		} catch {
+			this.checkedAgain = 'unreachable';
+		} finally {
+			this.looking = false;
+		}
+	}
+
+	/** What Update required says under its button, with no version to install. */
+	get updateNote(): string {
+		if (this.looking) return '';
+		if (this.checkedAgain === 'update_required') return text.update.notYet;
+		if (this.checkedAgain === 'unreachable') return text.update.away;
+		return this.lookedAgain ? text.update.notFound : '';
 	}
 
 	get view(): View | null {
