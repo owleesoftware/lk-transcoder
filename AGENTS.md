@@ -359,7 +359,9 @@ goes however the job ends. A job of a kind the app does not know is still
   -enc_time_base demux` keep every frame and its time; `-movflags
   +faststart+use_metadata_tags` put the index first, so the variant plays
   before it has fully arrived, and keep the container's tags;
-  `-map_metadata 0` copies them; `-progress pipe:1 -nostats` give the
+  `-map_metadata 0` copies them (a recipe whose `metadata` is `STRIP` writes
+  `-map_metadata -1` and `-movflags +faststart` in their place, and nothing
+  else differs); `-progress pipe:1 -nostats` give the
   percent; `-v error` leaves only errors on the error output (FFmpeg 9.1
   still writes `-progress` to its pipe at `-v error`, tried). HEVC is tagged `hvc1`, as Apple's players want it. Only numbers
   and fixed words of the recipe are used, never its text.
@@ -375,7 +377,19 @@ goes however the job ends. A job of a kind the app does not know is still
   time relative to the first frame, and the step between the video and the
   audio stays; the muxer moves the start to zero, so the absolute start time
   is not kept, and packets an edit list hides are not encoded (the tests
-  compare displayed frames, never packets). The four colour options are
+  compare displayed frames, never packets). Stripped (`STRIP`), a variant
+  keeps its rotation and nothing else of the source's: its format tags are
+  only `major_brand`, `minor_version`, `compatible_brands` and `encoder`,
+  its streams `language` `und` and the handlers `VideoHandler` and
+  `SoundHandler`, and the display matrix (stream side data, not metadata)
+  is carried by `-noautorotate` as for `KEEP`, through a `scale` too and a
+  mirrored one too (`Clips::from_a_phone` is the tests' phone MOV). Nothing is
+  written for an older `rotate` tag: FFmpeg 9.1 reads the turn of an MP4 or
+  MOV only as a display matrix, and `-metadata:s:v:0 rotate=90` writes
+  neither a tag nor a matrix (tried), so `-noautorotate` with
+  `-map_metadata -1` keeps every turn the probe reads; a turn lost by an
+  older FFmpeg of one's own fails `check_result` ("turned 0 degrees, not
+  90"). The four colour options are
   the tags the probe read. When the stream's own colour tags disagree with
   the container's (its `colr` box), the options make FFmpeg convert the
   pixels, not only tag them. Such files are rare; this is recorded as

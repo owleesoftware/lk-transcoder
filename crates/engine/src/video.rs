@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use crate::api::{Codec, VideoSettings};
+use crate::api::{Codec, Metadata, VideoSettings};
 use crate::error::JobError;
 use crate::image::{Leftovers, Made};
 use crate::job::without_data_dir;
@@ -634,7 +634,7 @@ fn push(args: &mut Vec<OsString>, words: &[&str]) {
 /// probe reads it (`0:v:0` would take a cover listed first). The pixels are
 /// left as stored (`-noautorotate`) and the source's display matrix goes with
 /// the stream; every frame keeps its time; the audio is copied; the
-/// container's tags are kept; data streams, subtitles and chapters are
+/// container's tags are kept, unless the recipe strips them; data streams, subtitles and chapters are
 /// dropped; the index goes first. Only numbers and fixed words of the recipe
 /// are used, never its text.
 pub fn encode_args(
@@ -670,10 +670,16 @@ pub fn encode_args(
             "-sn",
             "-map_chapters",
             "-1",
-            "-map_metadata",
-            "0",
         ],
     );
+    // Stripped, the source's tags are not copied and none of them is written
+    // as a key. The display matrix is the stream's side data, not metadata:
+    // `-noautorotate` carries it either way, through a `scale` too.
+    let (map_metadata, movflags) = match settings.metadata {
+        Metadata::Keep => ("0", "+faststart+use_metadata_tags"),
+        Metadata::Strip => ("-1", "+faststart"),
+    };
+    push(&mut args, &["-map_metadata", map_metadata]);
     if target != (facts.width, facts.height) {
         let scale = format!("scale={}:{}:flags=lanczos", target.0, target.1);
         push(&mut args, &["-vf", &scale]);
@@ -705,7 +711,7 @@ pub fn encode_args(
             "-c:a",
             "copy",
             "-movflags",
-            "+faststart+use_metadata_tags",
+            movflags,
             "-write_tmcd",
             "0",
             "-progress",
@@ -1171,6 +1177,60 @@ mod tests {
         assert_eq!(encoder_for(&facts, None), Encoder::Software);
         facts.pixel_format = "yuvj420p".to_owned();
         assert_eq!(encoder_for(&facts, Some(Encoder::Qsv)), Encoder::Software);
+    }
+
+    #[test]
+    fn stripping_changes_two_arguments() {
+        let facts = VideoFacts {
+            width: 640,
+            height: 360,
+            rotation: 0,
+            codec: Codec::H264,
+            pixel_format: "yuv420p".to_owned(),
+            range: None,
+            primaries: None,
+            transfer: None,
+            matrix: None,
+            has_audio: true,
+            duration: 2.0,
+            video_duration: None,
+        };
+        let args = |metadata| {
+            let settings = VideoSettings {
+                max_width: 1920,
+                max_height: 1080,
+                codec: Codec::H264,
+                quality: 60,
+                metadata,
+            };
+            encode_args(
+                &facts,
+                &settings,
+                (640, 360),
+                Encoder::Software,
+                Path::new("/data/cache/source"),
+                Path::new("/data/work/out.mp4"),
+            )
+            .into_iter()
+            .map(|a| a.into_string().unwrap())
+            .collect::<Vec<_>>()
+        };
+        let kept = args(Metadata::Keep).join(" ");
+        assert!(kept.contains(" -map_metadata 0 "), "{kept}");
+        assert!(
+            kept.contains(" -movflags +faststart+use_metadata_tags "),
+            "{kept}"
+        );
+        let stripped = args(Metadata::Strip).join(" ");
+        assert!(stripped.contains(" -noautorotate "), "{stripped}");
+        assert_eq!(
+            stripped,
+            kept.replace(" -map_metadata 0 ", " -map_metadata -1 ")
+                .replace(
+                    " -movflags +faststart+use_metadata_tags ",
+                    " -movflags +faststart "
+                )
+        );
     }
 
     #[test]

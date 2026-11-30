@@ -469,6 +469,65 @@ async fn a_mirrored_clip_keeps_its_matrix() {
 }
 
 #[tokio::test]
+async fn a_stripped_video_keeps_only_its_rotation() {
+    let _encodes = support::heavy().await;
+    let clips = Clips::new();
+    let stripped = VideoSettings {
+        metadata: Metadata::Strip,
+        ..settings(320, 320, Codec::H264)
+    };
+    let outcome = make(&clips, &clips.from_a_phone(90), &stripped).await;
+    let made = result_of(&outcome);
+    assert_eq!((made.width, made.height), (180, 320));
+    let probed = probe(&made.path);
+    let mut names: Vec<&str> = probed["format"]["tags"]
+        .as_object()
+        .expect("the format's tags")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "compatible_brands",
+            "encoder",
+            "major_brand",
+            "minor_version"
+        ]
+    );
+    let stream = video(&probed);
+    assert_eq!(stream["tags"]["language"], "und", "{stream}");
+    assert_eq!(stream["tags"]["handler_name"], "VideoHandler", "{stream}");
+    let audio = &streams(&probed, "audio")[0];
+    assert_eq!(audio["tags"]["language"], "und", "{audio}");
+    assert_eq!(audio["tags"]["handler_name"], "SoundHandler", "{audio}");
+    let anticlockwise = stream["side_data_list"]
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|d| d["side_data_type"] == "Display Matrix")
+        })
+        .and_then(|d| d["rotation"].as_f64());
+    assert_eq!(anticlockwise, Some(-90.0), "{stream}");
+    assert!(display_matrix(&probed).is_some());
+}
+
+#[tokio::test]
+async fn a_stripped_mirror_stays_a_mirror() {
+    let _encodes = support::heavy().await;
+    let clips = Clips::new();
+    let stripped = VideoSettings {
+        metadata: Metadata::Strip,
+        ..settings(1920, 1920, Codec::H264)
+    };
+    let outcome = make(&clips, &clips.mirrored(90), &stripped).await;
+    let probed = probe(&result_of(&outcome).path);
+    let kept = display_matrix(&probed).expect("the result's matrix");
+    assert!(is_mirror(&kept), "{kept}");
+}
+
+#[tokio::test]
 async fn frame_times_survive() {
     let _encodes = support::heavy().await;
     let clips = Clips::new();

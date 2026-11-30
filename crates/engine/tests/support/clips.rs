@@ -27,6 +27,8 @@ const MISSING: &str = "install FFmpeg built with x264 and x265 on the path: brew
 pub const CREATED: &str = "2024-05-06T07:08:09Z";
 /// The maker `with_timecode` tags.
 pub const MAKE: &str = "Lightkeeper Test Camera";
+/// The place of filming `from_a_phone` tags.
+pub const PLACE: &str = "+51.5074-000.1278/";
 
 /// The tools the tests run: `in_dir($LK_TRANSCODER_TOOLS)`, else the path's.
 pub fn tools() -> Tools {
@@ -555,6 +557,78 @@ impl Clips {
         let data = streams(&probed, "data");
         assert!(
             data.iter().any(|d| d["codec_tag_string"] == "tmcd"),
+            "{out:?}"
+        );
+        out
+    }
+
+    /// What a phone writes into a MOV, as `-metadata` options: the creation
+    /// time, the maker, the place of filming, and the video stream's language
+    /// and handler.
+    fn phone_tags() -> Vec<String> {
+        let mut args = words(&["-metadata"]);
+        args.push(format!("creation_time={CREATED}"));
+        args.push("-metadata".to_owned());
+        args.push(format!("com.apple.quicktime.make={MAKE}"));
+        args.extend(words(&[
+            "-metadata",
+            &format!("com.apple.quicktime.location.ISO6709={PLACE}"),
+            "-metadata:s:v:0",
+            "language=eng",
+            "-metadata:s:v:0",
+            "handler_name=CamVideo",
+            "-movflags",
+            "use_metadata_tags",
+        ]));
+        args
+    }
+
+    /// A MOV of H.264 and AAC as a phone writes it (`phone_tags`), turned
+    /// `degrees` clockwise by its display matrix.
+    // Named for where such a file comes from, not a conversion.
+    #[allow(clippy::wrong_self_convention)]
+    pub fn from_a_phone(&self, degrees: u16) -> PathBuf {
+        let mut args = picture("640x360");
+        args.extend(tone(440));
+        args.extend(words(&X264));
+        args.extend(words(&["-c:a", "aac"]));
+        args.extend(Self::phone_tags());
+        let plain = self.make("mov", args);
+        let out = self.name("mov");
+        let anticlockwise = format!("-{degrees}");
+        let mut args = words(&[
+            "-display_rotation",
+            &anticlockwise,
+            "-i",
+            s(&plain),
+            "-c",
+            "copy",
+        ]);
+        args.extend(Self::phone_tags());
+        ffmpeg(&args, &out);
+        let probed = probe(&out);
+        let tags = &probed["format"]["tags"];
+        assert!(
+            tags["creation_time"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("2024-05-06T07:08:09")),
+            "{out:?}: {tags}"
+        );
+        assert_eq!(tags["com.apple.quicktime.make"], MAKE, "{out:?}");
+        assert_eq!(
+            tags["com.apple.quicktime.location.ISO6709"], PLACE,
+            "{out:?}"
+        );
+        let video = &streams(&probed, "video")[0];
+        assert_eq!(video["tags"]["language"], "eng", "{out:?}");
+        assert_eq!(video["tags"]["handler_name"], "CamVideo", "{out:?}");
+        let rotation = video["side_data_list"]
+            .as_array()
+            .and_then(|list| list.iter().find_map(|d| d["rotation"].as_f64()))
+            .unwrap_or(0.0);
+        assert_eq!(
+            (-rotation).rem_euclid(360.0),
+            f64::from(degrees % 360),
             "{out:?}"
         );
         out
