@@ -680,6 +680,7 @@ impl App {
             CheckedAgain::UpdateRequired => "update_required",
             CheckedAgain::Unreachable => "unreachable",
             CheckedAgain::Unauthorized => "unauthorized",
+            CheckedAgain::ToolsMissing => "tools_missing",
         }
         .to_owned()
     }

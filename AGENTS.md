@@ -249,7 +249,11 @@ Tests that run no encode take nothing.
   taken, the work starts again from its answer and the connection is
   `online`; refused `update_required` again, or not answered, nothing
   changes; refused its key, the status is `unauthorized` and Connect
-  follows. At work it sends nothing and answers `working`. `App` holds
+  follows. At work it sends nothing and answers `working`. Like every
+  check-in of the work, it first asks whether the tools are there: without
+  them it sends nothing, answers `tools_missing` and sets the status's
+  `toolsMissing`, so the app stops the engine and shows the Tools screen
+  rather than take work without its tools. `App` holds
   `lifecycle` while that check-in is out, as `clear_cache` does, so a stop
   of the engine (a disconnect, tools gone, a key refused) waits for its
   answer and then owns the handle alone: no loop goes on after a

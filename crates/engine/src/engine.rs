@@ -430,6 +430,9 @@ pub enum CheckedAgain {
     Unreachable,
     /// The key was refused: the status says `unauthorized`.
     Unauthorized,
+    /// The tools are gone: nothing was sent, and the status says
+    /// `tools_missing`, as before any check-in of the work.
+    ToolsMissing,
 }
 
 /// The screens' side of the loop. Dropped without `stop`, it still ends the
@@ -836,6 +839,14 @@ impl Loop {
                             return;
                         }
                         Command::CheckInAgain(reply) if ended == Connection::UpdateRequired => {
+                            // As before each check-in of the work: without its tools the
+                            // app asks for no work.
+                            if !self.tools_present.ask() {
+                                self.publish(|s| s.tools_missing = true);
+                                let _ = reply.send(CheckedAgain::ToolsMissing);
+                                continue;
+                            }
+                            self.publish(|s| s.tools_missing = false);
                             let call = self.send_check_in(None);
                             let answer = tokio::select! {
                                 biased;

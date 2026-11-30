@@ -2030,9 +2030,22 @@ fn scripted_engine(
     Handle,
     tokio::sync::mpsc::UnboundedReceiver<tokio::time::Instant>,
 ) {
+    scripted_engine_with(dir, ToolsPresent::always(), reply)
+}
+
+/// `scripted_engine` whose tools are there while `tools_present` says so.
+fn scripted_engine_with(
+    dir: &Path,
+    tools_present: ToolsPresent,
+    reply: impl Fn(usize) -> Reply + Send + Sync + 'static,
+) -> (
+    Handle,
+    tokio::sync::mpsc::UnboundedReceiver<tokio::time::Instant>,
+) {
     let (seen, calls) = tokio::sync::mpsc::unbounded_channel();
     let mut config = config_at("http://127.0.0.1:9/", dir);
     config.check_in_every = Duration::from_secs(2);
+    config.tools_present = tools_present;
     let h = Engine::start_with(
         config,
         Arc::new(FakeHost::default()),
@@ -2229,5 +2242,45 @@ async fn a_check_in_asked_again_and_refused_again_stays() {
     tokio::time::sleep(bound).await;
     assert!(calls.try_recv().is_err(), "a check-in by itself");
     assert!(h.stop_if_idle().await);
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_in_asked_again_without_the_tools_is_not_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let present = Arc::new(AtomicBool::new(true));
+    let (h, mut calls) = scripted_engine_with(
+        dir.path(),
+        ToolsPresent::new({
+            let present = present.clone();
+            move || present.load(Ordering::SeqCst)
+        }),
+        |n| match n {
+            0 => Err(update_required()),
+            _ => nothing(),
+        },
+    );
+    let bound = Duration::from_secs(600);
+    tokio::time::timeout(bound, calls.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    until(&h, Duration::from_secs(10), "update required", |s| {
+        s.connection == Connection::UpdateRequired
+    })
+    .await;
+    // The tools are gone: no check-in, and the status says so, as the work
+    // loop does before each check-in.
+    present.store(false, Ordering::SeqCst);
+    assert_eq!(h.check_in_again().await, CheckedAgain::ToolsMissing);
+    assert!(calls.try_recv().is_err(), "a check-in without the tools");
+    let s = h.status().borrow().clone();
+    assert!(s.tools_missing);
+    assert_eq!(s.connection, Connection::UpdateRequired);
+    // Back: the check-in is sent and taken.
+    present.store(true, Ordering::SeqCst);
+    assert_eq!(h.check_in_again().await, CheckedAgain::Working);
+    assert!(calls.try_recv().is_ok());
+    assert!(!h.status().borrow().tools_missing);
     h.stop().await;
 }
