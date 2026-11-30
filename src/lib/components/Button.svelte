@@ -11,6 +11,8 @@
 		variant?: 'primary' | 'secondary' | 'danger';
 		/** `full` spans its container (a form's button); `compact` fits its text (a row's action). */
 		size?: 'full' | 'compact';
+		/** What a `secondary` button stands on. It takes the other ground, so that it stands off: a card's on the page, the page's on a card. */
+		on?: 'page' | 'card';
 		children: Snippet;
 	}
 
@@ -19,6 +21,7 @@
 		busyLabel = text.busy,
 		variant = 'primary',
 		size = 'full',
+		on = 'page',
 		type = 'button',
 		disabled = false,
 		children,
@@ -35,7 +38,7 @@
 	);
 	const variants = $derived({
 		primary: `${shape} lit bg-main text-on-fill hover:brightness-95 disabled:hover:brightness-100`,
-		secondary: `${shape} border border-line bg-surface text-ink hover:border-muted disabled:hover:border-line`,
+		secondary: `${shape} border border-line ${on === 'card' ? 'bg-page' : 'bg-surface'} text-ink hover:border-muted disabled:hover:border-line`,
 		danger: `${shape} lit bg-error text-on-deep hover:brightness-95 disabled:hover:brightness-100`
 	});
 </script>

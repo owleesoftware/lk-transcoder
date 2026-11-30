@@ -179,6 +179,8 @@ export function megabytes(n: number): number {
 export interface ScratchView {
 	/** As the person gave it; `null` is the app's own data folder. */
 	dir: string | null;
+	/** The folder in use, which Work shows: the data folder, or the app's own folder inside the one chosen. */
+	root: string;
 	/** It cannot be made or written to: no engine runs, and the scratch screen is shown in place of Work. */
 	unusable: boolean;
 }
@@ -316,8 +318,6 @@ export class AppState {
 	/** The last download failed as a command: the view could not say how it ended. */
 	#fetchFailed = $state(false);
 
-	/** What is typed in the scratch folder's field and not yet saved. */
-	#scratchDraft = $state<string | undefined>(undefined);
 	/** The word the last change or try of the scratch folder answered. */
 	scratchError = $state<string | null>(null);
 	/** A change or a try of the scratch folder has not answered yet. */
@@ -632,28 +632,6 @@ export class AppState {
 		return this.view?.scratch ?? null;
 	}
 
-	/** What the scratch folder's field shows: what is typed, else the folder kept. */
-	get scratchText(): string {
-		return this.#scratchDraft ?? this.scratch?.dir ?? '';
-	}
-
-	editScratch(typed: string) {
-		this.#scratchDraft = typed;
-		if (this.scratchError === 'job') this.scratchError = null;
-	}
-
-	/** Saves what is typed in the scratch folder's field (when it loses focus, or on Enter); empty is the app's own folder. */
-	async commitScratch() {
-		const typed = this.#scratchDraft;
-		if (typed === undefined) return;
-		const folder = typed.trim() || null;
-		if (folder === (this.scratch?.dir ?? null)) {
-			this.#scratchDraft = undefined;
-			return;
-		}
-		await this.#saveScratch(folder);
-	}
-
 	/** The system's folder picker; the folder chosen is saved at once. A picker that fails is said. */
 	async chooseScratch() {
 		let chosen: string | null;
@@ -688,10 +666,8 @@ export class AppState {
 		this.scratchError = null;
 		this.#scratchPending = true;
 		try {
-			const word = await this.#backend.setScratchDir(folder);
-			// Saved, the view says the folder; refused, the field goes back.
-			this.#scratchDraft = undefined;
-			this.scratchError = word;
+			// Saved, the view says the new folder; refused, it says the one it was.
+			this.scratchError = await this.#backend.setScratchDir(folder);
 		} finally {
 			this.#scratchPending = false;
 		}

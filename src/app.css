@@ -152,14 +152,19 @@
 }
 
 /*
- * A field: something typed into or chosen from. A soft block with room in
- * it and no hairline; the edge appears, three pixels and solid, when the
- * field has the keyboard or has something to say, with a wide, soft glow of the
- * same colour around it. The class goes on the input itself, or on a box that
- * holds an icon and the input.
+ * A field: something typed into or chosen from. A soft block and no
+ * hairline; the edge appears, two pixels and solid, when the field has the
+ * keyboard or has something to say, with a wide, soft glow of the same
+ * colour around it. The class goes on the input itself, or on a box that
+ * holds the input.
+ *
+ * This app's own size, not the web client's: 40 pixels tall with the corner
+ * of a button, where the web client's is 58 with a larger corner and a
+ * three-pixel edge, drawn for a sign-in form and far too large beside this
+ * app's text and its buttons (Seb, 2026-11-30).
  */
 @utility field {
-	@apply block w-full rounded-2xl border-[3px] border-transparent bg-field px-4 py-3.5 text-base text-field-ink transition-[border-color,box-shadow] duration-150 outline-none placeholder:text-placeholder;
+	@apply block w-full rounded-xl border-2 border-transparent bg-field px-3 py-1.5 text-base text-field-ink transition-[border-color,box-shadow] duration-150 outline-none placeholder:text-placeholder;
 
 	&:hover {
 		@apply border-line;

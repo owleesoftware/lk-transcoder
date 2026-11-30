@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Work screen in a document: the switch "enabled" pressed as a person
-// presses it, and the scratch disk's folder typed into one character at a
-// time, then left (blur) or confirmed with Enter.
+// presses it, and the scratch disk's "change folder…" pressed, which saves
+// the folder the system's picker answers.
 
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -52,7 +52,7 @@ function open(paused: boolean) {
 	} as Backend;
 	const app = new AppState(backend);
 	const shownStatus = { ...status, paused };
-	const view: View = { screen: 'work', status: shownStatus, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+	const view: View = { screen: 'work', status: shownStatus, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
 	app.view = view;
 	shown = mount(Work, { target: document.body, props: { app, status: shownStatus } });
 	flushSync();
@@ -77,67 +77,67 @@ describe('work_screen_enabled_pressed', () => {
 	});
 });
 
-/** Empties the field, then types `text` into it a character at a time. */
-function typeInto(field: HTMLInputElement, text: string) {
-	field.focus();
-	field.value = '';
-	field.dispatchEvent(new Event('input', { bubbles: true }));
-	flushSync();
-	for (const character of text) {
-		field.value = field.value + character;
-		field.dispatchEvent(new Event('input', { bubbles: true }));
-		flushSync();
-	}
+/** The button named `name`. */
+function button(name: string): HTMLButtonElement {
+	const found = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent!.trim() === name);
+	expect(found, name).toBeDefined();
+	return found!;
 }
 
-async function leave(field: HTMLInputElement, how: 'blur' | 'enter') {
-	if (how === 'blur') field.dispatchEvent(new FocusEvent('blur'));
-	else field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-	await tick();
-	await Promise.resolve();
+/** Lets a press's answers come and be drawn. */
+async function settled() {
+	for (let i = 0; i < 4; i += 1) await tick();
 	flushSync();
 }
 
-describe('work_scratch_typed', () => {
-	/** Work in the document, with a back end that records each folder saved and answers `word`. */
-	function openScratch(word: string | null = null) {
+describe('work_scratch_changed', () => {
+	/** Work in the document, with a picker answering `chosen` and a back end that records each folder saved and answers `word`. */
+	function openScratch(chosen: string | null, word: string | null = null) {
 		const saved: (string | null)[] = [];
 		const backend = {
+			chooseFolder: async () => chosen,
 			setScratchDir: async (dir: string | null) => {
 				saved.push(dir);
 				return word;
 			}
 		} as Backend;
 		const app = new AppState(backend);
-		const view: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+		const view: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
 		app.view = view;
 		shown = mount(Work, { target: document.body, props: { app, status } });
 		flushSync();
-		const field = document.querySelector<HTMLInputElement>('#scratch-dir')!;
-		return { saved, field };
+		return { saved };
 	}
 
-	for (const how of ['blur', 'enter'] as const) {
-		test(`a folder typed, then ${how}: saved once, trimmed`, async () => {
-			const { saved, field } = openScratch();
-			typeInto(field, ' E:\\big ');
-			expect(saved).toEqual([]);
-			await leave(field, how);
-			expect(saved).toEqual(['E:\\big']);
-		});
-	}
+	test('nothing is typed: the card has no field', () => {
+		openScratch(null);
+		expect(document.querySelector('input')).toBeNull();
+		expect(document.getElementById('scratch-root')!.textContent!.trim()).toBe('C:\\data');
+	});
 
-	test('a folder refused: the field goes back and says why', async () => {
-		const { saved, field } = openScratch('unusable');
-		typeInto(field, 'E:\\big');
-		await leave(field, 'blur');
-		await tick();
-		flushSync();
+	test('change folder… pressed: the folder chosen is saved, once', async () => {
+		const { saved } = openScratch('E:\\big');
+		button('change folder…').click();
+		await settled();
 		expect(saved).toEqual(['E:\\big']);
-		expect(field.value).toBe('');
+	});
+
+	test('a picker closed without a folder saves nothing', async () => {
+		const { saved } = openScratch(null);
+		button('change folder…').click();
+		await settled();
+		expect(saved).toEqual([]);
+		expect(document.getElementById('scratch-message')!.textContent!.trim()).toBe('');
+	});
+
+	test('a folder refused: the card says why, and the folder shown stays', async () => {
+		const { saved } = openScratch('E:\\big', 'unusable');
+		button('change folder…').click();
+		await settled();
+		expect(saved).toEqual(['E:\\big']);
 		expect(document.getElementById('scratch-message')!.textContent!.trim()).toBe(
 			'that folder cannot be used: it cannot be made or written to, or another copy of the app is using it.'
 		);
-		expect(field.getAttribute('aria-invalid')).toBe('true');
+		expect(document.getElementById('scratch-root')!.textContent!.trim()).toBe('C:\\data');
 	});
 });

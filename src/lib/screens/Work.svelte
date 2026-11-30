@@ -1,6 +1,7 @@
 <script lang="ts">
-	import type { AppState, Counts, Finished, Status } from '$lib/app.svelte';
+	import type { AppState, Finished, Status } from '$lib/app.svelte';
 	import Button from '$lib/components/Button.svelte';
+	import Icon from '$lib/components/Icon.svelte';
 	import ScratchDisk from '$lib/components/ScratchDisk.svelte';
 	import Toggle from '$lib/components/Toggle.svelte';
 	import { bytes, connectionText, grouped, reasonText, stageText, text } from '$lib/text';
@@ -27,10 +28,8 @@
 		return text.work.failed(reasonText(finished.reason ?? ''));
 	}
 
-	/** The line of "processed" for one kind. */
-	function processed(say: typeof text.work.images, counts: Counts): string {
-		return say(grouped(counts.count), counts.count === 1, bytes(counts.originalBytes), bytes(counts.variantBytes));
-	}
+	/** The kinds of "processed", in the order of their cards. */
+	const KINDS = ['images', 'videos'] as const;
 </script>
 
 <div class="flex flex-col gap-6">
@@ -89,10 +88,33 @@
 		{/if}
 	</section>
 
-	<section class="flex flex-col gap-1" aria-labelledby="processed-heading">
+	<!-- A card for each kind: how many, large, then the sizes of their originals and of their variants. -->
+	<section class="flex flex-col gap-2.5" aria-labelledby="processed-heading">
 		<h2 id="processed-heading" class="text-lg font-extrabold">{text.work.processed}</h2>
-		<p class="tabular-nums">{processed(text.work.images, status.stats.images)}</p>
-		<p class="tabular-nums">{processed(text.work.videos, status.stats.videos)}</p>
+		<div class="grid grid-cols-2 gap-3">
+			{#each KINDS as kind (kind)}
+				{@const counts = status.stats[kind]}
+				<div role="group" aria-labelledby="processed-{kind}" class="min-w-0 rounded-2xl bg-surface p-4">
+					<div class="flex items-center justify-between gap-3">
+						<h3 id="processed-{kind}" class="font-bold">{text.work.kinds[kind]}</h3>
+						<Icon name={kind} class="text-muted" />
+					</div>
+					<p data-count class="mt-0.5 text-[2.5rem] leading-[1.15] font-extrabold tracking-[-0.01em] tabular-nums [overflow-wrap:anywhere]">
+						{grouped(counts.count)}
+					</p>
+					<dl class="mt-3.5 grid gap-1 border-t border-line pt-3 text-sm">
+						<div class="flex justify-between gap-4">
+							<dt class="text-muted">{text.work.originals}</dt>
+							<dd class="font-bold tabular-nums">{bytes(counts.originalBytes)}</dd>
+						</div>
+						<div class="flex justify-between gap-4">
+							<dt class="text-muted">{text.work.variants}</dt>
+							<dd class="font-bold tabular-nums">{bytes(counts.variantBytes)}</dd>
+						</div>
+					</dl>
+				</div>
+			{/each}
+		</div>
 	</section>
 
 	{#if status.recent.length > 0}

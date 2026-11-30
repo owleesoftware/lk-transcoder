@@ -46,7 +46,7 @@ const status: Status = {
 
 function page(shown: Status): string {
 	const app = new AppState({} as Backend);
-	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
 	app.view = view;
 	const { body } = render(Work, { props: { app, status: shown } });
 	return body.replace(/<!--.*?-->/g, '');
@@ -119,7 +119,7 @@ describe('work_screen_updates', () => {
 	/** The Work screen of an app set up by `set`. */
 	function shown(set: (app: AppState) => void, s: Status = status): string {
 		const app = new AppState({} as Backend);
-		app.view = { screen: 'work', status: s, version: '0.1.5', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+		app.view = { screen: 'work', status: s, version: '0.1.5', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
 		set(app);
 		const { body } = render(Work, { props: { app, status: s } });
 		return body.replace(/<!--.*?-->/g, '');
@@ -156,7 +156,7 @@ describe('work_screen_updates', () => {
 
 	test('nothing newer found', async () => {
 		const app = new AppState({ updateCheck: async () => null } as unknown as Backend);
-		app.view = { screen: 'work', status, version: '0.1.5', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+		app.view = { screen: 'work', status, version: '0.1.5', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
 		await app.checkForUpdates();
 		const { body: after } = render(Work, { props: { app, status } });
 		expect(region(after.replace(/<!--.*?-->/g, ''), 'updates-message', 'status')).toBe('no newer version was found.');
@@ -188,13 +188,18 @@ describe('work_screen_updates', () => {
 	});
 });
 
+/** What a card's list says for `term`. */
+function said(body: string, term: string): string | undefined {
+	return new RegExp(`<dt[^>]*>${term}</dt>\\s*<dd[^>]*>([^<]*)</dd>`).exec(body)?.[1].trim();
+}
+
 /** The attribute `disabled`, not a class that names it. */
 const DISABLED = /\sdisabled(=""|\s|>|\/)/;
 
 /** The app showing a view of work with this status. */
 function appWith(backend: Backend, shown: Status): AppState {
 	const app = new AppState(backend);
-	app.view = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+	app.view = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
 	return app;
 }
 
@@ -209,6 +214,9 @@ describe('work_screen_scratch', () => {
 
 	const JOB = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
 
+	/** The data folder, which is the scratch folder until another is chosen. */
+	const OWN = 'C:\\Users\\ana\\AppData\\Local\\software.owlee.lightkeeper.transcoder';
+
 	/** The app showing work with `shown`, the scratch folder `dir`, and a back end answering `word`. */
 	function withScratch(shown: Status, dir: string | null, word: string | null = null) {
 		const calls: (string | null)[] = [];
@@ -220,8 +228,20 @@ describe('work_screen_scratch', () => {
 			chooseFolder: async () => 'F:\\chosen'
 		} as Backend;
 		const app = appWith(backend, shown);
-		app.view = { ...app.view!, scratch: { dir, unusable: false } };
+		const root = dir ? `${dir}\\lightkeeper-transcoder` : OWN;
+		app.view = { ...app.view!, scratch: { dir, root, unusable: false } };
 		return { app, calls };
+	}
+
+	/** The part "scratch disk" of Work as `app` shows it. */
+	function part(app: AppState): string {
+		const found = /<section[^>]*aria-labelledby="scratch-heading"[^>]*>([\s\S]*?)<\/section>/.exec(pageOf(app));
+		expect(found, 'the part "scratch disk"').not.toBeNull();
+		return found![1];
+	}
+
+	function buttons(body: string): string[] {
+		return [...body.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((b) => b[1].trim());
 	}
 
 	function button(body: string, name: string): string {
@@ -230,71 +250,70 @@ describe('work_screen_scratch', () => {
 		return found![0];
 	}
 
-	function field(body: string): string {
-		return body.match(/<input[^>]*id="scratch-dir"[^>]*>/)![0];
+	/** The folder the card shows as the one in use. */
+	function folder(body: string): string | undefined {
+		return /<p[^>]*id="scratch-root"[^>]*>([^<]*)<\/p>/.exec(body)?.[1].trim();
 	}
 
-	test('the section: what is kept there, the folder, its two buttons, the size used and free', () => {
-		const body = pageOf(withScratch({ ...status, cacheBytes: 1_500_000_000, scratchFreeBytes: 2_340_000_000_000 }, 'D:\\scratch').app);
-		expect(body).toMatch(/<h2[^>]*>scratch disk<\/h2>/);
-		expect(body).toContain(
-			'the originals downloaded are kept here for 7 days after their last use, with the files of the job in hand.'
-		);
-		expect(body).toContain('folder for the large working files');
-		expect(field(body)).toContain('value="D:\\scratch"');
-		expect(field(body)).not.toMatch(DISABLED);
-		expect(button(body, 'choose folder…')).not.toMatch(DISABLED);
-		expect(button(body, "use the app's own folder")).not.toMatch(DISABLED);
-		expect(body).toContain("leave empty to use the app's own folder.");
-		expect(body).toContain('a change removes the originals kept in the folder before.');
-		expect(body).toContain('1.5 GB used');
-		expect(body).toContain('2.3 TB free on this disk');
-		expect(button(body, 'clear cache')).not.toMatch(DISABLED);
+	test('the card: the folder in use, the size used and the room free, and its three buttons', () => {
+		const body = part(withScratch({ ...status, cacheBytes: 1_500_000_000, scratchFreeBytes: 2_340_000_000_000 }, 'D:\\scratch').app);
+		expect(body).toMatch(/<h2[^>]*id="scratch-heading"[^>]*>scratch disk<\/h2>/);
+		expect(folder(body)).toBe('D:\\scratch\\lightkeeper-transcoder');
+		// A folder of one's own is not named as the app's.
+		expect(body).not.toMatch(/<p[^>]*>\s*the app's own folder\s*<\/p>/);
+		expect(said(body, 'used by this app')).toBe('1.5 GB');
+		expect(said(body, 'free on this disk')).toBe('2.3 TB');
+		expect(buttons(body)).toEqual(['change folder…', "use the app's own folder", 'clear cache']);
+		for (const name of buttons(body)) expect(button(body, name), name).not.toMatch(DISABLED);
+		// Nothing is typed there, and nothing is explained.
+		expect(body).not.toContain('<input');
+		expect(body).not.toContain('7 days');
+		expect(body).not.toContain('leave empty');
+		expect(body).not.toContain('a change removes');
 		// The lines of its errors and of a job in hand are in the page, empty.
 		expect(body).toMatch(/<p id="scratch-message"[^>]*role="alert"[^>]*>\s*<\/p>/);
 		expect(body).toMatch(/<p id="scratch-held"[^>]*role="status"[^>]*>\s*<\/p>/);
 	});
 
-	test("the app's own folder: the field is empty and its button cannot be pressed", () => {
-		const body = pageOf(withScratch(status, null).app);
-		expect(field(body)).toContain('value=""');
-		expect(button(body, "use the app's own folder")).toMatch(DISABLED);
-		expect(button(body, 'choose folder…')).not.toMatch(DISABLED);
+	test("the app's own folder: its whole path, named as the app's, and no button back to it", () => {
+		const body = part(withScratch(status, null).app);
+		expect(folder(body)).toBe(OWN);
+		expect(body).toMatch(/<p[^>]*>\s*the app's own folder\s*<\/p>/);
+		expect(buttons(body)).toEqual(['change folder…', 'clear cache']);
+		expect(button(body, 'change folder…')).not.toMatch(DISABLED);
 	});
 
 	test('no free space said when the system cannot be asked', () => {
-		const body = pageOf(withScratch({ ...status, cacheBytes: 0, scratchFreeBytes: null }, null).app);
-		expect(body).toContain('0 B used');
+		const body = part(withScratch({ ...status, cacheBytes: 0, scratchFreeBytes: null }, null).app);
+		expect(said(body, 'used by this app')).toBe('0 B');
 		expect(body).not.toContain('free on this disk');
 	});
 
 	test('a job in hand: the folder cannot be changed, and the line says why', () => {
-		const body = pageOf(withScratch({ ...status, job: JOB }, 'D:\\scratch').app);
+		const body = part(withScratch({ ...status, job: JOB }, 'D:\\scratch').app);
 		expect(body).toMatch(/role="status"[^>]*>\s*the scratch disk can be changed when the job in hand has finished\./);
-		expect(field(body)).toMatch(DISABLED);
-		expect(button(body, 'choose folder…')).toMatch(DISABLED);
+		expect(button(body, 'change folder…')).toMatch(DISABLED);
 		expect(button(body, "use the app's own folder")).toMatch(DISABLED);
 	});
 
-	test('each word has its sentence under the field', async () => {
+	test('each word has its sentence in the card', async () => {
 		for (const [word, sentence] of [
-			['folder', 'enter the whole path of a folder, or leave it empty.'],
+			['folder', 'that is not the whole path of a folder.'],
 			['unusable', 'that folder cannot be used: it cannot be made or written to, or another copy of the app is using it.'],
 			['job', 'the folder was not changed: a job is in hand. change it when the job has finished.'],
 			['settings', 'the setting could not be saved. try again.']
 		]) {
 			const { app, calls } = withScratch(status, null, word);
-			app.editScratch('E:\\big');
-			await app.commitScratch();
-			expect(calls).toEqual(['E:\\big']);
-			const body = pageOf(app);
+			await app.chooseScratch();
+			expect(calls).toEqual(['F:\\chosen']);
+			const body = part(app);
 			expect(body, word).toMatch(new RegExp(`<p id="scratch-message"[^>]*role="alert"[^>]*>\\s*${sentence.replace('.', '\\.')}`));
-			expect(field(body), word).toContain('aria-invalid="true"');
-			expect(field(body), word).toContain('value=""');
+			// Refused, the folder in use is the one it was.
+			expect(folder(body), word).toBe(OWN);
 		}
 	});
 
-	test('choose folder saves the folder chosen; the own folder saves none', async () => {
+	test('change folder saves the folder chosen; the own folder saves none', async () => {
 		const { app, calls } = withScratch(status, 'D:\\scratch');
 		await app.chooseScratch();
 		await app.useOwnScratch();
@@ -327,36 +346,31 @@ describe('work_screen_scratch', () => {
 });
 
 describe('work_screen_processed', () => {
-	/** The lines of the part "processed". */
-	function lines(body: string): string[] {
+	/** The cards of the part "processed": the name of each, its count and its two sizes. */
+	function cards(body: string) {
 		const part = /<section[^>]*aria-labelledby="processed-heading"[^>]*>([\s\S]*?)<\/section>/.exec(body);
 		expect(part, 'the part "processed"').not.toBeNull();
 		expect(part![1]).toMatch(/<h2[^>]*id="processed-heading"[^>]*>processed<\/h2>/);
-		return [...part![1].matchAll(/<p[^>]*>([^<]*)<\/p>/g)].map((p) => p[1].trim());
+		return [...part![1].matchAll(/<div[^>]*role="group"[^>]*aria-labelledby="([^"]*)"[^>]*>([\s\S]*?)<\/dl>/g)].map(
+			([, id, card]) => ({
+				name: new RegExp(`<h3[^>]*id="${id}"[^>]*>([^<]*)</h3>`).exec(card)?.[1].trim(),
+				count: /<p[^>]*data-count[^>]*>([^<]*)<\/p>/.exec(card)?.[1].trim(),
+				originals: said(card, 'originals'),
+				variants: said(card, 'variants'),
+				// A small picture of the kind, which the name already says.
+				picture: /<svg[^>]*aria-hidden="true"[^>]*>/.test(card)
+			})
+		);
 	}
 
-	test('a fresh install shows zeros', () => {
-		expect(lines(page(status))).toEqual([
-			'0 images · 0 B of originals · 0 B of variants',
-			'0 videos · 0 B of originals · 0 B of variants'
+	test('a card for images and one for videos; a fresh install shows zeros', () => {
+		expect(cards(page(status))).toEqual([
+			{ name: 'images', count: '0', originals: '0 B', variants: '0 B', picture: true },
+			{ name: 'videos', count: '0', originals: '0 B', variants: '0 B', picture: true }
 		]);
 	});
 
-	test('one of each is said in the singular', () => {
-		const body = page({
-			...status,
-			stats: {
-				images: { count: 1, originalBytes: 3_200_000, variantBytes: 410_000 },
-				videos: { count: 1, originalBytes: 52_000_000, variantBytes: 9_000_000 }
-			}
-		});
-		expect(lines(body)).toEqual([
-			'1 image · 3.2 MB of originals · 410 kB of variants',
-			'1 video · 52 MB of originals · 9 MB of variants'
-		]);
-	});
-
-	test('many: the counts grouped in thousands, the sizes in decimal units', () => {
+	test('the counts grouped in thousands, the sizes in decimal units', () => {
 		const body = page({
 			...status,
 			stats: {
@@ -364,10 +378,14 @@ describe('work_screen_processed', () => {
 				videos: { count: 2_500_000, originalBytes: 1_500_000_000_000, variantBytes: 999 }
 			}
 		});
-		expect(lines(body)).toEqual([
-			'1,204 images · 3.2 GB of originals · 410 MB of variants',
-			'2,500,000 videos · 1.5 TB of originals · 999 B of variants'
+		expect(cards(body)).toEqual([
+			{ name: 'images', count: '1,204', originals: '3.2 GB', variants: '410 MB', picture: true },
+			{ name: 'videos', count: '2,500,000', originals: '1.5 TB', variants: '999 B', picture: true }
 		]);
+	});
+
+	test('no line of words joined by dots', () => {
+		expect(page(status)).not.toContain(' · ');
 	});
 });
 

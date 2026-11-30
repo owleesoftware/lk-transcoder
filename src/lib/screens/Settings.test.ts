@@ -66,7 +66,7 @@ function limitFields(body: string) {
 /** The app showing a view of work with this status. */
 function appWith(backend: Backend, shown: Status): AppState {
 	const app = new AppState(backend);
-	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+	const view: View = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
 	app.view = view;
 	return app;
 }

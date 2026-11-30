@@ -32,7 +32,7 @@ function onScratch(word: string | null = null) {
 		version: '0.1.0',
 		notice: null,
 		tools: READY,
-		scratch: { dir: DIR, unusable: true }
+		scratch: { dir: DIR, root: `${DIR}\\lightkeeper-transcoder`, unusable: true }
 	};
 	app.view = view;
 	return { app, calls };

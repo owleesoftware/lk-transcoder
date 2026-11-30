@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use engine::settings::Limits;
 use engine::tools::Tools;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, RunEvent, State, WebviewWindow, WindowEvent,
+};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::app::{App, Downloads, ToolSource, View};
@@ -297,6 +299,48 @@ fn focus(handle: &AppHandle) {
     }
 }
 
+/// The size the window had at its start before 0.2.2, the least it starts
+/// at where the screen has the room, and the size `tauri.conf.json` gives
+/// it while no screen has answered.
+const FIRST_SMALLEST: (f64, f64) = (720.0, 560.0);
+/// The most it starts at, however large the screen: the screens are one
+/// column, and a wider window only adds ground around it.
+const FIRST_LARGEST: (f64, f64) = (1440.0, 1000.0);
+/// The shares of the screen it starts at: the size Seb drew the window to
+/// on a 4K screen scaled to 175% (2026-11-30).
+const FIRST_SHARE: (f64, f64) = (0.6, 0.78);
+
+/// The size the window starts at on a screen whose work area (what the
+/// taskbar leaves) is `area`, both in the pixels the system scales.
+fn first_size(area: (f64, f64)) -> (f64, f64) {
+    let side = |area: f64, share: f64, smallest: f64, largest: f64| {
+        (area * share).round().clamp(smallest, largest).min(area)
+    };
+    (
+        side(area.0, FIRST_SHARE.0, FIRST_SMALLEST.0, FIRST_LARGEST.0),
+        side(area.1, FIRST_SHARE.1, FIRST_SMALLEST.1, FIRST_LARGEST.1),
+    )
+}
+
+/// Sizes the main window for its screen, centres it there and shows it.
+/// The window is made hidden (`visible` in `tauri.conf.json`), so that it
+/// is never seen at another size first; it is shown whatever the screen
+/// answers, at the configuration's size when it answers nothing. The size
+/// is not remembered: every start is sized anew.
+fn place(window: &WebviewWindow) {
+    if let Ok(Some(screen)) = window.current_monitor() {
+        let scale = screen.scale_factor();
+        let area = screen.work_area().size;
+        let (width, height) = first_size((
+            f64::from(area.width) / scale,
+            f64::from(area.height) / scale,
+        ));
+        let _ = window.set_size(LogicalSize::new(width, height));
+        let _ = window.center();
+    }
+    let _ = window.show();
+}
+
 /// Starts the app and runs until it quits.
 pub fn run() {
     run_with(Arc::new(Keyring::new()));
@@ -319,6 +363,10 @@ fn run_with(store: Arc<dyn CredentialStore>) {
         .manage(Asked::default())
         .manage(Updates::default())
         .setup(|tauri_app| {
+            // First: nothing below may leave the window hidden.
+            if let Some(window) = tauri_app.get_webview_window("main") {
+                place(&window);
+            }
             let handle = tauri_app.handle().clone();
             let app = App::new(
                 store,
@@ -393,7 +441,39 @@ fn run_with(store: Arc<dyn CredentialStore>) {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{Close, on_close};
+    use super::{Close, first_size, on_close};
+
+    /// The window starts at a share of its screen: about six tenths of the
+    /// width and nearly four fifths of the height of what the taskbar
+    /// leaves, in the pixels the system scales.
+    #[test]
+    fn the_window_starts_at_a_share_of_its_screen() {
+        // A 4K screen scaled to 175%, as Seb drew the window on his.
+        assert_eq!(first_size((2194.0, 1194.0)), (1316.0, 931.0));
+        // Full HD, not scaled.
+        assert_eq!(first_size((1920.0, 1040.0)), (1152.0, 811.0));
+        // A small laptop.
+        assert_eq!(first_size((1366.0, 728.0)), (820.0, 568.0));
+        // Never under the size it had before, where the screen has the room.
+        assert_eq!(first_size((1024.0, 728.0)), (720.0, 568.0));
+        assert_eq!(first_size((800.0, 600.0)), (720.0, 560.0));
+        // Never over the screen.
+        assert_eq!(first_size((640.0, 440.0)), (640.0, 440.0));
+        // Nor ever larger on a very large one.
+        assert_eq!(first_size((3440.0, 1400.0)), (1440.0, 1000.0));
+    }
+
+    /// The window is made hidden, at the size it has when no screen
+    /// answers; `place` sizes it for its screen and shows it.
+    #[test]
+    fn the_window_is_made_hidden_and_shown_once_sized() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let window = &file["app"]["windows"][0];
+        assert_eq!(window["visible"], false);
+        assert_eq!(window["width"], 720);
+        assert_eq!(window["height"], 560);
+    }
 
     #[test]
     fn a_close_quits_unless_a_job_is_in_hand() {

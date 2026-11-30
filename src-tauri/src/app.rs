@@ -160,6 +160,9 @@ pub struct View {
 pub struct ScratchView {
     /// As the person gave it; `None` is the app's own data folder.
     pub dir: Option<String>,
+    /// The folder in use, which the page shows: the scratch root, so the
+    /// data folder itself or the app's own folder inside the one chosen.
+    pub root: String,
     /// The engine was not started: the scratch root in the folder chosen
     /// could not be made or written to. Shown instead of Work.
     pub unusable: bool,
@@ -296,6 +299,18 @@ fn scratch_root(data_dir: &Path, chosen: Option<&Path>) -> PathBuf {
     match chosen {
         Some(chosen) => chosen.join(SCRATCH_FOLDER),
         None => data_dir.to_owned(),
+    }
+}
+
+/// The scratch folder as the page shows it: the folder `chosen` and the
+/// root in use, not held back.
+fn scratch_view(data_dir: &Path, chosen: &Option<PathBuf>) -> ScratchView {
+    ScratchView {
+        dir: shown(chosen),
+        root: scratch_root(data_dir, chosen.as_deref())
+            .to_string_lossy()
+            .into_owned(),
+        unusable: false,
     }
 }
 
@@ -472,10 +487,7 @@ impl App {
                 vips_dir: shown(&kept.vips_dir),
                 download_failed: false,
             },
-            scratch: ScratchView {
-                dir: shown(&kept.scratch_dir),
-                unusable: false,
-            },
+            scratch: scratch_view(&data_dir, &kept.scratch_dir),
         });
         App {
             inner: Arc::new(Inner {
@@ -1375,10 +1387,7 @@ impl Inner {
         };
         let (before, kept) = saved?;
         self.publish(|view| {
-            view.scratch = ScratchView {
-                dir: shown(&kept.scratch_dir),
-                unusable: false,
-            };
+            view.scratch = scratch_view(&self.data_dir, &kept.scratch_dir);
         });
         Ok(before)
     }

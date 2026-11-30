@@ -51,7 +51,7 @@ function open() {
 		}
 	} as Backend;
 	const app = new AppState(backend);
-	const view: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+	const view: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
 	app.view = view;
 	shown = mount(Settings, { target: document.body, props: { app, status, version: '0.1.0' } });
 	flushSync();

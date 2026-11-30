@@ -2121,6 +2121,12 @@ fn scratch_of(view: &View) -> Value {
     serde_json::to_value(view).unwrap()["scratch"].clone()
 }
 
+/// The scratch part of a view on the app's own folder: nothing chosen, and
+/// the data folder said as the folder in use.
+fn own_scratch(w: &World) -> Value {
+    json!({ "dir": null, "root": w.dir.path(), "unusable": false })
+}
+
 fn text(path: &Path) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
@@ -2177,7 +2183,7 @@ async fn a_scratch_folder_of_ones_own_holds_the_work() {
     let app = w.app();
     app.start().await;
     let view = online(&app, "the engine in the data folder").await;
-    assert_eq!(scratch_of(&view), json!({ "dir": null, "unusable": false }));
+    assert_eq!(scratch_of(&view), own_scratch(&w));
     let data = w.dir.path();
     // What the data folder holds: an original of the cache, a file left in
     // `work/`, and the app's own files, which stay.
@@ -2193,7 +2199,7 @@ async fn a_scratch_folder_of_ones_own_holds_the_work() {
     let view = online(&app, "the engine in the scratch folder").await;
     assert_eq!(
         scratch_of(&view),
-        json!({ "dir": chosen.path(), "unusable": false })
+        json!({ "dir": chosen.path(), "root": chosen.path().join(SCRATCH), "unusable": false })
     );
     assert_eq!(kept_scratch(&w).as_deref(), Some(chosen.path()));
     let root = chosen.path().join(SCRATCH);
@@ -2262,7 +2268,7 @@ async fn back_to_the_apps_own_folder_removes_only_what_the_app_made() {
 
         assert_eq!(app.set_scratch_dir(None).await, Ok(()));
         let view = online(&app, "the engine in the data folder").await;
-        assert_eq!(scratch_of(&view), json!({ "dir": null, "unusable": false }));
+        assert_eq!(scratch_of(&view), own_scratch(&w));
         assert_eq!(kept_scratch(&w), None);
         if own_file {
             // Kept, with the person's file alone in it.
@@ -2321,7 +2327,7 @@ async fn the_scratch_folder_is_left_alone_while_a_job_is_in_hand() {
     assert!(app.busy(), "the job goes on");
     let view = app.view().borrow().clone();
     assert_eq!(view.screen, Screen::Work);
-    assert_eq!(scratch_of(&view), json!({ "dir": null, "unusable": false }));
+    assert_eq!(scratch_of(&view), own_scratch(&w));
     app.quit().await;
 }
 
@@ -2355,7 +2361,7 @@ async fn a_scratch_folder_that_cannot_be_used_is_refused() {
     );
     let view = online(&app, "the engine again").await;
     assert_eq!(view.screen, Screen::Work);
-    assert_eq!(scratch_of(&view), json!({ "dir": null, "unusable": false }));
+    assert_eq!(scratch_of(&view), own_scratch(&w));
     assert!(w.dir.path().join("originals").is_dir());
     assert_eq!(names(chosen.path()), ["a file"]);
     app.quit().await;
@@ -2383,7 +2389,10 @@ async fn a_kept_scratch_folder_that_cannot_be_used_holds_the_engine() {
     assert_eq!(view.screen, Screen::Work, "{}", json(&view));
     assert!(view.status.is_none());
     assert_eq!(view.notice, None);
-    assert_eq!(scratch_of(&view), json!({ "dir": gone, "unusable": true }));
+    assert_eq!(
+        scratch_of(&view),
+        json!({ "dir": gone, "root": gone.join(SCRATCH), "unusable": true })
+    );
     assert!(w.stored().is_some(), "the key is kept");
     assert_eq!(kept_scratch(&w), Some(gone.clone()));
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -2398,7 +2407,10 @@ async fn a_kept_scratch_folder_that_cannot_be_used_holds_the_engine() {
     std::fs::remove_file(&file).unwrap();
     assert_eq!(app.retry_scratch().await, Ok(()));
     let view = online(&app, "the engine in the scratch folder").await;
-    assert_eq!(scratch_of(&view), json!({ "dir": gone, "unusable": false }));
+    assert_eq!(
+        scratch_of(&view),
+        json!({ "dir": gone, "root": gone.join(SCRATCH), "unusable": false })
+    );
     assert!(gone.join(SCRATCH).join("originals").is_dir());
     app.quit().await;
 
@@ -2410,7 +2422,7 @@ async fn a_kept_scratch_folder_that_cannot_be_used_holds_the_engine() {
     assert_eq!(scratch_of(&again.view().borrow())["unusable"], true);
     assert_eq!(again.set_scratch_dir(None).await, Ok(()));
     let view = online(&again, "the engine in the data folder").await;
-    assert_eq!(scratch_of(&view), json!({ "dir": null, "unusable": false }));
+    assert_eq!(scratch_of(&view), own_scratch(&w));
     assert_eq!(kept_scratch(&w), None);
     assert!(w.dir.path().join("originals").is_dir());
     again.quit().await;
@@ -2546,7 +2558,7 @@ async fn a_scratch_folder_the_engine_refuses_changes_nothing() {
         assert_eq!(std::fs::read(&old).unwrap(), b"an original");
         assert_eq!(kept_scratch(&w), None);
         let view = online(&app, "the engine in the data folder").await;
-        assert_eq!(scratch_of(&view), json!({ "dir": null, "unusable": false }));
+        assert_eq!(scratch_of(&view), own_scratch(&w));
     }
     other.stop().await;
     app.quit().await;

@@ -27,7 +27,7 @@ const status: Status = {
 	}
 };
 
-const OWN_SCRATCH = { dir: null, unusable: false };
+const OWN_SCRATCH = { dir: null, root: 'C:\\data', unusable: false };
 const connectView: View = { screen: 'connect', status: null, version: '0.1.0', notice: null, tools: READY, scratch: OWN_SCRATCH };
 const workView: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY, scratch: OWN_SCRATCH };
 
@@ -654,7 +654,7 @@ describe('tools_held_and_busy', () => {
 });
 
 describe('scratch', () => {
-	const UNUSABLE = { dir: 'E:\\scratch', unusable: true };
+	const UNUSABLE = { dir: 'E:\\scratch', root: 'E:\\scratch\\lightkeeper-transcoder', unusable: true };
 
 	test('a scratch folder that cannot be used is shown instead of work, after the tools, never over connect', async () => {
 		const f = fake({ ...workView, status: null, scratch: UNUSABLE });
@@ -686,40 +686,29 @@ describe('scratch', () => {
 		expect(app.scratchMessage).toBe('');
 	});
 
-	test('a folder typed is saved trimmed, once; empty is the app\'s own folder', async () => {
-		const f = fake({ ...workView, scratch: { dir: 'D:\\scratch', unusable: false } });
-		const app = new AppState(f.backend);
-		await app.init();
-		expect(app.scratchText).toBe('D:\\scratch');
-		app.editScratch('  E:\\big  ');
-		expect(app.scratchText).toBe('  E:\\big  ');
-		await app.commitScratch();
-		// Unchanged: nothing is sent.
-		app.editScratch('D:\\scratch');
-		await app.commitScratch();
-		app.editScratch('   ');
-		await app.commitScratch();
-		expect(f.calls).toEqual(['view', 'setScratchDir E:\\big', 'setScratchDir null']);
-		expect(app.scratchText).toBe('D:\\scratch');
-	});
-
-	test('each word has its sentence, and the field goes back', async () => {
+	test('each word has its sentence, after a folder chosen and after a try again', async () => {
 		for (const [word, sentence] of [
-			['folder', 'enter the whole path of a folder, or leave it empty.'],
+			['folder', 'that is not the whole path of a folder.'],
 			['unusable', 'that folder cannot be used: it cannot be made or written to, or another copy of the app is using it.'],
 			['job', 'the folder was not changed: a job is in hand. change it when the job has finished.'],
 			['settings', 'the setting could not be saved. try again.']
 		]) {
-			const f = fake(workView, null, async () => null, word);
+			const f = fake(workView, null, async () => null, word, 'F:\\other');
 			const app = new AppState(f.backend);
 			await app.init();
-			app.editScratch('scratch');
-			await app.commitScratch();
-			expect(app.scratchText, word).toBe('');
+			await app.chooseScratch();
+			expect(f.calls, word).toEqual(['view', 'chooseFolder', 'setScratchDir F:\\other']);
 			expect(app.scratchMessage, word).toBe(sentence);
 			// A try again that fails says it too.
 			await app.retryScratch();
 			expect(app.scratchMessage, word).toBe(sentence);
+		}
+	});
+
+	test('nothing is typed: the folder is chosen in the system\'s picker or given back', () => {
+		const app = new AppState(fake(workView).backend);
+		for (const gone of ['scratchText', 'editScratch', 'commitScratch']) {
+			expect(gone in app, gone).toBe(false);
 		}
 	});
 
@@ -867,15 +856,6 @@ describe('sentences_that_stop_being_true', () => {
 		f.sendView({ ...workView, status: { ...status, job: JOB, percent: 50 } as typeof status });
 		expect(app.scratchMessage).toBe(JOB_SENTENCE);
 		f.sendView(workView);
-		expect(app.scratchMessage).toBe('');
-	});
-
-	test('the job word goes when the field is edited', async () => {
-		const f = fake({ ...workView, status: { ...status, job: JOB } }, null, async () => null, 'job');
-		const app = new AppState(f.backend);
-		await app.init();
-		await app.useOwnScratch();
-		app.editScratch('E:\\');
 		expect(app.scratchMessage).toBe('');
 	});
 

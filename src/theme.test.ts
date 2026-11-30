@@ -29,3 +29,18 @@ describe('the fills', () => {
 		expect(lit).toMatch(/linear-gradient\(\s*90deg,\s*rgb\(var\(--lit, 255 229 0\) \/ var\(--lit-strength, 0\.22\)\) 0%/);
 	});
 });
+
+describe('the field', () => {
+	// Not the web client's: its field is 58 pixels tall, drawn for a sign-in
+	// form, and far too large beside this app's text and buttons (Seb,
+	// 2026-11-30).
+	test('a field is 40 pixels tall, with the corner of a button', () => {
+		const field = (/@utility field \{\s*@apply ([^;]*);/.exec(css)?.[1] ?? '').split(/\s+/);
+		// 24 of line, 6 above and below, an edge of 2 around.
+		expect(field).toEqual(expect.arrayContaining(['text-base', 'py-1.5', 'border-2', 'px-3', 'rounded-xl']));
+		expect(field).not.toEqual(expect.arrayContaining(['py-3.5']));
+		expect(field).not.toEqual(expect.arrayContaining(['border-[3px]']));
+		expect(field).not.toEqual(expect.arrayContaining(['rounded-2xl']));
+	});
+});
+

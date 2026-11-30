@@ -209,12 +209,25 @@ Tests that run no encode take nothing.
   (`SERVICE` in `src-tauri/src/store.rs` stays "Lightkeeper Transcoder", or
   an installed app would lose its key).
 - Work shows, top to bottom: the header, the switch "enabled", the job in
-  hand, "processed" (one line for images and one for videos from the
-  status's `stats`, see "What was processed": "1,204 images · 3.2 GB of
-  originals · 410 MB of variants", the count grouped in thousands, the
-  sizes from `bytes()`, "image" or "video" when the count is 1, zeros shown
-  as zeros), "last results" (when there are any), "scratch disk" (see "The
-  scratch disk"), then the version and "check for updates".
+  hand, "processed" (two cards side by side, "images" and "videos", from
+  the status's `stats`, see "What was processed": the name with a small
+  picture of the kind, the count large and grouped in thousands, then
+  "originals" and "variants" with their sizes from `bytes()`; zeros shown
+  as zeros; lines of words joined by dots until 0.2.1, which Seb threw out
+  on 2026-11-30), "last results" (when there are any), "scratch disk" (a
+  card too, see "The scratch disk"), then the version and "check for
+  updates".
+- The window starts at a share of its screen (`first_size` and `place` in
+  `src-tauri/src/lib.rs`; Seb, 2026-11-30, who drew it to that size on a 4K
+  screen scaled to 175%): six tenths of the width and 78 hundredths of the
+  height of the screen's work area, in the pixels the system scales, never
+  under 720 by 560 where the screen has the room, never over 1440 by 1000,
+  never over the work area, and centred. `tauri.conf.json` makes the window
+  hidden at 720 by 560 (`visible` false), and the first thing `setup` does
+  is size it and show it, so it is never seen at another size first; a
+  screen that answers nothing leaves it at 720 by 560, shown. The size is
+  not remembered: every start is sized anew. Only a Windows PC proves
+  `place` (the test is of `first_size` and of the configuration).
 - Work says how the connection stands with a light before the words
   (`lights` in `Work.svelte`): the main green, glowing, for online (the
   `glow` animation of `src/app.css`, still when the system asks for less
@@ -303,8 +316,8 @@ Tests that run no encode take nothing.
   rendered to text with `svelte/server`, and `dom`, the `*.dom.test.ts`
   files, where a screen is mounted in `jsdom` with Svelte's browser build
   and typed into a character at a time (`Settings.dom.test.ts`, the fields
-  of Limits; `Work.dom.test.ts`, the scratch disk's folder, and the switch
-  "enabled" pressed).
+  of Limits; `Work.dom.test.ts`, the scratch disk's "change folder…" and the
+  switch "enabled" pressed).
 - The theme is copied from the web client by hand, to keep in step by hand:
   `src/app.css` is its `src/app.css` (comments about the web client's own
   files taken out, and its `choice` utility, unused here, whose `data:` image
@@ -320,6 +333,16 @@ Tests that run no encode take nothing.
   red, and notification, neutral, warning and error are the web client's
   slightly darker ones; `src/theme.test.ts` and `Button.test.ts` hold it.
   `static/grain.png` is this repo's own.
+  Three things are this app's own and not the web client's (Seb,
+  2026-11-30). The `field` utility is smaller: 40 pixels tall (`py-1.5`, an
+  edge of two pixels) with the corner of a button (`rounded-xl`), where the
+  web client's is 58 with a larger corner, drawn for a sign-in form and far
+  too large beside this app's text and buttons; `src/theme.test.ts` holds
+  it. `Button` takes `on` (`page` or `card`): a `secondary` button takes the
+  ground it is not on, `surface` on the page and `page` on a card, so that
+  it stands off a card. And `Icon.svelte` draws the app's three small
+  pictures itself (`images`, `videos`, `folder`: line drawings in a square
+  of 24, hidden from a screen reader), with no icon package added.
   The typefaces are the same `@fontsource-variable` packages, bundled, so no
   request leaves the app for a font.
 - The app's icon is the emblem of the Lightkeeper logo (the L and the sun)
@@ -415,13 +438,22 @@ Tests that run no encode take nothing.
   left alone.
 - Work's "scratch disk" (`src/lib/components/ScratchDisk.svelte`; in
   Settings until 0.1.5, and there no more: one home for a setting; once
-  "downloaded originals"): what is kept there,
-  the folder as a field like the tools' (saved when left or on Enter),
-  "choose folder…" and "use the app's own folder", that a change removes
-  the originals kept before, the size used and the free space, "clear
-  cache", disabled while a job is in hand, with a sentence for each of
-  `folder`, `unusable`, `job` and `settings` (the `job` sentence goes when
-  the job in hand ends or the field is edited).
+  "downloaded originals") is a card that shows the folder in use and little
+  else (Seb, 2026-11-30: "that's all that matters here, the current scratch
+  disk"): the view's `scratch.root`, whole, which is the scratch root as
+  the app resolved it (the data folder, with "the app's own folder" under
+  it, or `<scratchDir>\lightkeeper-transcoder`); "used by this app" (the
+  cache's bytes) and "free on this disk" (left out when the system cannot
+  be asked); and the buttons "change folder…" (the system's picker; the
+  folder chosen is saved at once), "use the app's own folder" (only while
+  another is chosen) and "clear cache". The first two are disabled while a
+  job is in hand. Nothing is typed there and nothing is explained: until
+  0.2.1 it had a field for the folder, empty for the app's own, and four
+  sentences (what is kept and for how long, that empty is the app's own
+  folder, that a change removes the originals kept before), all taken out.
+  The card still has a sentence for each of `folder` ("that is not the
+  whole path of a folder.", which a picker never gives), `unusable`, `job`
+  and `settings` (the `job` sentence goes when the job in hand ends).
 
 ## What was processed
 
