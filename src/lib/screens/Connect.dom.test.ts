@@ -30,7 +30,7 @@ describe('connect_screen_lightkeeper_dom', () => {
 			}
 		} as Backend;
 		const app = new AppState(backend);
-		const view: View = { screen: 'connect', status: null, version: '0.1.0', notice: null, tools: READY };
+		const view: View = { screen: 'connect', status: null, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
 		app.view = view;
 		app.code = 'half a code';
 		shown = mount(Connect, { target: document.body, props: { app } });

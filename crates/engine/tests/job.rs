@@ -113,6 +113,8 @@ async fn world_with(free: u64, limit: Duration) -> World {
         cache: Cache::open(dir.path()).unwrap(),
         tools: support::tools(),
         host: Arc::new(FakeHost(free)),
+        data_dir: dir.path().to_owned(),
+        scratch_dir: dir.path().to_owned(),
         work_dir: dir.path().join("work"),
         encoders: Encoders::default(),
         limits: Mutex::new(JobLimits::NONE),
@@ -910,4 +912,74 @@ async fn an_answer_that_cannot_be_read_fails_the_job() {
     );
     assert_eq!(w.requests("POST", &route("source")).await.len(), 1);
     assert_eq!(w.requests("POST", &route("fail")).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_names_neither_the_data_nor_the_scratch_folder() {
+    let w = world().await;
+    let data = tempfile::tempdir().unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    // A `vips` whose last word quotes a file of each folder, as a tool's
+    // error line does; `vipsheader` is the real one.
+    let stand_ins = tempfile::tempdir().unwrap();
+    let sep = std::path::MAIN_SEPARATOR;
+    let said = format!(
+        "write: \"{}{sep}work\" or \"{}{sep}tools\"\n",
+        root.display(),
+        data.path().display()
+    );
+    let vips = stand_ins
+        .path()
+        .join(format!("vips{}", std::env::consts::EXE_SUFFIX));
+    support::stand_in_at(&vips, "", &said, 1);
+    let ctx = JobContext {
+        client: Client::with_timeout(
+            Credentials {
+                server: Url::parse(&w.server.uri()).unwrap(),
+                key: KEY.into(),
+                account: "ana".into(),
+            },
+            Duration::from_secs(2),
+        ),
+        cache: Cache::open(&root).unwrap(),
+        tools: engine::tools::Tools {
+            vips,
+            ..support::tools()
+        },
+        host: Arc::new(FakeHost(1 << 40)),
+        data_dir: data.path().to_owned(),
+        scratch_dir: root.clone(),
+        work_dir: root.join("work"),
+        encoders: Encoders::default(),
+        limits: Mutex::new(JobLimits::NONE),
+    };
+    let the_job = w.original(&w.pics.flat(64, 48), webp(100_000)).await;
+    w.answer("fail", 204, json!({})).await;
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(10),
+        run_job_with(
+            &ctx,
+            &the_job,
+            &Progress::default(),
+            &CancellationToken::new(),
+            &waits(),
+        ),
+    )
+    .await
+    .expect("the job ends");
+    let expected = format!("write: \"<scratch folder>{sep}work\" or \"<data folder>{sep}tools\"");
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            reason: "encoder_error".into(),
+            detail: expected.clone(),
+            reported: true,
+        }
+    );
+    let fails = w.requests("POST", &route("fail")).await;
+    assert_eq!(
+        body_of(&fails[0]),
+        json!({ "reason": "encoder_error", "detail": expected })
+    );
 }

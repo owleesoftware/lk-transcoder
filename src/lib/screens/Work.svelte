@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { AppState, Finished, Status } from '$lib/app.svelte';
+	import Button from '$lib/components/Button.svelte';
 	import Toggle from '$lib/components/Toggle.svelte';
 	import { connectionText, reasonText, stageText, text } from '$lib/text';
 
@@ -98,4 +99,33 @@
 			</ul>
 		</section>
 	{/if}
+
+	<section class="flex flex-col gap-2" aria-label={text.update.check}>
+		<p class="font-bold">{text.settings.version(app.view?.version ?? '')}</p>
+		<div>
+			<Button
+				variant="secondary"
+				size="compact"
+				busy={app.lookingForUpdates}
+				busyLabel={text.update.looking}
+				aria-describedby="updates-message"
+				onclick={() => app.checkForUpdates()}>{text.update.check}</Button
+			>
+		</div>
+		<!-- Always in the page, so that their sentences are read out when they come. -->
+		<p id="updates-message" role="status" class="text-sm">{app.updatesMessage}</p>
+		{#if app.newer}
+			<div>
+				<Button
+					size="compact"
+					busy={app.installing}
+					busyLabel={text.update.busy}
+					aria-describedby="updates-job updates-install-message"
+					onclick={() => app.installUpdate()}>{text.update.button}</Button
+				>
+			</div>
+		{/if}
+		<p id="updates-job" role="status" class="text-sm text-muted">{app.updateJobMessage}</p>
+		<p id="updates-install-message" role="alert" class="text-sm font-bold text-error-ink">{app.updateMessage}</p>
+	</section>
 </div>

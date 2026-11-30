@@ -102,16 +102,17 @@ Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: sixteen commands (`view`, `connect`, `set_paused`,
+  the thin layer: eighteen commands (`view`, `connect`, `set_paused`,
   `set_force_software`, `set_limits`, `fetch_tools`, `cancel_fetch_tools`,
-  `set_tools_dirs`, `choose_folder` (the system's folder picker, through
+  `set_tools_dirs`, `set_scratch_dir`, `retry_scratch` (see "The scratch
+  disk"), `choose_folder` (the system's folder picker, through
   `tauri-plugin-dialog` from Rust; the page gives no path), `show_licences`,
   `open_lightkeeper`, `clear_cache`, `check_in_again` (one check-in more
   after `update_required`),
   `disconnect`, `quit`, `keep_working`), the update's two
   (`update_check`, which takes `again`, and `update_install`, from
   `src-tauri/src/update.rs`),
-  eighteen in all, the events `view` and `close-asked`, and the window's close.
+  twenty in all, the events `view` and `close-asked`, and the window's close.
   Each command has its own permission (`src-tauri/build.rs`);
   `capabilities/default.json` grants those and the listening to events,
   nothing else (none of the updater plugin's own commands: the update is
@@ -152,10 +153,14 @@ Tests that run no encode take nothing.
 - One copy of the app runs at a time: `tauri-plugin-single-instance` makes a
   second launch bring the first window to the front and end. Behind it,
   `Engine::start` takes an exclusive lock of the system on
-  `<data_dir>/lock` before it touches `work/`, held until the engine's loop
+  `<data_dir>/lock` before it touches `originals/` or `work/` (in the
+  scratch root, see "The scratch disk"), held until the engine's loop
   has ended (the system frees it when the process dies); a second engine on
   the same folder is refused with "Another copy of the app is already using
-  this data folder."
+  this data folder." A scratch root other than the data folder has a lock of
+  its own, `<root>/lock`, taken the same way and held as long: another copy
+  of the app, with another data folder, may have chosen the same folder, and
+  is refused it (`StartError::ScratchInUse`).
 - Closing with a job in hand raises a question; a second close within 3
   seconds of an unanswered question does nothing, a later one quits
   (`on_close` in `lib.rs`), so a broken page never traps the user.
@@ -186,7 +191,7 @@ Tests that run no encode take nothing.
 
 ## The screens
 
-- Connect, Work and Settings (`src/lib/screens/`) only draw the `View` the
+- Connect, Work, Settings and the scratch screen (`src/lib/screens/`) only draw the `View` the
   back end sends and call it through `src/lib/app.svelte.ts`, which takes
   the back end as an argument so that tests pass a fake.
   `src/lib/backend.ts` is the only module that imports `@tauri-apps/api`.
@@ -253,7 +258,10 @@ Tests that run no encode take nothing.
   check-in of the work, it first asks whether the tools are there: without
   them it sends nothing, answers `tools_missing` and sets the status's
   `toolsMissing`, so the app stops the engine and shows the Tools screen
-  rather than take work without its tools. `App` holds
+  rather than take work without its tools; and, with a scratch folder of
+  one's own, whether it is still there (see "The scratch disk"): without
+  it, nothing is sent, the answer is `scratch_missing` and the status's
+  `scratchMissing` is set, so the app shows the scratch screen. `App` holds
   `lifecycle` while that check-in is out, as `clear_cache` does, so a stop
   of the engine (a disconnect, tools gone, a key refused) waits for its
   answer and then owns the handle alone: no loop goes on after a
@@ -292,7 +300,12 @@ Tests that run no encode take nothing.
   (`Toggle` also takes `describedby`, and, having no icon, tells its knob
   from its track by colour alone: grey on the field's ground when off, dark
   on the main colour when on, each held to 3 to 1 in both themes by
-  `Toggle.test.ts`). `static/grain.png` is this repo's own.
+  `Toggle.test.ts`). The fills are the web client's too (Seb, 2026-11-30):
+  `Button` carries `lit` (the grain and a faint yellow light at its two
+  ends), with solid black words on the main colour and white words on the
+  red, and notification, neutral, warning and error are the web client's
+  slightly darker ones; `src/theme.test.ts` and `Button.test.ts` hold it.
+  `static/grain.png` is this repo's own.
   The typefaces are the same `@fontsource-variable` packages, bundled, so no
   request leaves the app for a font.
 - The app's icon is the emblem of the Lightkeeper logo (the L and the sun)
@@ -316,6 +329,83 @@ Tests that run no encode take nothing.
   install and update: `src-tauri/windows/hooks.nsh`, the post-install hook
   that `bundle.windows.nsis.installerHooks` names (`SHChangeNotify` with
   `SHCNE_ASSOCCHANGED`).
+
+## The scratch disk
+
+- The originals downloaded (`originals/`, the cache, `crates/engine/src/cache.rs`)
+  and the work folder (`work/`, one folder per job, emptied at each start)
+  live in the scratch root; the lock, `settings.json`, `tools/` and the GPU
+  trial's files stay in the data folder always. `settings.json`'s
+  `scratchDir` (an absolute path, read like `ffmpegDir`) is the folder the
+  person chose; absent, the scratch root is the data folder itself (where
+  every install kept them before), set, it is
+  `<scratchDir>\lightkeeper-transcoder`: the app never works directly in the
+  chosen folder, which may be `D:\` or hold a `work` of the person's own.
+  The engine's `Config::scratch_dir` is that root, resolved by the app
+  (`scratch_root` in `src-tauri/src/app.rs`). No limit is added: the
+  download's check of free space asks the cache's folder, so the scratch
+  drive. The status carries `scratchFreeBytes`, the free space of the scratch
+  root's drive (`null` when the system cannot be asked), beside `cacheBytes`.
+- Before an engine starts with `scratchDir` set, the app makes the scratch
+  root and proves it can write there (`prove_writable` in `engine.rs`: a
+  small file made and removed; the folders on the way are made one
+  `create_dir` at a time and recorded, and when the proof fails only those
+  are removed again, deepest first and only when empty: a link or a
+  junction already there, its target unplugged, is never removed). The engine then takes the
+  root's lock, makes `originals/`, empties `work/` and writes there; what
+  fails in a scratch root other than the data folder is
+  `StartError::ScratchUnusable` (or `ScratchInUse`), never the data
+  folder's error. When any of it fails, no engine starts, the key is kept,
+  and the view says `scratch.unusable`: the page shows the scratch screen in place of Work
+  (after the tools gate, never over Connect or Update required), "the folder
+  <path> cannot be used: it cannot be made or written to, or another copy of
+  the app is using it. if its drive is unplugged, plug it back in and try
+  again, or choose another folder.", with "try again" (`retry_scratch`,
+  the error `unusable` while it still fails), "choose another folder" and
+  "use the app's own folder" (`set_scratch_dir`). The app never falls back
+  to the data folder by itself: a silent fallback would fill the drive the
+  person meant to spare. Without `scratchDir`, a data folder that cannot be
+  used is Connect with `data_dir`, as before. `scratch.unusable` is set only
+  while the scratch folder is what fails: Connect for another reason, the
+  tools gate taking over and an engine started each clear it, and
+  `retry_scratch` answers `unusable` only then.
+- A scratch drive that goes away while the engine runs: before each
+  check-in with no job in hand, the engine looks that the root still holds
+  `originals/` and `work/` as folders (a look only: nothing is written, so
+  an idle external disk may spin down, and a full drive is no reason to
+  stop: a job then fails for space, as before), as it asks for the tools;
+  when not, it sends no check-in, so it takes no job and
+  fails none, and the status says `scratchMissing`. The app then stops the
+  engine (`stop_if_idle`, as for tools that vanish) and the gate's usual
+  path shows the scratch screen; "try again" brings it back once the drive
+  is there. A job already in hand when the drive goes fails as it would
+  have.
+- `set_scratch_dir(dir)` (empty or `null` is the app's own folder) is ruled
+  as `set_tools_dirs` is: `folder` for a path that is not whole, nothing for
+  the same folder with the engine running, `job` while a job is in hand
+  (also when the check-in out brings one), then the engine stops, the new
+  root is made and proved (`unusable`: nothing saved, the engine started
+  again as it was), `scratchDir` saved (`settings`: nothing changed), and
+  the engine started there through the gate. When the engine refuses the
+  new place (a file in its way, another copy holding it), the setting goes
+  back, the engine starts again in the old place, and the answer is
+  `unusable`: nothing was deleted. Only once the engine works in the new
+  place is the old one cleared: the cache's own files in its `originals/`
+  (and the folder when then empty) and its `work/`, then the old root's lock
+  and the root itself when it was a `lightkeeper-transcoder` of the app's
+  making and is then empty. The two places are compared as the system
+  resolves them (`canonicalize`): the same folder under another spelling is
+  not cleared, and the spelling the person gave is kept. Nothing is copied
+  across drives; nothing else is removed, never the data folder, never a
+  folder that holds the new root, and a place that cannot be reached is
+  left alone.
+- Settings' "scratch disk" (once "downloaded originals"): what is kept there,
+  the folder as a field like the tools' (saved when left or on Enter),
+  "choose folder…" and "use the app's own folder", that a change removes
+  the originals kept before, the size used and the free space, "clear
+  cache", disabled while a job is in hand, with a sentence for each of
+  `folder`, `unusable`, `job` and `settings` (the `job` sentence goes when
+  the job in hand ends or the field is edited).
 
 ## Video jobs
 
@@ -799,6 +889,36 @@ goes however the job ends. A job of a kind the app does not know is still
   version (`0.2.0` from sites stage 3) stops at Update required too, once
   its check-in is answered `update_required`, and looks for the update
   again (below "The screens" and above).
+- Work ends with the version and "check for updates": `update_check` with
+  `again` true (the startup's is `false`), which looks anew and keeps its
+  answer for `update_install` (`Latest` in `src-tauri/src/update.rs`, the
+  same kept answer the look of Update required replaces). The button says
+  "looking for updates…" while it looks (at most the same 10 seconds), then
+  "no newer version was found." (also when GitHub was not reached: the
+  check cannot tell the two apart) or "version X is out." with "update and
+  restart" (the install of Update required, its busy word and failure
+  sentence), and, while a job is in hand, that the job is started again
+  after the update. A version found there never shows Update required and
+  never stops the engine: the app works on until the person installs it (or
+  starts the app again, where the startup check holds). Nothing looks by
+  itself while the app works; a later look takes away the sentence of a
+  failed install. The two ways meet only in that kept answer and the state
+  of the page (`newer`, `lookingForUpdates` for Work's button; `required`,
+  `looking`, `lookedAgain`, `checkedAgain` for Update required, in
+  `app.svelte.ts`): a version offered on Work is required only once the
+  server answers `update_required`, which then looks again by itself.
+- `update_install` (in `lib.rs`) stops the engine before the installer is
+  launched (`App::stop_for_update`): the job in hand is cancelled and the
+  engine stopped as `App::quit` does it, within the same `QUIT_LIMIT`, so
+  that no tool is left running (an encoder left writing in `work/` would
+  keep the new version's engine from emptying it). Work stays shown, the
+  job ended. When the download or the install fails, the engine that ran
+  starts again through the gate (`App::go_on_after_update`) and the failure
+  sentence is shown; from Update required no engine is started: at startup
+  none runs, and an engine the server answered `update_required` is left
+  as it is (its job has already ended and no tool runs; started again, it
+  would check in by itself), so `check_in_again` still reaches it
+  (`an_update_installed_from_update_required_leaves_the_engine_as_it_is`).
 - The updater checks each update against the public key in
   `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). The release
   workflow refuses to build while that value is missing or is the placeholder
@@ -987,8 +1107,10 @@ root: this repository is public and its build must never read a workspace's
   keeps to `work/out.<ext>`, so the quality search keeps its best file while it
   tries others; only `out.<ext>` is left.
 - A failure's detail is sent to the server and shown in the app with the
-  data directory's path replaced by `<data folder>`: a tool's line
-  often quotes a file, and the path holds the name of the system's account.
+  data directory's path replaced by `<data folder>` and the scratch root's
+  by `<scratch folder>` (`without_folders` in `job.rs`; a scratch root that
+  is the data folder is `<data folder>`): a tool's line often quotes a
+  file, and the path holds the name of the system's account.
 - A signed address of the storage must be `https`; plain `http` to
   `localhost` or `127.0.0.1` is taken only when the paired server's own
   address is one of those two (`signed_address_allowed` in

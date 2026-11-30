@@ -1,8 +1,12 @@
 //! The forced update. At startup a release build asks the latest release on
 //! GitHub whether a newer version is out; while one is, the engine is never
-//! started, so an old version never checks in. Once the server answers a
-//! check-in `update_required`, the page asks again, by itself once and then
-//! each time "look again" is pressed. A debug build never asks.
+//! started, so an old version never checks in. The page asks again in two
+//! ways. Each time "check for updates" is pressed on Work: a newer version
+//! found then is only offered, and the app works on until it is installed.
+//! And once the server answers a check-in `update_required`: the page asks
+//! by itself once, then each time "check again" is pressed on Update
+//! required, and the app takes no work until it is installed (or the server
+//! takes a check-in again). A debug build never asks.
 
 use std::future::Future;
 use std::time::Duration;

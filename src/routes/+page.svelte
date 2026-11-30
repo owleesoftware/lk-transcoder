@@ -4,6 +4,7 @@
 	import { backend } from '$lib/backend';
 	import Button from '$lib/components/Button.svelte';
 	import Connect from '$lib/screens/Connect.svelte';
+	import Scratch from '$lib/screens/Scratch.svelte';
 	import Settings from '$lib/screens/Settings.svelte';
 	import Tools from '$lib/screens/Tools.svelte';
 	import UpdateRequired from '$lib/screens/UpdateRequired.svelte';
@@ -61,6 +62,8 @@
 		<Tools {app} />
 	{:else if app.page === 'connect'}
 		<Connect {app} />
+	{:else if app.page === 'scratch'}
+		<Scratch {app} />
 	{:else if app.page === 'work' && app.status && app.view}
 		<div class="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-6">
 			<div role="tablist" class="flex gap-2" tabindex="-1" onkeydown={onTabKey}>

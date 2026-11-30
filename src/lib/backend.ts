@@ -95,6 +95,23 @@ export const backend: Backend = {
 	// The page gives no path: the folder comes back from the system's picker.
 	// A picker that fails rejects, and the page says so.
 	chooseFolder: () => invoke<string | null>('choose_folder'),
+	setScratchDir: async (dir) => {
+		try {
+			await invoke('set_scratch_dir', { dir });
+			return null;
+		} catch (word) {
+			// A refused permission or a broken bridge is said as not saved.
+			return word === 'folder' || word === 'job' || word === 'unusable' ? word : 'settings';
+		}
+	},
+	retryScratch: async () => {
+		try {
+			await invoke('retry_scratch');
+			return null;
+		} catch (word) {
+			return word === 'unusable' ? word : 'settings';
+		}
+	},
 	onView: (handler) => listen<View>('view', (event) => handler(event.payload)),
 	onCloseAsked: (handler) => listen('close-asked', () => handler())
 };

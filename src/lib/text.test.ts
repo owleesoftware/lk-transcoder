@@ -119,3 +119,10 @@ describe('lowercase', () => {
 		expect(capitals).toEqual([]);
 	});
 });
+
+describe('one_word_once', () => {
+	test("the scratch screen takes the settings' own words, not copies of them", () => {
+		expect(Object.keys(text.scratch)).not.toContain('useOwnFolder');
+		expect(Object.keys(text.scratch.errors)).not.toContain('settings');
+	});
+});

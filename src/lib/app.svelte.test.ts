@@ -12,6 +12,8 @@ const status: Status = {
 	job: null,
 	recent: [],
 	cacheBytes: 0,
+	scratchFreeBytes: null,
+	scratchMissing: false,
 	gpu: null,
 	lookingForGpu: false,
 	gpuGivenUp: false,
@@ -21,8 +23,9 @@ const status: Status = {
 	toolsMissing: false
 };
 
-const connectView: View = { screen: 'connect', status: null, version: '0.1.0', notice: null, tools: READY };
-const workView: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY };
+const OWN_SCRATCH = { dir: null, unusable: false };
+const connectView: View = { screen: 'connect', status: null, version: '0.1.0', notice: null, tools: READY, scratch: OWN_SCRATCH };
+const workView: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY, scratch: OWN_SCRATCH };
 
 /** A backend that records the calls and lets the test send the events. */
 function fake(
@@ -36,11 +39,16 @@ function fake(
 	checkedAgain: string[] = []
 ) {
 	const calls: string[] = [];
+	/** The `again` of each update check, in order. */
+	const checks: boolean[] = [];
 	let installs = 0;
 	let sendView: (view: View) => void = () => {};
 	let askClose: () => void = () => {};
 	const backend: Backend = {
-		updateCheck: update,
+		updateCheck: (again) => {
+			checks.push(again);
+			return update(again);
+		},
 		updateInstall: async () => {
 			calls.push('updateInstall');
 			installs += 1;
@@ -107,6 +115,14 @@ function fake(
 			calls.push('chooseFolder');
 			return chosen;
 		},
+		setScratchDir: async (dir) => {
+			calls.push(`setScratchDir ${dir}`);
+			return dirsAnswer;
+		},
+		retryScratch: async () => {
+			calls.push('retryScratch');
+			return dirsAnswer;
+		},
 		onView: async (handler) => {
 			sendView = handler;
 			return () => {};
@@ -116,7 +132,7 @@ function fake(
 			return () => {};
 		}
 	};
-	return { backend, calls, sendView: (v: View) => sendView(v), askClose: () => askClose() };
+	return { backend, calls, checks, sendView: (v: View) => sendView(v), askClose: () => askClose() };
 }
 
 describe('app_state', () => {
@@ -329,6 +345,21 @@ describe('update_required', () => {
 		await app.checkAgain();
 		expect(app.required).toBe('0.2.1');
 		expect(f.calls).not.toContain('checkInAgain');
+	});
+
+	test('a version offered by check for updates is required only once the server answers update_required', async () => {
+		const f = fake(workView, null, async (again) => (again ? '0.2.1' : null));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.checkForUpdates();
+		expect(app.newer).toBe('0.2.1');
+		expect(app.required).toBeNull();
+		expect(app.page).toBe('work');
+		f.sendView(requiredView);
+		await settle();
+		expect(app.required).toBe('0.2.1');
+		expect(app.page).toBe('update');
+		expect(f.checks).toEqual([false, true, true]);
 	});
 
 	test('the start looks once, not again', async () => {
@@ -615,5 +646,245 @@ describe('tools_held_and_busy', () => {
 		// The job ends: the tools can be changed again.
 		f.sendView({ ...workView, tools: { ...READY, pins: PINS } });
 		expect(app.toolsHeld).toBe(false);
+	});
+});
+
+describe('scratch', () => {
+	const UNUSABLE = { dir: 'E:\\scratch', unusable: true };
+
+	test('a scratch folder that cannot be used is shown instead of work, after the tools, never over connect', async () => {
+		const f = fake({ ...workView, status: null, scratch: UNUSABLE });
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.page).toBe('scratch');
+		f.sendView({ ...connectView, scratch: UNUSABLE });
+		expect(app.page).toBe('connect');
+		f.sendView({ ...workView, status: null, scratch: UNUSABLE, tools: { ...READY, state: 'checking' } as ToolsView });
+		expect(app.page).toBe('tools');
+		f.sendView(workView);
+		expect(app.page).toBe('work');
+	});
+
+	test('an update required comes before it', async () => {
+		const app = new AppState(fake({ ...workView, status: null, scratch: UNUSABLE }, null, async () => '0.2.0').backend);
+		await app.init();
+		expect(app.page).toBe('update');
+	});
+
+	test('the scratch screen\'s three buttons', async () => {
+		const f = fake({ ...workView, status: null, scratch: UNUSABLE }, null, async () => null, null, 'F:\\other');
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.retryScratch();
+		await app.chooseScratch();
+		await app.useOwnScratch();
+		expect(f.calls).toEqual(['view', 'retryScratch', 'chooseFolder', 'setScratchDir F:\\other', 'setScratchDir null']);
+		expect(app.scratchMessage).toBe('');
+	});
+
+	test('a folder typed is saved trimmed, once; empty is the app\'s own folder', async () => {
+		const f = fake({ ...workView, scratch: { dir: 'D:\\scratch', unusable: false } });
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.scratchText).toBe('D:\\scratch');
+		app.editScratch('  E:\\big  ');
+		expect(app.scratchText).toBe('  E:\\big  ');
+		await app.commitScratch();
+		// Unchanged: nothing is sent.
+		app.editScratch('D:\\scratch');
+		await app.commitScratch();
+		app.editScratch('   ');
+		await app.commitScratch();
+		expect(f.calls).toEqual(['view', 'setScratchDir E:\\big', 'setScratchDir null']);
+		expect(app.scratchText).toBe('D:\\scratch');
+	});
+
+	test('each word has its sentence, and the field goes back', async () => {
+		for (const [word, sentence] of [
+			['folder', 'enter the whole path of a folder, or leave it empty.'],
+			['unusable', 'that folder cannot be used: it cannot be made or written to, or another copy of the app is using it.'],
+			['job', 'the folder was not changed: a job is in hand. change it when the job has finished.'],
+			['settings', 'the setting could not be saved. try again.']
+		]) {
+			const f = fake(workView, null, async () => null, word);
+			const app = new AppState(f.backend);
+			await app.init();
+			app.editScratch('scratch');
+			await app.commitScratch();
+			expect(app.scratchText, word).toBe('');
+			expect(app.scratchMessage, word).toBe(sentence);
+			// A try again that fails says it too.
+			await app.retryScratch();
+			expect(app.scratchMessage, word).toBe(sentence);
+		}
+	});
+
+	test('a folder picker that fails says the setting could not be saved; one closed saves nothing', async () => {
+		const f = fake(workView);
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.chooseScratch();
+		expect(f.calls).toEqual(['view', 'chooseFolder']);
+		f.backend.chooseFolder = async () => {
+			throw 'Command choose_folder not allowed';
+		};
+		await app.chooseScratch();
+		expect(app.scratchMessage).toBe('the setting could not be saved. try again.');
+	});
+
+	test('a job in hand holds the scratch folder, and says so', () => {
+		const app = new AppState(fake(connectView).backend);
+		app.view = workView;
+		expect(app.scratchHeld).toBe(false);
+		expect(app.scratchHeldMessage).toBe('');
+		const job = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+		app.view = { ...workView, status: { ...status, job } };
+		expect(app.scratchHeld).toBe(true);
+		expect(app.scratchHeldMessage).toBe('the scratch disk can be changed when the job in hand has finished.');
+	});
+
+	test('while a change is saved, the buttons wait', async () => {
+		let end: (word: string | null) => void = () => {};
+		const f = fake(workView);
+		f.backend.setScratchDir = () => new Promise((resolve) => (end = resolve));
+		const app = new AppState(f.backend);
+		await app.init();
+		const saving = app.useOwnScratch();
+		expect(app.scratchBusy).toBe(true);
+		end(null);
+		await saving;
+		expect(app.scratchBusy).toBe(false);
+	});
+});
+
+describe('update_from_work', () => {
+	const JOB = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+
+	test('the start looks once, the button looks again', async () => {
+		const f = fake(workView);
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(f.checks).toEqual([false]);
+		await app.checkForUpdates();
+		expect(f.checks).toEqual([false, true]);
+	});
+
+	test('looking, then nothing newer found', async () => {
+		let answer: (version: string | null) => void = () => {};
+		let first = true;
+		const f = fake(workView, null, () => {
+			if (first) {
+				first = false;
+				return Promise.resolve(null);
+			}
+			return new Promise((resolve) => (answer = resolve));
+		});
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.updatesMessage).toBe('');
+		const looking = app.checkForUpdates();
+		expect(app.lookingForUpdates).toBe(true);
+		expect(app.updatesMessage).toBe('');
+		// Pressed again while it looks: nothing more.
+		void app.checkForUpdates();
+		expect(f.checks).toEqual([false, true]);
+		answer(null);
+		await looking;
+		expect(app.lookingForUpdates).toBe(false);
+		expect(app.newer).toBeNull();
+		expect(app.updatesMessage).toBe('no newer version was found.');
+	});
+
+	test('a look that fails is nothing found too', async () => {
+		let n = 0;
+		const f = fake(workView, null, () => (n++ === 0 ? Promise.resolve(null) : Promise.reject(new Error('offline'))));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.checkForUpdates();
+		expect(app.newer).toBeNull();
+		expect(app.updatesMessage).toBe('no newer version was found.');
+	});
+
+	test('a newer version found from the button is offered, and the app works on', async () => {
+		let n = 0;
+		const f = fake(workView, null, async () => (n++ === 0 ? null : '0.2.0'));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.checkForUpdates();
+		expect(app.newer).toBe('0.2.0');
+		expect(app.updatesMessage).toBe('version 0.2.0 is out.');
+		expect(app.required).toBeNull();
+		expect(app.page).toBe('work');
+		// A view that comes after is still shown.
+		f.sendView({ ...workView, status: { ...status, paused: true } });
+		expect(app.status?.paused).toBe(true);
+		expect(app.page).toBe('work');
+	});
+
+	test('update and restart installs; one that fails says so, and can be pressed again', async () => {
+		let n = 0;
+		const f = fake(workView, null, async () => (n++ === 0 ? null : '0.2.0'));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.checkForUpdates();
+		const installing = app.installUpdate();
+		expect(app.installing).toBe(true);
+		await installing;
+		expect(app.installing).toBe(false);
+		expect(app.updateMessage).toBe('the update could not be installed. try again.');
+		await app.installUpdate();
+		expect(f.calls).toEqual(['view', 'updateInstall', 'updateInstall']);
+		expect(app.updateMessage).toBe('');
+	});
+
+	test('with a job in hand, it says the job is started again after the update', async () => {
+		let n = 0;
+		const f = fake({ ...workView, status: { ...status, job: JOB } }, null, async () => (n++ === 0 ? null : '0.2.0'));
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.updateJobMessage).toBe('');
+		await app.checkForUpdates();
+		expect(app.updateJobMessage).toBe('the job in hand is started again after the update.');
+		f.sendView(workView);
+		expect(app.updateJobMessage).toBe('');
+	});
+});
+
+describe('sentences_that_stop_being_true', () => {
+	const JOB = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+	const JOB_SENTENCE = 'the folder was not changed: a job is in hand. change it when the job has finished.';
+
+	test('the job word goes when the job in hand ends', async () => {
+		const f = fake({ ...workView, status: { ...status, job: JOB } }, null, async () => null, 'job');
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.useOwnScratch();
+		expect(app.scratchMessage).toBe(JOB_SENTENCE);
+		f.sendView({ ...workView, status: { ...status, job: JOB, percent: 50 } as typeof status });
+		expect(app.scratchMessage).toBe(JOB_SENTENCE);
+		f.sendView(workView);
+		expect(app.scratchMessage).toBe('');
+	});
+
+	test('the job word goes when the field is edited', async () => {
+		const f = fake({ ...workView, status: { ...status, job: JOB } }, null, async () => null, 'job');
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.useOwnScratch();
+		app.editScratch('E:\\');
+		expect(app.scratchMessage).toBe('');
+	});
+
+	test('a failed install is not said after a later look', async () => {
+		let n = 0;
+		const f = fake(workView, null, async () => (n++ === 0 ? null : n === 2 ? '0.2.0' : null));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.checkForUpdates();
+		await app.installUpdate();
+		expect(app.updateMessage).toBe('the update could not be installed. try again.');
+		await app.checkForUpdates();
+		expect(app.updateMessage).toBe('');
+		expect(app.updatesMessage).toBe('no newer version was found.');
 	});
 });

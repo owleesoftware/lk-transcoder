@@ -46,8 +46,12 @@ fn now() -> SystemTime {
 pub struct Config {
     pub credentials: Credentials,
     pub app_version: String,
-    /// Holds `originals/` and `work/`.
+    /// Holds the lock, `settings.json` and the GPU trial's files.
     pub data_dir: PathBuf,
+    /// The scratch root, already resolved by the caller: holds `originals/`
+    /// and `work/`. The data folder itself, or a folder of the app's own in
+    /// the one the person chose.
+    pub scratch_dir: PathBuf,
     pub tools: Tools,
     /// 5 seconds outside tests.
     pub check_in_every: Duration,
@@ -119,6 +123,9 @@ pub struct Status {
     /// Newest first, at most 20.
     pub recent: Vec<Finished>,
     pub cache_bytes: u64,
+    /// The bytes free on the volume of the scratch root; none when the
+    /// system cannot be asked.
+    pub scratch_free_bytes: Option<u64>,
     /// The GPU encoder found at start (`NVENC`, `QSV`, `AMF`), whatever the
     /// switch says; none while it is looked for, or when none works.
     pub gpu: Option<String>,
@@ -141,6 +148,10 @@ pub struct Status {
     /// The tools were not all there before the last check-in due, which was
     /// not made: no work is asked for until they are back.
     pub tools_missing: bool,
+    /// The scratch root (other than the data folder) did not hold its
+    /// `originals/` and `work/` folders before the last check-in due with no
+    /// job in hand, which was not made: no job is taken until they are back.
+    pub scratch_missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -270,14 +281,22 @@ impl GpuSearch {
 /// Why the engine cannot start. It carries the system's reason, never a path.
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    /// The data directory cannot hold its lock or `originals/`, or `work/`
-    /// cannot be emptied (a read-only or full disk, wrong permissions, a file
-    /// in the way).
+    /// The data directory cannot hold its lock, or (when it is the scratch
+    /// root) `originals/`, or `work/` cannot be emptied (a read-only or full
+    /// disk, wrong permissions, a file in the way).
     #[error("The app's data directory cannot be used: {0}")]
     Unusable(std::io::Error),
     /// Another engine, in this process or another, holds the directory's lock.
     #[error("Another copy of the app is already using this data folder.")]
     InUse,
+    /// A scratch root other than the data folder cannot hold its lock or
+    /// `originals/`, `work/` cannot be emptied, or it cannot be written to.
+    #[error("The scratch folder cannot be used: {0}")]
+    ScratchUnusable(std::io::Error),
+    /// Another engine (another copy of the app, with another data folder)
+    /// holds the scratch root's lock.
+    #[error("Another copy of the app is already using this scratch folder.")]
+    ScratchInUse,
 }
 
 /// The name of the lock file in the data directory.
@@ -298,14 +317,29 @@ const LOCK_PATIENCE: Duration = Duration::from_secs(1);
 /// The engine takes it as it starts; the app takes it itself for the fetch of
 /// the tools (`toolbox::fetch`), which runs while no engine does.
 pub fn lock_data_dir(data_dir: &Path) -> Result<std::fs::File, StartError> {
-    std::fs::create_dir_all(data_dir).map_err(StartError::Unusable)?;
+    take_lock(data_dir).map_err(|locked| match locked {
+        Locked::InUse => StartError::InUse,
+        Locked::Failed(e) => StartError::Unusable(e),
+    })
+}
+
+/// Why a lock of a folder was not taken.
+enum Locked {
+    InUse,
+    Failed(std::io::Error),
+}
+
+/// The lock of `<dir>/lock`, as `lock_data_dir` takes it: the data
+/// folder's, and a scratch root's other than the data folder.
+fn take_lock(dir: &Path) -> Result<std::fs::File, Locked> {
+    std::fs::create_dir_all(dir).map_err(Locked::Failed)?;
     let file = std::fs::File::options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(data_dir.join(LOCK_FILE))
-        .map_err(StartError::Unusable)?;
+        .open(dir.join(LOCK_FILE))
+        .map_err(Locked::Failed)?;
     let started = std::time::Instant::now();
     loop {
         match file.try_lock() {
@@ -313,10 +347,94 @@ pub fn lock_data_dir(data_dir: &Path) -> Result<std::fs::File, StartError> {
             Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < LOCK_PATIENCE => {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            Err(std::fs::TryLockError::WouldBlock) => return Err(StartError::InUse),
-            Err(std::fs::TryLockError::Error(e)) => return Err(StartError::Unusable(e)),
+            Err(std::fs::TryLockError::WouldBlock) => return Err(Locked::InUse),
+            Err(std::fs::TryLockError::Error(e)) => return Err(Locked::Failed(e)),
         }
     }
+}
+
+/// The file made and removed to prove a folder can be written to.
+const WRITE_PROOF: &str = ".write-proof";
+
+/// Makes `root` (and what leads to it) and proves it can be written to, by
+/// making and removing a small file. When that fails, the folders it made
+/// itself are removed again (only those, and only when empty).
+pub fn prove_writable(root: &Path) -> std::io::Result<()> {
+    prove_with(
+        root,
+        |file| std::fs::write(file, b"lightkeeper transcoder"),
+        |dir| {
+            let _ = std::fs::remove_dir(dir);
+        },
+    )
+}
+
+/// `prove_writable`, with the write of the proof and the removal of a
+/// folder given (tests refuse the one and record the other).
+fn prove_with(
+    root: &Path,
+    write: impl Fn(&Path) -> std::io::Result<()>,
+    remove: impl Fn(&Path),
+) -> std::io::Result<()> {
+    // Only the folders this very call creates, as it creates them: a link
+    // or a junction already there (its target unplugged, say) is never one.
+    let mut made = Vec::new();
+    let proved = (|| {
+        make_dirs(root, &mut made)?;
+        let proof = root.join(WRITE_PROOF);
+        write(&proof)?;
+        std::fs::remove_file(&proof)
+    })();
+    if proved.is_err() {
+        // The deepest first.
+        for dir in made.iter().rev() {
+            remove(dir);
+        }
+    }
+    proved
+}
+
+/// Makes `dir` and the folders that lead to it, one `create_dir` at a time,
+/// and records each it made, the outermost first.
+fn make_dirs(dir: &Path, made: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = dir.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        make_dirs(parent, made)?;
+    }
+    match std::fs::create_dir(dir) {
+        Ok(()) => {
+            made.push(dir.to_owned());
+            Ok(())
+        }
+        // Made meanwhile by another: not this call's.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the scratch root still holds `originals/` and `work/`, as
+/// folders: a look only, nothing written, asked before each check-in with
+/// no job in hand, so that a drive that went away is noticed before a job
+/// is taken (a full drive is not: a job fails for space, as before).
+fn scratch_there(root: &Path) -> std::io::Result<()> {
+    for dir in ["originals", "work"] {
+        if !std::fs::metadata(root.join(dir))?.is_dir() {
+            return Err(std::io::Error::other(format!("{dir} is not a folder")));
+        }
+    }
+    Ok(())
+}
+
+/// `scratch_there`, and `work/` can be written to: asked at the start.
+fn scratch_usable(root: &Path) -> std::io::Result<()> {
+    scratch_there(root)?;
+    let proof = root.join("work").join(WRITE_PROOF);
+    std::fs::write(&proof, b"lightkeeper transcoder")?;
+    std::fs::remove_file(&proof)
 }
 
 pub struct Engine;
@@ -337,10 +455,34 @@ impl Engine {
         // Before anything in the directory is touched: a second engine on it
         // would empty `work/` under the first and check in with the same key.
         let lock = lock_data_dir(&config.data_dir)?;
-        let cache = Cache::open(&config.data_dir).map_err(StartError::Unusable)?;
-        let work_dir = config.data_dir.join("work");
-        empty_dir(&work_dir).map_err(StartError::Unusable)?;
+        // A scratch root elsewhere has a lock of its own, taken the same way:
+        // another copy of the app, with another data folder, may have chosen
+        // the same folder. What fails there is the scratch folder's.
+        let elsewhere = config.scratch_dir != config.data_dir;
+        let scratch_error = |e| {
+            if elsewhere {
+                StartError::ScratchUnusable(e)
+            } else {
+                StartError::Unusable(e)
+            }
+        };
+        let scratch_lock = match elsewhere {
+            true => Some(
+                take_lock(&config.scratch_dir).map_err(|locked| match locked {
+                    Locked::InUse => StartError::ScratchInUse,
+                    Locked::Failed(e) => StartError::ScratchUnusable(e),
+                })?,
+            ),
+            false => None,
+        };
+        let cache = Cache::open(&config.scratch_dir).map_err(scratch_error)?;
+        let work_dir = config.scratch_dir.join("work");
+        empty_dir(&work_dir).map_err(scratch_error)?;
+        if elsewhere {
+            scratch_usable(&config.scratch_dir).map_err(StartError::ScratchUnusable)?;
+        }
         let kept = settings::load(&config.data_dir);
+        let config_scratch = config.scratch_dir.clone();
         let status = Status {
             name: None,
             server: config
@@ -355,6 +497,7 @@ impl Engine {
             job: None,
             recent: Vec::new(),
             cache_bytes: cache.bytes(),
+            scratch_free_bytes: host.free_space(&config.scratch_dir).ok(),
             gpu: None,
             looking_for_gpu: true,
             gpu_given_up: false,
@@ -362,6 +505,7 @@ impl Engine {
             force_software: kept.force_software,
             limits: kept.limits,
             tools_missing: false,
+            scratch_missing: false,
         };
         let (status_tx, status_rx) = watch::channel(status);
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
@@ -377,6 +521,8 @@ impl Engine {
             cache,
             tools: config.tools,
             host,
+            data_dir: config.data_dir,
+            scratch_dir: config_scratch.clone(),
             work_dir,
             encoders,
             limits: std::sync::Mutex::new(JobLimits::from(&kept.limits)),
@@ -393,7 +539,9 @@ impl Engine {
             app_version: config.app_version,
             status: status_tx,
             paused: false,
+            scratch_watched: elsewhere.then(|| config_scratch.clone()),
             _lock: lock,
+            _scratch_lock: scratch_lock,
         };
         let task = tokio::spawn(state.run(commands_rx, shutdown.clone()));
         Ok(Handle {
@@ -433,6 +581,10 @@ pub enum CheckedAgain {
     /// The tools are gone: nothing was sent, and the status says
     /// `tools_missing`, as before any check-in of the work.
     ToolsMissing,
+    /// The scratch folder is gone (its drive pulled out): nothing was sent,
+    /// and the status says `scratch_missing`, as before any check-in of the
+    /// work.
+    ScratchMissing,
 }
 
 /// The screens' side of the loop. Dropped without `stop`, it still ends the
@@ -625,9 +777,14 @@ struct Loop {
     app_version: String,
     status: watch::Sender<Status>,
     paused: bool,
+    /// The scratch root, when it is not the data folder: looked at before
+    /// each check-in with no job in hand.
+    scratch_watched: Option<PathBuf>,
     /// The data directory's lock, freed when the loop ends: after `stop`, or
     /// once a dropped handle's loop has ended its job.
     _lock: std::fs::File,
+    /// The scratch root's own lock, when it is not the data folder.
+    _scratch_lock: Option<std::fs::File>,
 }
 
 impl Loop {
@@ -640,10 +797,9 @@ impl Loop {
         // The GPU is looked for once, before the first check-in, which then
         // names it. The screens' commands are served meanwhile, and a stop
         // (or a dropped handle) ends the trial that runs at once.
-        let data_dir = self.ctx.work_dir.parent().unwrap_or(&self.ctx.work_dir);
         let search = self.gpu_search.clone().run(
             self.ctx.tools.clone(),
-            data_dir.to_owned(),
+            self.ctx.data_dir.clone(),
             shutdown.clone(),
         );
         tokio::pin!(search);
@@ -799,12 +955,22 @@ impl Loop {
                     }
                     () = sleep_until(next_at), if in_flight.is_none() && idle_stop.is_none() => {
                         // Tools that are gone stop the asking for work; the job
-                        // in hand ends as it would have.
-                        if self.tools_present.ask() {
-                            self.publish(|s| s.tools_missing = false);
+                        // in hand ends as it would have. A scratch folder gone
+                        // (its drive pulled out) stops it too, before a job is
+                        // taken: a job in hand fails as it would have.
+                        let tools = self.tools_present.ask();
+                        let scratch = in_hand.is_some()
+                            || self
+                                .scratch_watched
+                                .as_deref()
+                                .is_none_or(|root| scratch_there(root).is_ok());
+                        self.publish(|s| {
+                            s.tools_missing = !tools;
+                            s.scratch_missing = !scratch;
+                        });
+                        if tools && scratch {
                             in_flight = Some(self.send_check_in(in_hand.as_ref()));
                         } else {
-                            self.publish(|s| s.tools_missing = true);
                             next_at = Instant::now() + self.every;
                         }
                     }
@@ -839,14 +1005,25 @@ impl Loop {
                             return;
                         }
                         Command::CheckInAgain(reply) if ended == Connection::UpdateRequired => {
-                            // As before each check-in of the work: without its tools the
-                            // app asks for no work.
+                            // As before each check-in of the work: without its tools,
+                            // or its scratch folder, the app asks for no work.
                             if !self.tools_present.ask() {
                                 self.publish(|s| s.tools_missing = true);
                                 let _ = reply.send(CheckedAgain::ToolsMissing);
                                 continue;
                             }
-                            self.publish(|s| s.tools_missing = false);
+                            let scratch = self
+                                .scratch_watched
+                                .as_deref()
+                                .is_none_or(|root| scratch_there(root).is_ok());
+                            self.publish(|s| {
+                                s.tools_missing = false;
+                                s.scratch_missing = !scratch;
+                            });
+                            if !scratch {
+                                let _ = reply.send(CheckedAgain::ScratchMissing);
+                                continue;
+                            }
                             let call = self.send_check_in(None);
                             let answer = tokio::select! {
                                 biased;
@@ -989,15 +1166,16 @@ impl Loop {
         // At a new stage the download is over and its original is in the
         // cache: the last fraction of a download is reported before the file
         // gets its name, so its percent alone does not say so.
-        let bytes = (stage != h.stage).then(|| self.ctx.cache.bytes());
+        let space = (stage != h.stage).then(|| self.space());
         h.stage = stage;
         self.publish(|s| {
             if let Some(job) = s.job.as_mut() {
                 job.percent = percent;
                 job.stage = stage;
             }
-            if let Some(bytes) = bytes {
+            if let Some((bytes, free)) = space {
                 s.cache_bytes = bytes;
+                s.scratch_free_bytes = free;
             }
         });
     }
@@ -1026,7 +1204,7 @@ impl Loop {
             encoder: encoder.map(|e| e.label().to_owned()),
             at: OffsetDateTime::from(now()),
         };
-        let bytes = self.ctx.cache.bytes();
+        let (bytes, free) = self.space();
         let given_up = self.ctx.encoders.gpu_given_up();
         self.publish(|s| {
             s.job = None;
@@ -1034,6 +1212,7 @@ impl Loop {
             s.recent.insert(0, finished);
             s.recent.truncate(RECENT);
             s.cache_bytes = bytes;
+            s.scratch_free_bytes = free;
         });
     }
 
@@ -1083,8 +1262,7 @@ impl Loop {
                 // with it: no other download runs.
                 let in_use = in_hand.map(|h| h.job.asset.object_id);
                 let freed = self.ctx.cache.clear(in_use).unwrap_or(0);
-                let bytes = self.ctx.cache.bytes();
-                self.publish(|s| s.cache_bytes = bytes);
+                self.publish_space();
                 let _ = reply.send(freed);
             }
         }
@@ -1093,7 +1271,94 @@ impl Loop {
     /// Removes the originals kept too long, never `in_use`'s.
     fn sweep(&self, in_use: Option<Uuid>) {
         let _ = self.ctx.cache.sweep(now(), in_use);
-        let bytes = self.ctx.cache.bytes();
-        self.publish(|s| s.cache_bytes = bytes);
+        self.publish_space();
+    }
+
+    /// The bytes of the cache, and the bytes free on the scratch root's
+    /// volume (none when the system cannot be asked).
+    fn space(&self) -> (u64, Option<u64>) {
+        let free = self.ctx.host.free_space(&self.ctx.scratch_dir).ok();
+        (self.ctx.cache.bytes(), free)
+    }
+
+    fn publish_space(&self) {
+        let (bytes, free) = self.space();
+        self.publish(|s| {
+            s.cache_bytes = bytes;
+            s.scratch_free_bytes = free;
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_proof_removes_only_the_folders_it_made() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder there before, with a file of its own.
+        let theirs = dir.path().join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        std::fs::write(theirs.join("mine.txt"), b"mine").unwrap();
+        let root = theirs.join("a").join("b").join("lightkeeper-transcoder");
+        let refused = |_: &Path| Err(std::io::Error::other("read-only"));
+        let remove = |dir: &Path| {
+            let _ = std::fs::remove_dir(dir);
+        };
+        assert!(prove_with(&root, refused, remove).is_err());
+        assert!(!theirs.join("a").exists(), "a folder it made is left");
+        assert_eq!(std::fs::read(theirs.join("mine.txt")).unwrap(), b"mine");
+        // A folder there before that is empty stays too.
+        let empty = dir.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        assert!(prove_with(&empty.join("x"), refused, remove).is_err());
+        assert!(empty.is_dir());
+        assert!(!empty.join("x").exists());
+        // One that passes leaves the folders and no proof.
+        assert!(prove_writable(&root).is_ok());
+        assert!(root.is_dir());
+        assert!(!root.join(WRITE_PROOF).exists());
+    }
+
+    /// A link to a folder whose target is not there (a junction to a drive
+    /// that is unplugged) was not made by the proof: it stays.
+    #[test]
+    fn a_failed_proof_leaves_a_dangling_link_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("scratch");
+        let target = dir.path().join("unplugged");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        #[cfg(windows)]
+        if let Err(e) = std::os::windows::fs::symlink_dir(&target, &link) {
+            // Making a directory link needs a privilege (or Developer Mode)
+            // the machine may not grant; only then is this case not tried.
+            // The workflow's runner grants it, and there the case must run:
+            // it is the only proof on Windows that a dangling link stays.
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "a directory link cannot be made on the runner ({e})"
+            );
+            eprintln!("a directory link cannot be made here ({e}): the case is not tried");
+            return;
+        }
+        let root = link.join("lightkeeper-transcoder");
+        // The removals asked for, whatever the system makes of them (a Mac
+        // refuses to remove a link as a folder; Windows removes a junction).
+        let asked = std::sync::Mutex::new(Vec::new());
+        let failed = prove_with(
+            &root,
+            |file| std::fs::write(file, b"lightkeeper transcoder"),
+            |dir| asked.lock().unwrap().push(dir.to_owned()),
+        );
+        assert!(failed.is_err(), "the target is not there");
+        assert_eq!(*asked.lock().unwrap(), Vec::<PathBuf>::new());
+        assert!(prove_writable(&root).is_err());
+        assert!(
+            std::fs::symlink_metadata(&link).is_ok(),
+            "the link was removed"
+        );
+        assert!(!target.exists());
     }
 }

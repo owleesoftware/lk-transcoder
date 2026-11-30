@@ -42,7 +42,7 @@
  * (`main`), a tint to sit behind a message (`main-soft`) and a text colour
  * that reads on the tint, on a card and on the page (`main-ink`). `main`
  * is the green of the product; `accent` is the yellow, used sparingly
- * beside it; the status roles are bright so they cannot be missed. Text on any fill is `on-fill`. `focus` is the ring around
+ * beside it; the status roles are bright so they cannot be missed. Words on a fill are solid black (`on-fill`) on the bright ones, main, accent and positive, and white (`on-deep`) on the four that were darkened a little to carry it: notification, neutral, warning and error (Seb, 2026-11-30). `focus` is the ring around
  * whatever has the keyboard.
  *
  * `inline` writes the value into each utility in place of a variable on the
@@ -66,7 +66,8 @@
 	--color-line: light-dark(#cccccc, #363636);
 	--color-ink: light-dark(#141414, #f5f5f5);
 	--color-muted: light-dark(#606060, #b2b2b2);
-	--color-on-fill: light-dark(#111111, #111111);
+	--color-on-fill: light-dark(#000000, #000000);
+	--color-on-deep: light-dark(#ffffff, #ffffff);
 	--color-focus: light-dark(#141414, #ffffff);
 	--color-on-photo: light-dark(#ffffff, #ffffff);
 	--color-scrim: light-dark(#000000, #000000);
@@ -85,16 +86,16 @@
 	--color-positive: light-dark(#0fdc4f, #0fdc4f);
 	--color-positive-soft: light-dark(#bff5cf, #0a3d1c);
 	--color-positive-ink: light-dark(#056b2a, #2fe86a);
-	--color-notification: light-dark(#0fb0ff, #0fb0ff);
+	--color-notification: light-dark(#009ae6, #009ae6);
 	--color-notification-soft: light-dark(#c4e9ff, #07304a);
 	--color-notification-ink: light-dark(#045f8f, #3dbbff);
-	--color-neutral: light-dark(#c6c6c6, #8c8c8c);
+	--color-neutral: light-dark(#929292, #8c8c8c);
 	--color-neutral-soft: light-dark(#e0e0e0, #282828);
 	--color-neutral-ink: light-dark(#4a4a4a, #d1d1d1);
-	--color-warning: light-dark(#ff8000, #ff8000);
+	--color-warning: light-dark(#e57300, #e57300);
 	--color-warning-soft: light-dark(#ffdcb8, #40220a);
 	--color-warning-ink: light-dark(#8f4000, #ff9126);
-	--color-error: light-dark(#ff2b4f, #ff2b4f);
+	--color-error: light-dark(#fe002a, #fe002a);
 	--color-error-soft: light-dark(#ffccd5, #45101e);
 	--color-error-ink: light-dark(#b80028, #ff6682);
 }
@@ -107,6 +108,38 @@
 @utility grain {
 	background-image: url('/grain.png');
 	background-size: 160px 160px;
+}
+
+/*
+ * Lit: the grain, and with it a faint light at the two ends of a fill, so
+ * that a button has a little shape (Seb, 2026-11-30). It takes the place of
+ * `grain` on a fill that is pressed or that names a status. The light is the
+ * yellow of the logo, a little over a fifth strong at the very ends and gone
+ * a quarter of the way in. `lit-amber` and `lit-green` change its colour,
+ * for the two fills yellow does nothing for: it does not show on the yellow
+ * itself, and it greys the blue. The grey of `neutral` keeps plain `grain`.
+ * The colours are written out: a token has no variable to name.
+ */
+@utility lit {
+	background-image:
+		url('/grain.png'),
+		linear-gradient(
+			90deg,
+			rgb(var(--lit, 255 229 0) / var(--lit-strength, 0.22)) 0%,
+			rgb(var(--lit, 255 229 0) / 0) 24%,
+			rgb(var(--lit, 255 229 0) / 0) 76%,
+			rgb(var(--lit, 255 229 0) / var(--lit-strength, 0.22)) 100%
+		);
+	background-size:
+		160px 160px,
+		100% 100%;
+}
+@utility lit-amber {
+	--lit: 255 179 0;
+	--lit-strength: 0.4;
+}
+@utility lit-green {
+	--lit: 0 255 128;
 }
 
 /*

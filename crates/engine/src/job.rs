@@ -213,6 +213,12 @@ pub struct JobContext {
     pub cache: Cache,
     pub tools: Tools,
     pub host: Arc<dyn Host>,
+    /// The app's data folder, named in no failure's detail.
+    pub data_dir: PathBuf,
+    /// The scratch root, which holds `originals/` and `work/`: the data
+    /// folder, or the app's folder in the one chosen. Named in no detail.
+    pub scratch_dir: PathBuf,
+    /// `work/` in the scratch root.
     pub work_dir: PathBuf,
     pub encoders: Encoders,
     /// The limits a job starting now works to, read once as it starts: a
@@ -466,8 +472,7 @@ async fn finish(
         },
     };
     // Sent to the server and shown in the app: never the account's name.
-    let data_dir = ctx.work_dir.parent().unwrap_or(&ctx.work_dir);
-    let detail = without_data_dir(&detail, data_dir);
+    let detail = without_folders(&detail, &ctx.data_dir, &ctx.scratch_dir);
     report(ctx, job, reason, detail, cancel, waits).await
 }
 
@@ -504,27 +509,58 @@ async fn report(
 /// `detail` with the data directory's path taken out: a tool's last line
 /// often quotes a file, and its path holds the name of the system's account.
 pub(crate) fn without_data_dir(detail: &str, data_dir: &Path) -> String {
-    const WORD: &str = "<data folder>";
-    let text = data_dir.to_string_lossy();
-    if text.is_empty() {
-        return detail.to_owned();
+    without(detail, &[(data_dir, DATA_WORD)])
+}
+
+/// `detail` with the data folder's path and the scratch root's taken out, as
+/// `without_data_dir` does. The scratch root that is the data folder itself
+/// is the data folder.
+pub(crate) fn without_folders(detail: &str, data_dir: &Path, scratch_dir: &Path) -> String {
+    if scratch_dir == data_dir {
+        return without_data_dir(detail, data_dir);
     }
-    let forms = [text.to_string(), text.replace('\\', "/")];
+    without(
+        detail,
+        &[(data_dir, DATA_WORD), (scratch_dir, SCRATCH_WORD)],
+    )
+}
+
+const DATA_WORD: &str = "<data folder>";
+const SCRATCH_WORD: &str = "<scratch folder>";
+
+/// `detail` with each folder's path, as written and with `/` for `\`,
+/// replaced by its word; a folder inside another is replaced first, whole.
+/// A detail that ends in the start of a path (cut at its last characters)
+/// ends in the word instead.
+fn without(detail: &str, folders: &[(&Path, &str)]) -> String {
+    let mut forms: Vec<(String, &str)> = folders
+        .iter()
+        .map(|(dir, word)| (dir.to_string_lossy().into_owned(), *word))
+        .filter(|(text, _)| !text.is_empty())
+        .flat_map(|(text, word)| {
+            let slashed = text.replace('\\', "/");
+            [(text, word), (slashed, word)]
+        })
+        .collect();
+    // The longest first: a path inside another is not cut in two.
+    forms.sort_by_key(|(form, _)| std::cmp::Reverse(form.len()));
     let mut detail = detail.to_owned();
-    for form in &forms {
-        detail = detail.replace(form.as_str(), WORD);
+    for (form, word) in &forms {
+        detail = detail.replace(form.as_str(), word);
     }
-    // A detail cut at its last characters may end in the start of the path.
-    for form in &forms {
-        let cut = detail
-            .char_indices()
-            .map(|(at, _)| at)
-            .find(|&at| detail.len() - at >= 4 && form.starts_with(&detail[at..]));
-        if let Some(at) = cut {
-            detail.truncate(at);
-            detail.push_str(WORD);
-            break;
-        }
+    let cut = detail
+        .char_indices()
+        .map(|(at, _)| at)
+        .filter(|&at| detail.len() - at >= 4)
+        .find_map(|at| {
+            forms
+                .iter()
+                .find(|(form, _)| form.starts_with(&detail[at..]))
+                .map(|(_, word)| (at, *word))
+        });
+    if let Some((at, word)) = cut {
+        detail.truncate(at);
+        detail.push_str(word);
     }
     detail
 }
@@ -625,5 +661,74 @@ mod tests {
         // A detail cut short in the middle of the path keeps no part of it.
         let cut: String = format!("error: {text}").chars().take(30).collect();
         assert_eq!(without_data_dir(&cut, dir), "error: <data folder>");
+    }
+
+    #[test]
+    fn a_detail_names_neither_the_data_nor_the_scratch_folder() {
+        let (data, scratch) = if cfg!(windows) {
+            (
+                Path::new(
+                    r"C:\Users\First Last\AppData\Local\software.owlee.lightkeeper.transcoder",
+                ),
+                Path::new(r"D:\Scratch of First Last\lightkeeper-transcoder"),
+            )
+        } else {
+            (
+                Path::new(
+                    "/Users/first.last/Library/Application Support/software.owlee.lightkeeper.transcoder",
+                ),
+                Path::new("/Volumes/Scratch of First Last/lightkeeper-transcoder"),
+            )
+        };
+        let sep = std::path::MAIN_SEPARATOR;
+        let (data_text, scratch_text) = (data.display().to_string(), scratch.display().to_string());
+        let slashed = scratch_text.replace('\\', "/");
+        let cases = [
+            (
+                format!(
+                    "VipsForeignLoad: \"{scratch_text}{sep}originals{sep}abc\" is not a known file format"
+                ),
+                format!(
+                    "VipsForeignLoad: \"<scratch folder>{sep}originals{sep}abc\" is not a known file format"
+                ),
+            ),
+            (
+                format!("{slashed}/work/1/next.webp: write error"),
+                "<scratch folder>/work/1/next.webp: write error".to_owned(),
+            ),
+            (
+                format!("{data_text}{sep}tools and {scratch_text}{sep}work"),
+                format!("<data folder>{sep}tools and <scratch folder>{sep}work"),
+            ),
+            ("vips said no".to_owned(), "vips said no".to_owned()),
+        ];
+        for (given, expected) in cases {
+            assert_eq!(without_folders(&given, data, scratch), expected);
+        }
+        // A detail cut short in the middle of either path keeps no part of it.
+        for (text, word) in [
+            (&scratch_text, "<scratch folder>"),
+            (&data_text, "<data folder>"),
+        ] {
+            let cut: String = format!("error: {text}").chars().take(30).collect();
+            assert_eq!(
+                without_folders(&cut, data, scratch),
+                format!("error: {word}")
+            );
+        }
+        // The scratch root is the data folder itself (no scratch folder
+        // chosen): it is the data folder, as before.
+        let given = format!("{data_text}{sep}originals{sep}abc: bad");
+        assert_eq!(
+            without_folders(&given, data, data),
+            format!("<data folder>{sep}originals{sep}abc: bad")
+        );
+        // A scratch folder chosen inside the data folder is named whole.
+        let inner = data.join("mine").join("lightkeeper-transcoder");
+        let given = format!("{}{sep}work: full", inner.display());
+        assert_eq!(
+            without_folders(&given, data, &inner),
+            format!("<scratch folder>{sep}work: full")
+        );
     }
 }
