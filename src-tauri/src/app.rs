@@ -316,8 +316,9 @@ enum Looked {
 struct Running {
     /// Which start this is: a status of an engine since stopped is never shown.
     run: u64,
-    /// Shared only with `clear_cache`, which holds `lifecycle` while it has a
-    /// clone, so whoever holds `lifecycle` is its only owner.
+    /// Shared only with `clear_cache` and `check_in_again`, which hold
+    /// `lifecycle` while they have a clone, so whoever holds `lifecycle` is
+    /// its only owner.
     handle: Arc<Handle>,
     forward: JoinHandle<()>,
 }
@@ -662,8 +663,13 @@ impl App {
     /// `working` when the server took it (the work goes on and the view says
     /// so), `update_required` when it still refuses, `unreachable` when it
     /// cannot be reached or no engine runs, `unauthorized` when the key is
-    /// refused (the view then goes to Connect).
+    /// refused (the view then goes to Connect). It holds `lifecycle` while
+    /// its check-in is out, as `clear_cache` does, so no stop of the engine
+    /// (a disconnect, tools gone, a key refused) overlaps it: a stop waits for
+    /// its answer and then owns the handle alone. A quit does not wait: it
+    /// asks the loop to stop first, which ends the check-in.
     pub async fn check_in_again(&self) -> String {
+        let _turn = self.inner.lifecycle.lock().await;
         let handle = self.inner.running().as_ref().map(|r| r.handle.clone());
         let checked = match handle {
             Some(handle) => handle.check_in_again().await,

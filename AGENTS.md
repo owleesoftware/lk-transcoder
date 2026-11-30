@@ -249,7 +249,13 @@ Tests that run no encode take nothing.
   taken, the work starts again from its answer and the connection is
   `online`; refused `update_required` again, or not answered, nothing
   changes; refused its key, the status is `unauthorized` and Connect
-  follows. At work it sends nothing and answers `working`. The key is kept, and the view stays
+  follows. At work it sends nothing and answers `working`. `App` holds
+  `lifecycle` while that check-in is out, as `clear_cache` does, so a stop
+  of the engine (a disconnect, tools gone, a key refused) waits for its
+  answer and then owns the handle alone: no loop goes on after a
+  disconnect, and the data folder's lock is free for a reconnect at once
+  (`a_disconnect_during_a_check_in_asked_again_leaves_nothing_running`). A
+  quit asks the loop to stop first, which ends the check-in. The key is kept, and the view stays
   on Work with that connection, which the page shows as Update required. A command of
   the page that fails as a command (a refused permission, a broken bridge)
   is never swallowed: `fetch_tools` then shows "The

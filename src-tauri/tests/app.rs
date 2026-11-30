@@ -519,6 +519,55 @@ async fn a_check_in_asked_again_goes_back_to_work_once_the_server_takes_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_during_a_check_in_asked_again_leaves_nothing_running() {
+    let w = world().await;
+    let pics = Pictures::new();
+    let job = w.long_job(&pics).await;
+    w.pairs().await;
+    // The check-in asked again is slow, and hands out a job.
+    w.check_ins(move |n| match n {
+        0 => ResponseTemplate::new(426)
+            .set_body_json(json!({ "error": "update_required", "minimumVersion": "0.2.0" })),
+        1 => answer(Some(job.clone())).set_delay(Duration::from_millis(1500)),
+        _ => answer(None),
+    })
+    .await;
+
+    let app = w.app();
+    app.start().await;
+    app.connect(&w.code()).await.unwrap();
+    until(&app, "update required", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::UpdateRequired)
+    })
+    .await;
+    let asking = tokio::spawn({
+        let app = app.clone();
+        async move { app.check_in_again().await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    app.disconnect().await;
+    assert_eq!(app.view().borrow().screen, Screen::Connect);
+    assert!(w.stored().is_none());
+    assert!(!app.busy());
+    let sources = w.requests_to("/source").await;
+    // The data folder is free: connecting again at once works.
+    assert_eq!(app.connect(&w.code()).await, Ok(()));
+    asking.await.unwrap();
+    // No job is taken after the disconnect (the new engine's check-ins hand
+    // out none).
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(w.requests_to("/source").await, sources);
+    until(&app, "online again", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::Online)
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn busy_holds_the_close() {
     let w = world().await;
     let pics = Pictures::new();
