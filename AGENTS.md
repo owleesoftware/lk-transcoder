@@ -58,9 +58,15 @@ children of the test process come from `ps` on Unix and from
 `crates/engine/tests/support/mod.rs`), and the test of a tool's large output
 writes it with `/bin/sh` or PowerShell.
 
-The video tests need `ffmpeg` and `ffprobe` built with x264 and x265, from
+The video tests need `ffmpeg` and `ffprobe` built with x264, x265 and
+libzimg (the filters `zscale` and `tonemap`, for the tone map of HDR), from
 `$LK_TRANSCODER_TOOLS` (`ffmpeg/` under it) when it is set, else from the
-path (`brew install ffmpeg`), and fail with that sentence without them. They
+path, and fail with that sentence without them (`Clips::new` asks
+`ffmpeg -filters`). Homebrew's own `ffmpeg` 9.1 has no `zscale`: on a Mac it
+is `brew install homebrew-ffmpeg/ffmpeg/ffmpeg --with-zimg` (the tap's
+formula, 9.1 with x264 and x265). With Homebrew's own, every test that
+makes a clip fails at `Clips::new`; the pinned Windows build has both
+filters, so the `check` workflow runs them all. They
 make their own clips, two seconds of `testsrc2` and a tone, 640 by 360 unless
 a test says otherwise (`crates/engine/tests/support/clips.rs`); no video file
 is kept, only the small probe answers under `crates/engine/tests/fixtures/`.
@@ -307,12 +313,13 @@ goes however the job ends. A job of a kind the app does not know is still
   for the fields it reads (`format=format_name,duration`, the streams'
   `codec_type,codec_name,width,height,pix_fmt,sample_aspect_ratio,field_order,duration`
   and their four colour fields, `stream_disposition=attached_pic`,
-  `stream_tags=rotate`, `stream_side_data=side_data_type,rotation`), so that
+  `stream_tags=rotate`, `stream_side_data=side_data_type,rotation,dv_profile`), so that
   no tag of the file, which may be megabytes, makes the answer longer than
   `run` keeps. A cover picture (`attached_pic`) is never the video. Taken:
   an MP4 or MOV with one video stream in H.264 or HEVC, turned by a quarter,
-  not Dolby Vision, neither PQ nor HLG, 8 bits in `yuv420p` or `yuvj420p`
-  with square pixels, progressive (a `field_order` of `progressive`,
+  Dolby Vision only of profile 7 or 8, in standard range or HDR (PQ or HLG:
+  `VideoFacts::hdr`), 8 bits in `yuv420p` or `yuvj420p` or 10 bits in
+  `yuv420p10le`, with square pixels, progressive (a `field_order` of `progressive`,
   `unknown` or none), and no audio or one AAC stream. The detail names the
   first rule broken, in this order:
   1. no answer, no format or no video stream: "not a video the app can read";
@@ -324,10 +331,16 @@ goes however the job ends. A job of a kind the app does not know is still
   3. "2 video streams";
   4. "video codec vp9";
   5. a turn that is not a quarter: "rotation 45 degrees";
-  6. "Dolby Vision video";
-  7. "HDR video (PQ)", "HDR video (HLG)";
-  8. "10-bit video";
-  9. "pixel format yuv422p";
+  6. a `DOVI configuration record` whose `dv_profile` is not 7 or 8:
+     "Dolby Vision profile 5 video", and without a profile "Dolby Vision
+     video" (profiles 7, a disc's with its enhancement layer in the same
+     track, and 8, a phone's, are taken: their base layer is a plain PQ or
+     HLG stream, read as such, `VideoFacts::dolby_vision`);
+  7. HDR is no longer refused: `smpte2084` is `Hdr::Pq`, `arib-std-b67`
+     `Hdr::Hlg`, in 8 bits too;
+  8. more than 10 bits: "12-bit video";
+  9. a pixel format other than `yuv420p`, `yuvj420p` and `yuv420p10le`:
+     "pixel format yuv422p" (`p010le` and `yuv422p10le` too);
   10. pixels that are not square: "pixels that are not square (4:3)";
   11. a `field_order` of `tt`, `bb`, `tb` or `bt`: "interlaced video";
   12. "2 audio streams";
@@ -352,10 +365,15 @@ goes however the job ends. A job of a kind the app does not know is still
   tracks, is then mapped and the encode fails); `-map 0:a:0?` the audio when
   there is some, copied (`-c:a copy`); `-dn -sn -map_chapters -1` drop data
   streams, subtitles and chapters, and `-write_tmcd 0` writes no timecode;
-  `-vf scale=W:H:flags=lanczos` only when the size changes; software is
-  `-c:v libx264` or `libx265 -preset medium -crf <n>` with the source's pixel
-  format; the colour tags the source has (`-color_range`,
-  `-color_primaries`, `-color_trc`, `-colorspace`); `-fps_mode passthrough
+  `-vf` from `video_filter`: `scale=W:H:flags=lanczos` only when the size
+  changes, first (on the source's picture, so the tone map runs at the
+  target's size), then the tone map of an HDR source (below); software is
+  `-c:v libx264` or `libx265 -dolbyvision 0 -preset medium -crf <n>` (x265
+  never writes Dolby Vision, whatever the frames carry), with `-pix_fmt
+  yuvj420p` for a full-range source and `yuv420p` for every other, so a
+  10-bit source becomes 8 bits; the colour tags the source has
+  (`-color_range`, `-color_primaries`, `-color_trc`, `-colorspace`), or for
+  an HDR source `tv` and `bt709` in all three; `-fps_mode passthrough
   -enc_time_base demux` keep every frame and its time; `-movflags
   +faststart+use_metadata_tags` put the index first, so the variant plays
   before it has fully arrived, and keep the container's tags;
@@ -394,9 +412,40 @@ goes however the job ends. A job of a kind the app does not know is still
   the container's (its `colr` box), the options make FFmpeg convert the
   pixels, not only tag them. Such files are rare; this is recorded as
   known, not fixed.
+- **The tone map** (`tone_map_filter`), of a PQ or HLG source (`<T>` its
+  transfer, `<R>` `pc` when the probe says `pc`, else `tv`; only fixed
+  words reach the filter):
+  `zscale=tin=<T>:pin=bt2020:min=bt2020nc:rin=<R>:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0:peak=4.926,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,`
+  then `sidedata=mode=delete:type=` each of `MASTERING_DISPLAY_METADATA`,
+  `CONTENT_LIGHT_LEVEL`, `DOVI_RPU_BUFFER` and `DOVI_METADATA`. Linear 1.0
+  is HDR's reference white of BT.2408, 203 nits, and the peak is fixed at
+  1000 nits for PQ and HLG alike (4.926 times it; the file's mastering
+  display and light levels are not read); `mobius` keeps what is under the
+  reference nearly as it is and bends only the highlights (a flat grey at
+  reference white comes out at Y 202 of 255; `hable` gave 164 to 181).
+  Without the deletes an H.264 or HEVC result carries the mastering
+  display and light level as stream side data and on its frames, even
+  tagged BT.709. It runs in software, before any encoder: a GPU found still
+  encodes an HDR or 10-bit source (`encoder_for`), and its retry in software
+  uses the same chain. At each HDR job, right after the probe,
+  `toolbox::missing_filter` is asked; an FFmpeg without `zscale` or
+  `tonemap` fails the job before any encode, `encoder_error` "FFmpeg has no
+  zscale filter, which HDR video needs" (the tool lacks it, not the file).
+  The tests' clips: `pq()` mastered as HDR10, `hlg()`, `rotated_hlg(90)`,
+  `reference_white(hdr)` and `ten_bit()`, with the mean Y of each frame
+  read by `luma_means` (`signalstats`). FFmpeg 9.1 keeps a frame's own
+  transfer and primaries over `-color_trc` and `-color_primaries` when no
+  filter changes them, so the tests' `keeps_mastering()` relabels its
+  frames with `setparams` to make a BT.709 result that keeps the mastering
+  display. The look of a phone's own HLG or Dolby Vision clip beside the
+  phone's own SDR export is still to be judged by eye.
 - **The check of the result** (`check_result`), before anything is sent:
   an MP4 (not a MOV, told by its brand) with one video stream in the codec
-  asked for, of the target size and the source's rotation, inside the
+  asked for, in 8 bits (`yuv420p` or `yuvj420p`, else "yuv420p10le, not 8
+  bits"), for an HDR source with the transfer `bt709` ("it keeps HDR
+  (<transfer>)"), carrying no stream side data `Mastering display
+  metadata`, `Content light level metadata` or `DOVI configuration record`
+  ("it carries <type>"), of the target size and the source's rotation, inside the
   recipe's limits and no larger than the source, lasting the source's video
   stream's own duration (else the container's) within one second, or a
   tenth of it when that is less, never under a tenth of a second, and with
@@ -418,8 +467,10 @@ goes however the job ends. A job of a kind the app does not know is still
   `-preset p5 -rc vbr -cq <n> -b:v 0` with `yuv420p`, Quick Sync `-preset
   medium -global_quality <n>` with `nv12`, AMF `-quality quality -rc cqp
   -qp_i <n> -qp_p <n>`, plus `-qp_b <n>` for H.264 only (FFmpeg 9.1's
-  `hevc_amf` has no `qp_b`), with `nv12`. A full-range source (`yuvj420p`)
-  is always encoded in software, which keeps its range.
+  `hevc_amf` has no `qp_b`), with `nv12`, an HDR source after the
+  software tone map and a 10-bit one converted by FFmpeg to that format. A
+  full-range source (`yuvj420p`) is always encoded in software, which keeps
+  its range.
 - **Why a GPU encoder is not used.** For each kind tried and not taken
   because its trial failed, `find_gpu` keeps a reason (`GpuFound::skipped`):
   the trial's error output under `-v error` with FFmpeg's `[name @ address] `

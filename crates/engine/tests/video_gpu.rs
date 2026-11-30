@@ -50,6 +50,8 @@ fn facts(width: u32, height: u32) -> VideoFacts {
         primaries: None,
         transfer: None,
         matrix: None,
+        hdr: None,
+        dolby_vision: None,
         has_audio: true,
         duration: 2.0,
         video_duration: Some(2.0),
@@ -87,7 +89,13 @@ fn gpu_args_table() {
                 // FFmpeg 9.1's `hevc_amf` has no `qp_b`: no B-frames to set.
                 let (family, software_codec, tag, qp_b) = match codec {
                     Codec::H264 => ("h264", "libx264", "", format!(" -qp_b {n}")),
-                    Codec::Hevc => ("hevc", "libx265", " -tag:v hvc1", String::new()),
+                    // Software HEVC never writes Dolby Vision.
+                    Codec::Hevc => (
+                        "hevc",
+                        "libx265 -dolbyvision 0",
+                        " -tag:v hvc1",
+                        String::new(),
+                    ),
                 };
                 let software = strings(&encode_args(
                     facts,

@@ -8,14 +8,16 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use clips::{
-    CREATED, Clips, MAKE, display_matrix, duration, is_mirror, probe, run_ffprobe, streams,
+    CREATED, Clips, MAKE, display_matrix, duration, first_frame_side_data, is_mirror, luma_means,
+    probe, run_ffprobe, streams,
 };
 use engine::api::{Codec, Metadata, VideoSettings};
 use engine::error::JobError;
 use engine::image::Made;
 use engine::settings::JobLimits;
+use engine::tools::Tools;
 use engine::video::{
-    Encoder, VideoFacts, check_result, encode_args, make_video, rate_factor, video_target,
+    Encoder, Hdr, VideoFacts, check_result, encode_args, make_video, rate_factor, video_target,
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -42,6 +44,8 @@ fn facts(width: u32, height: u32, rotation: u16) -> VideoFacts {
         primaries: None,
         transfer: None,
         matrix: None,
+        hdr: None,
+        dolby_vision: None,
         has_audio: true,
         duration: 2.0,
         video_duration: Some(2.0),
@@ -129,6 +133,8 @@ fn encode_args_table() {
         out,
     ));
     assert_eq!(after(&hevc, "-c:v"), Some("libx265"));
+    assert_eq!(after(&hevc, "libx265"), Some("-dolbyvision"));
+    assert_eq!(after(&hevc, "-dolbyvision"), Some("0"));
     assert_eq!(after(&hevc, "-crf"), Some("31"));
     assert_eq!(after(&hevc, "-tag:v"), Some("hvc1"));
     assert_eq!(after(&args, "-tag:v"), None);
@@ -231,11 +237,20 @@ struct Outcome {
 }
 
 async fn make(clips: &Clips, source: &Path, settings: &VideoSettings) -> Outcome {
+    make_using(&clips::tools(), clips, source, settings).await
+}
+
+async fn make_using(
+    tools: &Tools,
+    clips: &Clips,
+    source: &Path,
+    settings: &VideoSettings,
+) -> Outcome {
     let work = clips.dir().join(format!("work {}", next_number()));
     std::fs::create_dir(&work).expect("the work directory");
     let seen = Mutex::new(Vec::new());
     let result = make_video(
-        &clips::tools(),
+        tools,
         source,
         settings,
         None,
@@ -525,6 +540,190 @@ async fn a_stripped_mirror_stays_a_mirror() {
     let probed = probe(&result_of(&outcome).path);
     let kept = display_matrix(&probed).expect("the result's matrix");
     assert!(is_mirror(&kept), "{kept}");
+}
+
+/// Every mean Y of `file` from `low` to `high`.
+fn luma_between(file: &Path, low: f64, high: f64) {
+    let means = luma_means(file);
+    assert!(
+        means.iter().all(|y| (low..=high).contains(y)),
+        "{file:?}: {means:?}"
+    );
+}
+
+/// A result of a tone map: 8 bits in BT.709, standard range, and no side
+/// data of HDR or Dolby Vision on its stream or its first frame.
+fn standard_range(file: &Path) {
+    let probed = probe(file);
+    let stream = video(&probed);
+    assert_eq!(stream["pix_fmt"], "yuv420p", "{file:?}");
+    assert_eq!(stream["color_range"], "tv", "{file:?}");
+    for field in ["color_primaries", "color_transfer", "color_space"] {
+        assert_eq!(stream[field], "bt709", "{file:?}: {field}");
+    }
+    let stream_types: Vec<&str> = stream["side_data_list"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|d| d["side_data_type"].as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    for kind in [
+        "Mastering display metadata",
+        "Content light level metadata",
+        "DOVI configuration record",
+    ] {
+        assert!(!stream_types.contains(&kind), "{file:?}: {stream_types:?}");
+    }
+    let frame_types = first_frame_side_data(file);
+    assert!(
+        !frame_types.iter().any(|t| t.starts_with("Mastering")
+            || t.starts_with("Content light")
+            || t.starts_with("Dolby Vision")),
+        "{file:?}: {frame_types:?}"
+    );
+}
+
+#[tokio::test]
+async fn hdr_is_tone_mapped_to_standard_range() {
+    let _encodes = support::heavy().await;
+    let clips = Clips::new();
+    let sources = [
+        (clips.pq(), (320, 180)),
+        (clips.hlg(), (320, 180)),
+        (clips.rotated_hlg(90), (180, 320)),
+    ];
+    for (source, displayed) in &sources {
+        for codec in [Codec::H264, Codec::Hevc] {
+            for metadata in [Metadata::Keep, Metadata::Strip] {
+                let asked = VideoSettings {
+                    metadata,
+                    ..settings(320, 320, codec)
+                };
+                let outcome = make(&clips, source, &asked).await;
+                let made = result_of(&outcome);
+                let case = format!("{source:?} {codec:?} {metadata:?}");
+                assert_eq!((made.width, made.height), *displayed, "{case}");
+                standard_range(&made.path);
+                let probed = probe(&made.path);
+                assert_eq!(sides(&video(&probed)), (320, 180), "{case}");
+                if *displayed == (180, 320) {
+                    assert_eq!(rotation(&probed), 90.0, "{case}");
+                }
+                luma_between(&made.path, 100.0, 130.0);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn reference_white_stays_bright() {
+    let _encodes = support::heavy().await;
+    let clips = Clips::new();
+    for hdr in [Hdr::Pq, Hdr::Hlg] {
+        let source = clips.reference_white(hdr);
+        let outcome = make(&clips, &source, &settings(640, 640, Codec::H264)).await;
+        let made = result_of(&outcome);
+        standard_range(&made.path);
+        luma_between(&made.path, 190.0, 214.0);
+    }
+}
+
+#[tokio::test]
+async fn ten_bits_become_eight() {
+    let _encodes = support::heavy().await;
+    let clips = Clips::new();
+    let source = clips.ten_bit();
+    let outcome = make(&clips, &source, &settings(1920, 1080, Codec::Hevc)).await;
+    let made = result_of(&outcome);
+    let stream = video(&probe(&made.path));
+    assert_eq!(stream["pix_fmt"], "yuv420p");
+    // The source's own tags, as it has them: no transfer, primaries or
+    // matrix (ffprobe reads its range as `tv`).
+    let before = video(&probe(&source));
+    for field in [
+        "color_range",
+        "color_primaries",
+        "color_transfer",
+        "color_space",
+    ] {
+        assert_eq!(stream[field], before[field], "{field}");
+    }
+    assert_eq!(
+        stream["color_transfer"].as_str().unwrap_or("unknown"),
+        "unknown"
+    );
+    luma_between(&made.path, 122.0, 129.0);
+}
+
+#[tokio::test]
+async fn an_hdr_file_without_zscale_fails_saying_so() {
+    let _encodes = support::heavy().await;
+    let clips = Clips::new();
+    let source = clips.pq();
+    let dir = tempfile::tempdir().unwrap();
+    let tonemap = " .S tonemap           V->V       Conversion to/from different dynamic ranges.\n";
+    let zscale =
+        " .S zscale            V->V       Apply resizing, colorspace and bit depth conversion.\n";
+    for (name, listing, missing) in [
+        ("only-tonemap", tonemap, "zscale"),
+        ("only-zscale", zscale, "tonemap"),
+    ] {
+        let tools = Tools {
+            ffmpeg: support::stand_in(dir.path(), name, listing),
+            ..clips::tools()
+        };
+        let outcome = make_using(&tools, &clips, &source, &settings(320, 320, Codec::H264)).await;
+        match &outcome.result {
+            Err(JobError::Encoder(detail)) => assert_eq!(
+                detail,
+                &format!("FFmpeg has no {missing} filter, which HDR video needs")
+            ),
+            other => panic!("{other:?}"),
+        }
+        assert!(files_in(&outcome.work).is_empty(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_result_that_keeps_hdr_is_refused() {
+    let _encodes = support::heavy().await;
+    let clips = Clips::new();
+    let tools = clips::tools();
+    let cancel = CancellationToken::new();
+    let pq = clips.pq();
+    let facts = engine::video::probe(&tools, &pq, &cancel, None)
+        .await
+        .unwrap();
+    let refused = check_result(
+        &tools,
+        &pq,
+        &facts,
+        &settings(1920, 1080, Codec::Hevc),
+        (640, 360),
+        &cancel,
+        None,
+    )
+    .await;
+    assert_eq!(
+        encoder_detail(refused),
+        "the result is not what the recipe asks: yuv420p10le, not 8 bits"
+    );
+    let refused = check_result(
+        &tools,
+        &clips.keeps_mastering(),
+        &facts,
+        &settings(1920, 1080, Codec::H264),
+        (640, 360),
+        &cancel,
+        None,
+    )
+    .await;
+    assert_eq!(
+        encoder_detail(refused),
+        "the result is not what the recipe asks: it carries Mastering display metadata"
+    );
 }
 
 #[tokio::test]

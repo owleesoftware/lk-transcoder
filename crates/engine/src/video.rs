@@ -1,8 +1,9 @@
 //! The video job: what ffprobe says of a video, the refusal of every file
 //! outside the input the app takes (an MP4 or MOV of one H.264 or HEVC
-//! stream, 8 bits and 4:2:0, progressive, neither PQ nor HLG nor Dolby
-//! Vision, with no audio or one AAC stream), the encode at the recipe's size and quality, and
-//! the check of its result.
+//! stream, 4:2:0 in 8 or 10 bits, progressive, in standard range or HDR (PQ,
+//! HLG), Dolby Vision only of profile 7 or 8, with no audio or one AAC
+//! stream), the encode at the recipe's size and quality, always 8 bits and
+//! HDR tone-mapped to BT.709, and the check of its result.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -17,6 +18,7 @@ use crate::image::{Leftovers, Made};
 use crate::job::without_data_dir;
 use crate::settings::JobLimits;
 use crate::size::fit;
+use crate::toolbox::missing_filter;
 use crate::tools::{TOO_LONG, Tools, cut_line, first_line, run, run_lines};
 
 const UNREADABLE: &str = "not a video the app can read";
@@ -24,6 +26,29 @@ const UNREADABLE: &str = "not a video the app can read";
 const MAX_SIDE: u64 = 65535;
 /// The most characters of the file's own text a refusal's detail quotes.
 const QUOTED_CHARS: usize = 40;
+
+/// A transfer of high dynamic range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hdr {
+    /// SMPTE ST 2084, as HDR10 and Dolby Vision write it.
+    Pq,
+    /// Hybrid log-gamma, as a phone records it.
+    Hlg,
+}
+
+impl Hdr {
+    /// The transfer as ffprobe and `zscale` name it.
+    pub fn transfer(self) -> &'static str {
+        match self {
+            Hdr::Pq => "smpte2084",
+            Hdr::Hlg => "arib-std-b67",
+        }
+    }
+}
+
+/// The Dolby Vision profiles taken: their base layer is a plain PQ or HLG
+/// stream (8 a phone's, 7 a disc's), read as such.
+const DOLBY_VISION_TAKEN: [i64; 2] = [7, 8];
 
 /// What ffprobe says of a video, its sides as stored.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,12 +61,17 @@ pub struct VideoFacts {
     /// rotation of its own from this value.
     pub rotation: u16,
     pub codec: Codec,
-    /// `yuv420p` or `yuvj420p`.
+    /// `yuv420p`, `yuvj420p` or `yuv420p10le`.
     pub pixel_format: String,
     pub range: Option<String>,
     pub primaries: Option<String>,
     pub transfer: Option<String>,
     pub matrix: Option<String>,
+    /// The transfer, when it is PQ or HLG: tone-mapped to BT.709.
+    pub hdr: Option<Hdr>,
+    /// The Dolby Vision profile, 7 or 8, when the stream has one; its own
+    /// metadata is dropped and the picture under it read as `hdr` says.
+    pub dolby_vision: Option<u8>,
     pub has_audio: bool,
     /// Seconds, more than 0: the container's, which for a MOV whose audio or
     /// data track outlasts the video is that longest track's.
@@ -104,6 +134,8 @@ struct Disposition {
 struct SideData {
     side_data_type: Option<String>,
     rotation: Option<f64>,
+    /// Of a `DOVI configuration record`.
+    dv_profile: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -276,19 +308,24 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
         other => return refuse(format!("video codec {}", quoted(other))),
     };
     let rotation = quarter(turn)?;
-    if video.side_data("DOVI configuration record").is_some() {
-        return refuse("Dolby Vision video".to_owned());
-    }
-    match video.color_transfer.as_deref() {
-        Some("smpte2084") => return refuse("HDR video (PQ)".to_owned()),
-        Some("arib-std-b67") => return refuse("HDR video (HLG)".to_owned()),
-        _ => {}
-    }
+    let dolby_vision = match video.side_data("DOVI configuration record") {
+        None => None,
+        Some(record) => match record.dv_profile {
+            Some(profile) if DOLBY_VISION_TAKEN.contains(&profile) => Some(profile as u8),
+            Some(profile) => return refuse(format!("Dolby Vision profile {profile} video")),
+            None => return refuse("Dolby Vision video".to_owned()),
+        },
+    };
+    let hdr = match video.color_transfer.as_deref() {
+        Some("smpte2084") => Some(Hdr::Pq),
+        Some("arib-std-b67") => Some(Hdr::Hlg),
+        _ => None,
+    };
     let pixel_format = video.pix_fmt.as_deref().ok_or_else(unreadable)?;
-    if let Some(bits) = high_bits(pixel_format) {
+    if let Some(bits) = high_bits(pixel_format).filter(|&bits| bits > 10) {
         return refuse(format!("{bits}-bit video"));
     }
-    if !matches!(pixel_format, "yuv420p" | "yuvj420p") {
+    if !matches!(pixel_format, "yuv420p" | "yuvj420p" | "yuv420p10le") {
         return refuse(format!("pixel format {}", quoted(pixel_format)));
     }
     if let Some(ratio) = video.sample_aspect_ratio.as_deref().and_then(not_square) {
@@ -323,6 +360,8 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
         primaries: colour(&video.color_primaries),
         transfer: colour(&video.color_transfer),
         matrix: colour(&video.color_space),
+        hdr,
+        dolby_vision,
         has_audio: !audio.is_empty(),
         duration,
         video_duration: seconds(video.duration.as_deref()),
@@ -347,7 +386,7 @@ const ENTRIES: &str = "format=format_name,duration\
     duration,color_range,color_primaries,color_transfer,color_space\
     :stream_disposition=attached_pic\
     :stream_tags=rotate\
-    :stream_side_data=side_data_type,rotation";
+    :stream_side_data=side_data_type,rotation,dv_profile";
 
 /// One run of `ffprobe -v error -print_format json -show_entries <ENTRIES>
 /// <file>`, read by `read_probe`. ffprobe failing is a file the app cannot
@@ -427,9 +466,10 @@ const TRIAL_FACTOR: u8 = 30;
 /// The arguments that pick the encoder and its quality, and the pixel format
 /// it is given: `factor` is the constant rate factor in software, the
 /// constant quality value on a GPU (held between 1 and 51 there). HEVC is
-/// tagged `hvc1`, as Apple's players want it. `pixel_format` is the
-/// source's, which the software encode keeps; each GPU encoder is given its
-/// own 4:2:0 format.
+/// tagged `hvc1`, as Apple's players want it, and x265 never writes Dolby
+/// Vision. `pixel_format` is the source's: the software encode keeps a full
+/// range (`yuvj420p`) and writes every other in 8-bit `yuv420p`; each GPU
+/// encoder is given its own 8-bit 4:2:0 format.
 fn video_args(encoder: Encoder, codec: Codec, factor: u8, pixel_format: &str) -> Vec<String> {
     let hevc = codec == Codec::Hevc;
     let family = if hevc { "hevc" } else { "h264" };
@@ -439,9 +479,22 @@ fn video_args(encoder: Encoder, codec: Codec, factor: u8, pixel_format: &str) ->
     let software = if hevc { "libx265" } else { "libx264" };
     let (nvenc, qsv, amf) = (name("nvenc"), name("qsv"), name("amf"));
     let (words, pixels): (Vec<&str>, &str) = match encoder {
+        Encoder::Software if hevc => (
+            vec![
+                "-c:v",
+                software,
+                "-dolbyvision",
+                "0",
+                "-preset",
+                "medium",
+                "-crf",
+                &crf,
+            ],
+            eight_bits(pixel_format),
+        ),
         Encoder::Software => (
             vec!["-c:v", software, "-preset", "medium", "-crf", &crf],
-            pixel_format,
+            eight_bits(pixel_format),
         ),
         Encoder::Nvenc => (
             vec![
@@ -471,6 +524,55 @@ fn video_args(encoder: Encoder, codec: Codec, factor: u8, pixel_format: &str) ->
     }
     args.extend(["-pix_fmt".to_owned(), pixels.to_owned()]);
     args
+}
+
+/// The 8-bit format a software encode writes: the full range kept, every
+/// other source in `yuv420p`.
+fn eight_bits(pixel_format: &str) -> &'static str {
+    if pixel_format == "yuvj420p" {
+        "yuvj420p"
+    } else {
+        "yuv420p"
+    }
+}
+
+/// The tone map of a PQ or HLG source to 8-bit BT.709 in standard range,
+/// all in software: the picture is read as BT.2020 with the source's
+/// transfer and range (`pc` only when the probe says so) and made linear
+/// with 1.0 at HDR's reference white of 203 nits (BT.2408); the primaries
+/// become BT.709; `mobius` bends the highlights above it to a peak of 1000
+/// nits (4.926 times the reference) and leaves what is under it nearly as it
+/// is; then BT.709's transfer and matrix in standard range, 8-bit
+/// `yuv420p`, and the side data of HDR and Dolby Vision deleted from every
+/// frame (otherwise the encoder writes it into the result). Only fixed words
+/// reach the filter, never the file's text.
+pub fn tone_map_filter(hdr: Hdr, range: Option<&str>) -> String {
+    let range = if range == Some("pc") { "pc" } else { "tv" };
+    let transfer = hdr.transfer();
+    format!(
+        "zscale=tin={transfer}:pin=bt2020:min=bt2020nc:rin={range}:t=linear:npl=203,\
+         format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0:peak=4.926,\
+         zscale=t=bt709:m=bt709:r=tv,format=yuv420p,\
+         sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,\
+         sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,\
+         sidedata=mode=delete:type=DOVI_RPU_BUFFER,\
+         sidedata=mode=delete:type=DOVI_METADATA"
+    )
+}
+
+/// The filter of an encode, if any: the `scale` when the size changes, first,
+/// on the source's picture, so that the tone map runs at the target's size;
+/// then the tone map of an HDR source.
+pub fn video_filter(facts: &VideoFacts, target: (u32, u32)) -> Option<String> {
+    let scale = (target != (facts.width, facts.height))
+        .then(|| format!("scale={}:{}:flags=lanczos", target.0, target.1));
+    let tone_map = facts
+        .hdr
+        .map(|hdr| tone_map_filter(hdr, facts.range.as_deref()));
+    match (scale, tone_map) {
+        (Some(scale), Some(tone_map)) => Some(format!("{scale},{tone_map}")),
+        (one, other) => one.or(other),
+    }
 }
 
 /// The arguments of a trial: ten frames of FFmpeg's own test picture
@@ -680,9 +782,8 @@ pub fn encode_args(
         Metadata::Strip => ("-1", "+faststart"),
     };
     push(&mut args, &["-map_metadata", map_metadata]);
-    if target != (facts.width, facts.height) {
-        let scale = format!("scale={}:{}:flags=lanczos", target.0, target.1);
-        push(&mut args, &["-vf", &scale]);
+    if let Some(filter) = video_filter(facts, target) {
+        push(&mut args, &["-vf", &filter]);
     }
     let factor = rate_factor(settings.codec, settings.quality);
     args.extend(
@@ -690,13 +791,28 @@ pub fn encode_args(
             .into_iter()
             .map(OsString::from),
     );
-    let colours = [
-        ("-color_range", &facts.range),
-        ("-color_primaries", &facts.primaries),
-        ("-color_trc", &facts.transfer),
-        ("-colorspace", &facts.matrix),
+    // A tone map's result is BT.709 in standard range, whatever the source
+    // said; any other keeps the source's tags.
+    let bt709 = Some("bt709".to_owned());
+    let tone_mapped = [Some("tv".to_owned()), bt709.clone(), bt709.clone(), bt709];
+    let own = [
+        facts.range.clone(),
+        facts.primaries.clone(),
+        facts.transfer.clone(),
+        facts.matrix.clone(),
     ];
-    for (name, value) in colours {
+    let values = if facts.hdr.is_some() {
+        tone_mapped
+    } else {
+        own
+    };
+    let names = [
+        "-color_range",
+        "-color_primaries",
+        "-color_trc",
+        "-colorspace",
+    ];
+    for (name, value) in names.iter().zip(&values) {
         if let Some(value) = value {
             push(&mut args, &[name, value]);
         }
@@ -739,9 +855,16 @@ fn tolerance(source: f64) -> f64 {
 /// What `check_result` asks ffprobe of the result.
 const RESULT_ENTRIES: &str = "format=format_name,duration\
     :format_tags=major_brand\
-    :stream=codec_type,codec_name,width,height,duration\
+    :stream=codec_type,codec_name,width,height,duration,pix_fmt,color_transfer\
     :stream_disposition=attached_pic\
     :stream_side_data=side_data_type,rotation";
+
+/// The stream side data of HDR and Dolby Vision, which no result carries.
+const HDR_SIDE_DATA: [&str; 3] = [
+    "Mastering display metadata",
+    "Content light level metadata",
+    "DOVI configuration record",
+];
 
 const NOT_WHOLE: &str = "the result is not the whole video";
 const NOT_ASKED: &str = "the result is not what the recipe asks";
@@ -821,6 +944,17 @@ pub async fn check_result(
     if codec != asked {
         return Err(not_asked(format!("{}, not {asked}", quoted(codec))));
     }
+    let pixel_format = video.pix_fmt.as_deref().unwrap_or("");
+    if !matches!(pixel_format, "yuv420p" | "yuvj420p") {
+        return Err(not_asked(format!("{}, not 8 bits", quoted(pixel_format))));
+    }
+    let transfer = video.color_transfer.as_deref().unwrap_or("");
+    if facts.hdr.is_some() && transfer != "bt709" {
+        return Err(not_asked(format!("it keeps HDR ({})", quoted(transfer))));
+    }
+    if let Some(kind) = HDR_SIDE_DATA.iter().find(|k| video.side_data(k).is_some()) {
+        return Err(not_asked(format!("it carries {kind}")));
+    }
     let side = |n: Option<u64>| n.and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
     let stored = (side(video.width), side(video.height));
     if stored != target {
@@ -882,12 +1016,13 @@ fn progress_of(line: &str, total: f64) -> Option<f32> {
     share.is_finite().then(|| share.clamp(0.0, 1.0) as f32)
 }
 
-/// The encoder of a video: the GPU's when one was found and the source is
-/// `yuv420p`. A full-range source (`yuvj420p`) is always encoded in
-/// software, which keeps its range.
+/// The encoder of a video: the GPU's when one was found, for 8 or 10 bits
+/// and HDR too (its tone map runs in software, before the encoder). A
+/// full-range source (`yuvj420p`) is always encoded in software, which keeps
+/// its range.
 fn encoder_for(facts: &VideoFacts, gpu: Option<Encoder>) -> Encoder {
     match gpu {
-        Some(gpu) if facts.pixel_format == "yuv420p" => gpu,
+        Some(gpu) if facts.pixel_format != "yuvj420p" => gpu,
         _ => Encoder::Software,
     }
 }
@@ -1004,6 +1139,18 @@ pub async fn make_video(
     gpu_ended: &(dyn Fn(bool) + Sync),
 ) -> Result<Made, JobError> {
     let facts = probe(tools, source, cancel, limits.video_probe).await?;
+    // The tool, not the file, lacks something: an FFmpeg of one's own may
+    // have no `zscale`.
+    if facts.hdr.is_some()
+        && let Some(filter) = missing_filter(tools, cancel).await
+    {
+        if cancel.is_cancelled() {
+            return Err(JobError::Cancelled);
+        }
+        return Err(JobError::Encoder(format!(
+            "FFmpeg has no {filter} filter, which HDR video needs"
+        )));
+    }
     let target = video_target(&facts, settings);
     let out = work.join("out.mp4");
     let mut leftovers = Leftovers(vec![out.clone()]);
@@ -1169,6 +1316,8 @@ mod tests {
             primaries: None,
             transfer: None,
             matrix: None,
+            hdr: None,
+            dolby_vision: None,
             has_audio: false,
             duration: 2.0,
             video_duration: None,
@@ -1177,6 +1326,184 @@ mod tests {
         assert_eq!(encoder_for(&facts, None), Encoder::Software);
         facts.pixel_format = "yuvj420p".to_owned();
         assert_eq!(encoder_for(&facts, Some(Encoder::Qsv)), Encoder::Software);
+    }
+
+    /// The chain of a PQ or HLG source, as run on the pinned build.
+    const PQ_CHAIN: &str = "zscale=tin=smpte2084:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=203,\
+        format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0:peak=4.926,\
+        zscale=t=bt709:m=bt709:r=tv,format=yuv420p,\
+        sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,\
+        sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,\
+        sidedata=mode=delete:type=DOVI_RPU_BUFFER,\
+        sidedata=mode=delete:type=DOVI_METADATA";
+
+    fn plain(pixel_format: &str) -> VideoFacts {
+        VideoFacts {
+            width: 640,
+            height: 360,
+            rotation: 0,
+            codec: Codec::Hevc,
+            pixel_format: pixel_format.to_owned(),
+            range: None,
+            primaries: None,
+            transfer: None,
+            matrix: None,
+            hdr: None,
+            dolby_vision: None,
+            has_audio: true,
+            duration: 2.0,
+            video_duration: None,
+        }
+    }
+
+    fn pq_source() -> VideoFacts {
+        VideoFacts {
+            range: Some("tv".to_owned()),
+            primaries: Some("bt2020".to_owned()),
+            transfer: Some("smpte2084".to_owned()),
+            matrix: Some("bt2020nc".to_owned()),
+            hdr: Some(Hdr::Pq),
+            ..plain("yuv420p10le")
+        }
+    }
+
+    fn words(facts: &VideoFacts, codec: Codec, target: (u32, u32), encoder: Encoder) -> String {
+        let settings = VideoSettings {
+            max_width: 1920,
+            max_height: 1080,
+            codec,
+            quality: 60,
+            metadata: Metadata::Keep,
+        };
+        encode_args(
+            facts,
+            &settings,
+            target,
+            encoder,
+            Path::new("/data/cache/source"),
+            Path::new("/data/work/out.mp4"),
+        )
+        .into_iter()
+        .map(|a| a.into_string().unwrap())
+        .collect::<Vec<_>>()
+        .join(" ")
+    }
+
+    #[test]
+    fn the_tone_map_chain() {
+        assert_eq!(tone_map_filter(Hdr::Pq, Some("tv")), PQ_CHAIN);
+        assert_eq!(tone_map_filter(Hdr::Pq, None), PQ_CHAIN);
+        // Only `pc` changes the range; any other word of the file is `tv`.
+        assert_eq!(tone_map_filter(Hdr::Pq, Some("<odd>:x=1")), PQ_CHAIN);
+        assert_eq!(
+            tone_map_filter(Hdr::Hlg, Some("tv")),
+            PQ_CHAIN.replace("tin=smpte2084", "tin=arib-std-b67")
+        );
+        assert_eq!(
+            tone_map_filter(Hdr::Pq, Some("pc")),
+            PQ_CHAIN.replace("rin=tv", "rin=pc")
+        );
+        assert_eq!(Hdr::Pq.transfer(), "smpte2084");
+        assert_eq!(Hdr::Hlg.transfer(), "arib-std-b67");
+    }
+
+    #[test]
+    fn hdr_arguments_for_every_encoder() {
+        let hdr = pq_source();
+        let bt709 = "-color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709";
+        for (target, filter) in [
+            (
+                (320, 180),
+                format!("-vf scale=320:180:flags=lanczos,{PQ_CHAIN} "),
+            ),
+            ((640, 360), format!("-vf {PQ_CHAIN} ")),
+        ] {
+            for codec in [Codec::H264, Codec::Hevc] {
+                for encoder in [
+                    Encoder::Software,
+                    Encoder::Nvenc,
+                    Encoder::Qsv,
+                    Encoder::Amf,
+                ] {
+                    let args = words(&hdr, codec, target, encoder);
+                    assert!(args.contains(&filter), "{args}");
+                    assert_eq!(args.matches("-vf ").count(), 1, "{args}");
+                    assert!(args.contains(bt709), "{args}");
+                    for tag in ["bt2020", "smpte2084", "bt2020nc"] {
+                        assert!(!args.contains(&format!(" {tag} ")), "{args}");
+                    }
+                    let pixels = match encoder {
+                        Encoder::Software | Encoder::Nvenc => "-pix_fmt yuv420p ",
+                        Encoder::Qsv | Encoder::Amf => "-pix_fmt nv12 ",
+                    };
+                    assert!(args.contains(pixels), "{encoder:?}: {args}");
+                }
+            }
+            let hevc = words(&hdr, Codec::Hevc, target, Encoder::Software);
+            assert!(
+                hevc.contains("-c:v libx265 -dolbyvision 0 -preset medium -crf 31 -tag:v hvc1 -pix_fmt yuv420p "),
+                "{hevc}"
+            );
+            let h264 = words(&hdr, Codec::H264, target, Encoder::Software);
+            assert!(
+                h264.contains("-c:v libx264 -preset medium -crf 27 -pix_fmt yuv420p "),
+                "{h264}"
+            );
+        }
+    }
+
+    #[test]
+    fn ten_bits_are_brought_to_eight() {
+        let ten = VideoFacts {
+            range: Some("tv".to_owned()),
+            primaries: Some("bt709".to_owned()),
+            transfer: Some("bt709".to_owned()),
+            matrix: Some("bt709".to_owned()),
+            ..plain("yuv420p10le")
+        };
+        let args = words(&ten, Codec::H264, (640, 360), Encoder::Software);
+        assert!(!args.contains("-vf "), "{args}");
+        assert!(args.contains("-pix_fmt yuv420p "), "{args}");
+        assert!(
+            args.contains(
+                "-color_range tv -color_primaries bt709 -color_trc bt709 -colorspace bt709"
+            ),
+            "{args}"
+        );
+        let untagged = words(
+            &plain("yuv420p10le"),
+            Codec::Hevc,
+            (640, 360),
+            Encoder::Software,
+        );
+        assert!(untagged.contains("-pix_fmt yuv420p "), "{untagged}");
+        assert!(!untagged.contains("-color_"), "{untagged}");
+        let scaled = words(&ten, Codec::H264, (320, 180), Encoder::Software);
+        assert!(
+            scaled.contains("-vf scale=320:180:flags=lanczos -c:v"),
+            "{scaled}"
+        );
+        assert_eq!(
+            video_filter(&ten, (320, 180)).as_deref(),
+            Some("scale=320:180:flags=lanczos")
+        );
+        assert_eq!(video_filter(&ten, (640, 360)), None);
+        assert_eq!(
+            video_filter(&pq_source(), (640, 360)).as_deref(),
+            Some(PQ_CHAIN)
+        );
+    }
+
+    #[test]
+    fn an_hdr_source_may_use_the_gpu() {
+        for facts in [pq_source(), plain("yuv420p10le"), plain("yuv420p")] {
+            assert_eq!(encoder_for(&facts, Some(Encoder::Amf)), Encoder::Amf);
+            assert_eq!(encoder_for(&facts, None), Encoder::Software);
+        }
+        assert_eq!(
+            encoder_for(&plain("yuvj420p"), Some(Encoder::Amf)),
+            Encoder::Software
+        );
     }
 
     #[test]
@@ -1191,6 +1518,8 @@ mod tests {
             primaries: None,
             transfer: None,
             matrix: None,
+            hdr: None,
+            dolby_vision: None,
             has_audio: true,
             duration: 2.0,
             video_duration: None,

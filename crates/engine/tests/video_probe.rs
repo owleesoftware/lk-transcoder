@@ -6,7 +6,7 @@ use std::path::Path;
 use clips::Clips;
 use engine::api::{Codec, Metadata, VideoSettings};
 use engine::error::JobError;
-use engine::video::{VideoFacts, probe, read_probe};
+use engine::video::{Hdr, VideoFacts, probe, read_probe};
 use tokio_util::sync::CancellationToken;
 
 const UNREADABLE: &str = "not a video the app can read";
@@ -86,6 +86,8 @@ fn read_probe_table() {
             primaries: Some("bt709".to_owned()),
             transfer: Some("bt709".to_owned()),
             matrix: Some("bt709".to_owned()),
+            hdr: None,
+            dolby_vision: None,
             has_audio: true,
             duration: 2.0,
             video_duration: Some(2.0),
@@ -99,6 +101,20 @@ fn read_probe_table() {
     assert_eq!(phone.codec, Codec::Hevc);
     assert!(phone.has_audio);
 
+    // Dolby Vision: profiles 7 and 8 are read as the HDR stream under them,
+    // another profile is refused by its number, a record without one as
+    // before.
+    let phone = read_probe(&fixture("dolby-vision-8.json")).unwrap();
+    assert_eq!(phone.hdr, Some(Hdr::Hlg));
+    assert_eq!(phone.dolby_vision, Some(8));
+    assert_eq!(phone.pixel_format, "yuv420p10le");
+    let disc = read_probe(&fixture("dolby-vision-7.json")).unwrap();
+    assert_eq!(disc.hdr, Some(Hdr::Pq));
+    assert_eq!(disc.dolby_vision, Some(7));
+    assert_eq!(
+        refusal(read_probe(&fixture("dolby-vision-5.json"))),
+        "Dolby Vision profile 5 video"
+    );
     assert_eq!(
         refusal(read_probe(&fixture("dolby-vision.json"))),
         "Dolby Vision video"
@@ -233,7 +249,14 @@ fn read_probe_table() {
     let twelve = plain_with(|v| v["streams"][0]["pix_fmt"] = "yuv420p12le".into());
     assert_eq!(refusal(read_probe(&twelve)), "12-bit video");
     let semi = plain_with(|v| v["streams"][0]["pix_fmt"] = "p010le".into());
-    assert_eq!(refusal(read_probe(&semi)), "10-bit video");
+    assert_eq!(refusal(read_probe(&semi)), "pixel format p010le");
+    let wide = plain_with(|v| v["streams"][0]["pix_fmt"] = "yuv422p10le".into());
+    assert_eq!(refusal(read_probe(&wide)), "pixel format yuv422p10le");
+    // The transfer alone makes it HDR, in 8 bits too.
+    let eight_bit_pq = plain_with(|v| v["streams"][0]["color_transfer"] = "smpte2084".into());
+    let facts = read_probe(&eight_bit_pq).unwrap();
+    assert_eq!(facts.hdr, Some(Hdr::Pq));
+    assert_eq!(facts.pixel_format, "yuv420p");
 
     // Pixels that are not square: the limits are measured on stored pixels.
     // Absent, 1:1 and 0:1 (unknown) are square.
@@ -336,9 +359,6 @@ async fn probed(file: &Path) -> Result<VideoFacts, JobError> {
 async fn refusals_name_what_was_found() {
     let clips = Clips::new();
     let refused = [
-        (clips.pq(), "HDR video (PQ)"),
-        (clips.hlg(), "HDR video (HLG)"),
-        (clips.ten_bit(), "10-bit video"),
         (clips.mkv(), "not an MP4 or MOV file (matroska,webm)"),
         (clips.opus_audio(), "audio codec opus"),
         (clips.two_audio(), "2 audio streams"),
@@ -387,5 +407,22 @@ async fn refusals_name_what_was_found() {
     for degrees in [180, 270] {
         let turned = probed(&clips.rotated(degrees)).await.unwrap();
         assert_eq!(turned.rotation, degrees);
+    }
+}
+
+#[tokio::test]
+async fn hdr_and_ten_bit_clips_are_taken() {
+    let clips = Clips::new();
+    for (file, hdr) in [
+        (clips.pq(), Some(Hdr::Pq)),
+        (clips.hlg(), Some(Hdr::Hlg)),
+        (clips.ten_bit(), None),
+    ] {
+        let facts = probed(&file)
+            .await
+            .unwrap_or_else(|e| panic!("{file:?}: {e:?}"));
+        assert_eq!(facts.hdr, hdr, "{file:?}");
+        assert_eq!(facts.pixel_format, "yuv420p10le", "{file:?}");
+        assert_eq!(facts.dolby_vision, None, "{file:?}");
     }
 }
