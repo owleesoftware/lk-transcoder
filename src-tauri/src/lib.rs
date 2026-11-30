@@ -1,7 +1,7 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: fifteen commands (`show_licences`, from `licences`;
+//! between the two: seventeen commands (`show_licences`, from `licences`;
 //! `open_lightkeeper`, from `lightkeeper`; `choose_folder`, the system's
 //! folder picker), the two of the update check (`update`), the events, and
 //! the window's close.
@@ -141,9 +141,22 @@ async fn set_tools_dirs(
     app.set_tools_dirs(ffmpeg_dir, vips_dir).await
 }
 
+/// Keeps the scratch folder (`null` or empty is the app's own data folder);
+/// the error is the word `folder`, `job`, `unusable` or `settings`.
+#[tauri::command]
+async fn set_scratch_dir(app: State<'_, App>, dir: Option<String>) -> Result<(), String> {
+    app.set_scratch_dir(dir).await
+}
+
+/// Tries the scratch folder kept again; the error is the word `unusable`.
+#[tauri::command]
+async fn retry_scratch(app: State<'_, App>) -> Result<(), String> {
+    app.retry_scratch().await
+}
+
 /// The system's folder picker, over the window: the folder chosen, or
 /// `null`. The page gives no path; it saves the answer through
-/// `set_tools_dirs`.
+/// `set_tools_dirs` or `set_scratch_dir`.
 #[tauri::command]
 async fn choose_folder(handle: AppHandle) -> Result<Option<String>, ()> {
     let (chosen, answer) = tokio::sync::oneshot::channel();
@@ -182,20 +195,34 @@ fn keep_working(asked: State<'_, Asked>) {
     *asked.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// The newer version this one must update to, or nothing (nothing newer, or
-/// no answer within 10 seconds, or a debug build).
+/// The newer version, or nothing (nothing newer, or no answer within 10
+/// seconds, or a debug build). The first check of the run is kept; `again`
+/// checks anew ("check for updates" on Work).
 #[tauri::command]
 async fn update_check(
     handle: AppHandle,
     updates: State<'_, Updates>,
+    again: bool,
 ) -> Result<Option<String>, ()> {
-    Ok(updates.check(&handle).await)
+    Ok(updates.check(&handle, again).await)
 }
 
-/// Installs the newer version and restarts on it.
+/// Installs the newer version and restarts on it. The job in hand is
+/// cancelled and the engine stopped first, as a quit does, so that no tool
+/// is left running when the installer ends the app; when the download or the
+/// install fails, the engine that ran starts again.
 #[tauri::command]
-async fn update_install(handle: AppHandle, updates: State<'_, Updates>) -> Result<(), String> {
-    updates.install(&handle).await
+async fn update_install(
+    handle: AppHandle,
+    updates: State<'_, Updates>,
+    app: State<'_, App>,
+) -> Result<(), String> {
+    let was_running = app.stop_for_update().await;
+    let installed = updates.install(&handle).await;
+    if installed.is_err() && was_running {
+        app.go_on_after_update().await;
+    }
+    installed
 }
 
 /// Stops the engine, then ends the app.
@@ -303,7 +330,7 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             // The engine starts only once the check has found nothing newer,
             // so an old version never checks in.
             tauri::async_runtime::spawn(async move {
-                let newer = handle.state::<Updates>().check(&handle).await;
+                let newer = handle.state::<Updates>().check(&handle, false).await;
                 if newer.is_none() {
                     app.start().await;
                 }
@@ -325,6 +352,8 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             fetch_tools,
             cancel_fetch_tools,
             set_tools_dirs,
+            set_scratch_dir,
+            retry_scratch,
             choose_folder,
             show_licences,
             open_lightkeeper,

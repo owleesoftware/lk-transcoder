@@ -11,7 +11,7 @@ use engine::api::{Asset, Job, Kind};
 use engine::download::Pacing;
 use engine::engine::{
     CheckInCall, CheckInFuture, Config, Connection, Engine, GpuSearch, Handle, JobCall, JobFuture,
-    Status, ToolsPresent, Tuning,
+    StartError, Status, ToolsPresent, Tuning,
 };
 use engine::host::Host;
 use engine::job::{JobContext, Progress, Stage, Waits};
@@ -197,6 +197,7 @@ impl World {
             },
             app_version: engine::VERSION.into(),
             data_dir: self.dir.path().to_owned(),
+            scratch_dir: self.dir.path().to_owned(),
             tools: support::tools(),
             check_in_every: Duration::from_millis(50),
             tools_present: ToolsPresent::always(),
@@ -725,6 +726,7 @@ async fn server_away_waits_double_to_a_minute() {
         },
         app_version: engine::VERSION.into(),
         data_dir: dir.path().to_owned(),
+        scratch_dir: dir.path().to_owned(),
         tools: support::tools(),
         check_in_every: Duration::from_secs(2),
         tools_present: ToolsPresent::always(),
@@ -905,10 +907,369 @@ fn config_at(server: &str, data_dir: &Path) -> Config {
         },
         app_version: engine::VERSION.into(),
         data_dir: data_dir.to_owned(),
+        scratch_dir: data_dir.to_owned(),
         tools: support::tools(),
         check_in_every: Duration::from_secs(2),
         tools_present: ToolsPresent::always(),
     }
+}
+
+/// A host whose volume of `scratch` (any folder under it) has `free` bytes
+/// free, or cannot be asked while `free` is `u64::MAX`; every other volume
+/// has plenty.
+struct Volumes {
+    scratch: PathBuf,
+    free: std::sync::atomic::AtomicU64,
+}
+
+impl Volumes {
+    fn new(scratch: &Path, free: u64) -> Volumes {
+        Volumes {
+            scratch: scratch.to_owned(),
+            free: std::sync::atomic::AtomicU64::new(free),
+        }
+    }
+}
+
+impl Host for Volumes {
+    fn free_space(&self, dir: &Path) -> std::io::Result<u64> {
+        if !dir.starts_with(&self.scratch) {
+            return Ok(1 << 40);
+        }
+        match self.free.load(Ordering::SeqCst) {
+            u64::MAX => Err(std::io::Error::other("the volume cannot be asked")),
+            free => Ok(free),
+        }
+    }
+    fn keep_awake(&self, _on: bool) {}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_scratch_folder_holds_the_originals_and_the_work() {
+    let _encodes = support::alone().await;
+    let w = world().await;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    let data = w.dir.path();
+    // The settings are read from the data folder.
+    let kept = r#"{"forceSoftware": true}"#;
+    std::fs::write(data.join("settings.json"), kept).unwrap();
+    let size = w.serve(&w.pics.flat(64, 48)).await;
+    w.check_ins(move |n, _| answer((n == 0).then(|| job_json(1, size, small_webp())), false))
+        .await;
+    // The result waits for its upload until the work folder has been seen.
+    w.away.store(true, Ordering::SeqCst);
+    let h = Engine::start_with(
+        Config {
+            scratch_dir: root.clone(),
+            ..w.config()
+        },
+        Arc::new(Volumes::new(scratch.path(), 1 << 40)),
+        Tuning {
+            waits: waits(),
+            gpu: GpuSearch::Found(None),
+            ..Tuning::default()
+        },
+    )
+    .expect("the engine starts");
+    let job = Uuid::from_u128(1).to_string();
+    let result = root.join("work").join(&job).join("out.webp");
+    let started = Instant::now();
+    while !result.exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "no result in the scratch folder's work folder"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        !data.join("work").exists(),
+        "a work folder in the data folder"
+    );
+    w.away.store(false, Ordering::SeqCst);
+    let s = until(&h, Duration::from_secs(30), "the job done", |s| {
+        last_result(s) == Some("done")
+    })
+    .await;
+    h.stop().await;
+
+    assert_eq!(
+        std::fs::metadata(root.join("originals").join(&job))
+            .unwrap()
+            .len(),
+        size
+    );
+    assert_eq!(s.cache_bytes, size);
+    assert!(s.force_software, "the settings of the data folder");
+    // Nothing of the originals or the work in the data folder; its own
+    // files stay there, and only there.
+    for gone in ["originals", "work"] {
+        assert!(!data.join(gone).exists(), "{gone} in the data folder");
+    }
+    assert!(data.join("lock").exists());
+    assert_eq!(
+        std::fs::read(data.join("settings.json")).unwrap(),
+        kept.as_bytes()
+    );
+    let mut made: Vec<String> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    made.sort();
+    assert_eq!(made, ["lock", "originals", "work"]);
+    assert!(
+        std::fs::read_dir(root.join("work"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+/// A config of `w` whose scratch root is `root`, with no GPU search.
+fn scratch_config(w: &World, root: &Path) -> Config {
+    Config {
+        scratch_dir: root.to_owned(),
+        ..w.config()
+    }
+}
+
+#[tokio::test]
+async fn a_scratch_root_that_cannot_be_used_is_its_own_error() {
+    let w = world().await;
+    let scratch = tempfile::tempdir().unwrap();
+    // `originals` that is a file, and `work` that is a file (it cannot be
+    // emptied).
+    for in_the_way in ["originals", "work"] {
+        let root = scratch
+            .path()
+            .join(in_the_way)
+            .join("lightkeeper-transcoder");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(in_the_way), b"in the way").unwrap();
+        let Err(error) = Engine::start_with(
+            scratch_config(&w, &root),
+            Arc::new(FakeHost::default()),
+            no_gpu(),
+        ) else {
+            panic!("the engine started with {in_the_way} in the way");
+        };
+        assert!(
+            matches!(error, StartError::ScratchUnusable(_)),
+            "{in_the_way}: {error:?}"
+        );
+        let said = error.to_string();
+        assert!(
+            said.starts_with("The scratch folder cannot be used: "),
+            "{said}"
+        );
+        assert!(!said.contains(&*scratch.path().to_string_lossy()), "{said}");
+    }
+    // The data folder's own failure is still the data folder's.
+    let file = scratch.path().join("data");
+    std::fs::write(&file, b"not a directory").unwrap();
+    let error = Engine::start_with(
+        config_at("http://127.0.0.1:9/", &file),
+        Arc::new(FakeHost::default()),
+        no_gpu(),
+    )
+    .err()
+    .expect("refused");
+    assert!(matches!(error, StartError::Unusable(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn one_engine_at_a_time_on_a_scratch_folder() {
+    let (one, two) = (world().await, world().await);
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    let first = Engine::start_with(
+        scratch_config(&one, &root),
+        Arc::new(FakeHost::default()),
+        no_gpu(),
+    )
+    .expect("the first starts");
+    assert!(root.join("lock").is_file());
+    // What the first engine's job has in `work/`, which a second must not touch.
+    let held = root.join("work").join("in-hand");
+    std::fs::create_dir_all(&held).unwrap();
+    std::fs::write(held.join("out.webp"), b"half").unwrap();
+    // Another data folder, the same scratch folder.
+    let Err(error) = Engine::start_with(
+        scratch_config(&two, &root),
+        Arc::new(FakeHost::default()),
+        no_gpu(),
+    ) else {
+        panic!("a second engine started on the same scratch folder");
+    };
+    assert!(matches!(error, StartError::ScratchInUse), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "Another copy of the app is already using this scratch folder."
+    );
+    assert_eq!(std::fs::read(held.join("out.webp")).unwrap(), b"half");
+    first.stop().await;
+    Engine::start_with(
+        scratch_config(&two, &root),
+        Arc::new(FakeHost::default()),
+        no_gpu(),
+    )
+    .expect("a second starts once the first has stopped")
+    .stop()
+    .await;
+}
+
+/// The look at the scratch folder before each check-in only looks: an idle
+/// engine writes nothing there (an external disk may spin down, and a full
+/// one is no reason to stop).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_look_before_a_check_in_writes_nothing() {
+    let w = world().await;
+    w.check_ins(|_, _| answer(None, false)).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    let h = Engine::start_with(scratch_config(&w, &root), w.host.clone(), no_gpu())
+        .expect("the engine starts");
+    until(&h, Duration::from_secs(5), "the first check-in", |s| {
+        s.name.is_some()
+    })
+    .await;
+    let touched = || {
+        std::fs::metadata(root.join("work"))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let before = touched();
+    let asked = w.check_in_bodies().await.len();
+    // Four more check-ins, however loaded the machine is.
+    let limit = tokio::time::Instant::now() + Duration::from_secs(10);
+    while w.check_in_bodies().await.len() < asked + 4 {
+        assert!(tokio::time::Instant::now() < limit, "check-ins go on");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(touched(), before, "something was written in work");
+    assert!(
+        std::fs::read_dir(root.join("work"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scratch_folder_that_goes_away_stops_the_asking() {
+    let w = world().await;
+    let size = w.serve(&w.pics.flat(64, 48)).await;
+    let offer = Arc::new(AtomicBool::new(false));
+    w.check_ins({
+        let offer = offer.clone();
+        move |_, _| {
+            answer(
+                offer
+                    .load(Ordering::SeqCst)
+                    .then(|| job_json(1, size, small_webp())),
+                false,
+            )
+        }
+    })
+    .await;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    let h = Engine::start_with(
+        scratch_config(&w, &root),
+        w.host.clone(),
+        Tuning {
+            waits: waits(),
+            ..no_gpu()
+        },
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "the first check-in", |s| {
+        s.name.is_some()
+    })
+    .await;
+    assert!(!s.scratch_missing);
+    assert_eq!(serde_json::to_value(&s).unwrap()["scratchMissing"], false);
+
+    // Its `work` gone (as with a drive pulled out): no further check-in,
+    // no job taken, none failed, and the status says so.
+    std::fs::remove_dir_all(root.join("work")).unwrap();
+    std::fs::write(root.join("work"), b"in the way").unwrap();
+    let s = until(
+        &h,
+        Duration::from_secs(5),
+        "the scratch folder missing",
+        |s| s.scratch_missing,
+    )
+    .await;
+    assert_eq!(serde_json::to_value(&s).unwrap()["scratchMissing"], true);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked = w.check_in_bodies().await.len();
+    offer.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(w.check_in_bodies().await.len(), asked, "no check-in");
+    assert!(w.job_requests("source").await.is_empty(), "a job was taken");
+    assert!(w.job_requests("fail").await.is_empty(), "a job was failed");
+    let s = h.status().borrow().clone();
+    assert!(s.scratch_missing && s.job.is_none() && s.recent.is_empty());
+    // The engine still stops at once when asked.
+    assert!(h.stop_if_idle().await);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_says_the_free_space_of_the_scratch_folder() {
+    let w = world().await;
+    w.check_ins(|_, _| answer(None, false)).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("lightkeeper-transcoder");
+    let host = Arc::new(Volumes::new(scratch.path(), 123_456_789));
+    let h = Engine::start_with(
+        Config {
+            scratch_dir: root.clone(),
+            ..w.config()
+        },
+        host.clone(),
+        no_gpu(),
+    )
+    .expect("the engine starts");
+    let s = until(&h, Duration::from_secs(5), "online", |s| {
+        s.connection == Connection::Online
+    })
+    .await;
+    // The scratch folder's volume, not the data folder's.
+    assert_eq!(s.scratch_free_bytes, Some(123_456_789));
+    let drawn = serde_json::to_value(&s).unwrap();
+    assert_eq!(drawn["scratchFreeBytes"], 123_456_789);
+
+    // Asked again where the size of the cache is.
+    host.free.store(42, Ordering::SeqCst);
+    assert_eq!(h.clear_cache().await, 0);
+    until(&h, Duration::from_secs(5), "the new free space", |s| {
+        s.scratch_free_bytes == Some(42)
+    })
+    .await;
+    h.stop().await;
+
+    // A volume that cannot be asked: nothing is said.
+    host.free.store(u64::MAX, Ordering::SeqCst);
+    let h = Engine::start_with(
+        Config {
+            scratch_dir: root,
+            ..w.config()
+        },
+        host,
+        no_gpu(),
+    )
+    .expect("the engine starts");
+    let s = h.status().borrow().clone();
+    assert_eq!(s.scratch_free_bytes, None);
+    assert_eq!(
+        serde_json::to_value(&s).unwrap()["scratchFreeBytes"],
+        Value::Null
+    );
+    h.stop().await;
 }
 
 #[tokio::test]

@@ -18,6 +18,8 @@ const status: Status = {
 	job: null,
 	recent: [],
 	cacheBytes: 0,
+	scratchFreeBytes: null,
+	scratchMissing: false,
 	gpu: null,
 	lookingForGpu: false,
 	gpuGivenUp: false,
@@ -45,7 +47,7 @@ function open() {
 		}
 	} as Backend;
 	const app = new AppState(backend);
-	const view: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY };
+	const view: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
 	app.view = view;
 	shown = mount(Settings, { target: document.body, props: { app, status, version: '0.1.0' } });
 	flushSync();
@@ -121,5 +123,49 @@ describe('settings_limits_typed', () => {
 		expect(field.value).toBe('');
 		expect(field.placeholder).toBe('no limit');
 		expect(lineUnder(field)).toBe('');
+	});
+});
+
+describe('settings_scratch_typed', () => {
+	/** Settings in the document, with a back end that records each folder saved and answers `word`. */
+	function openScratch(word: string | null = null) {
+		const saved: (string | null)[] = [];
+		const backend = {
+			setScratchDir: async (dir: string | null) => {
+				saved.push(dir);
+				return word;
+			}
+		} as Backend;
+		const app = new AppState(backend);
+		const view: View = { screen: 'work', status, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+		app.view = view;
+		shown = mount(Settings, { target: document.body, props: { app, status, version: '0.1.0' } });
+		flushSync();
+		const field = document.querySelector<HTMLInputElement>('#scratch-dir')!;
+		return { saved, field };
+	}
+
+	for (const how of ['blur', 'enter'] as const) {
+		test(`a folder typed, then ${how}: saved once, trimmed`, async () => {
+			const { saved, field } = openScratch();
+			typeInto(field, ' E:\\big ');
+			expect(saved).toEqual([]);
+			await leave(field, how);
+			expect(saved).toEqual(['E:\\big']);
+		});
+	}
+
+	test('a folder refused: the field goes back and says why', async () => {
+		const { saved, field } = openScratch('unusable');
+		typeInto(field, 'E:\\big');
+		await leave(field, 'blur');
+		await tick();
+		flushSync();
+		expect(saved).toEqual(['E:\\big']);
+		expect(field.value).toBe('');
+		expect(document.getElementById('scratch-message')!.textContent!.trim()).toBe(
+			'that folder cannot be used: it cannot be made or written to, or another copy of the app is using it.'
+		);
+		expect(field.getAttribute('aria-invalid')).toBe('true');
 	});
 });
