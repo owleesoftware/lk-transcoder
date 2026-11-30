@@ -48,6 +48,10 @@ const RENAME_TRIES: u32 = 20;
 const RENAME_WAIT: Duration = Duration::from_millis(250);
 /// The encoders `ffmpeg -encoders` must list.
 const ENCODERS: [&str; 2] = ["libx264", "libx265"];
+/// The filters `ffmpeg -filters` must list for an HDR video's tone map. They
+/// are not part of what "works" means: a folder of one's own without them
+/// still passes the gate, and only an HDR job fails, saying which is missing.
+pub const TONE_MAPPING: [&str; 2] = ["zscale", "tonemap"];
 
 /// One archive of `tools.lock.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,15 +218,40 @@ pub async fn probe(tools: &Tools, cancel: &CancellationToken) -> Result<(), Miss
         cancel,
     )
     .await?;
-    for encoder in ENCODERS {
-        let found = listed
-            .lines()
-            .any(|line| line.split_whitespace().nth(1) == Some(encoder));
-        if !found {
-            return Err(Missing::Encoder(encoder.to_owned()));
-        }
+    match first_missing(&listed, &ENCODERS) {
+        Some(encoder) => Err(Missing::Encoder(encoder)),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// The first of `wanted` that a listing of `ffmpeg -encoders` or `-filters`
+/// does not hold: a name counts when it is the whole second field of a line.
+fn first_missing(listing: &str, wanted: &[&str]) -> Option<String> {
+    wanted
+        .iter()
+        .find(|name| {
+            !listing
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some(**name))
+        })
+        .map(|name| (*name).to_owned())
+}
+
+/// The first of `TONE_MAPPING` that `ffmpeg -hide_banner -filters` does not
+/// list, none when both are. A run that fails or is cancelled answers the
+/// first. No time limit; a cancel ends it.
+pub async fn missing_filter(tools: &Tools, cancel: &CancellationToken) -> Option<String> {
+    match answer(
+        "ffmpeg",
+        &tools.ffmpeg,
+        &["-hide_banner", "-filters"],
+        cancel,
+    )
+    .await
+    {
+        Ok(listed) => first_missing(&listed, &TONE_MAPPING),
+        Err(_) => Some(TONE_MAPPING[0].to_owned()),
+    }
 }
 
 /// What `program` wrote on its standard output, when it ended with 0.
@@ -1250,6 +1279,29 @@ fn write_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filters_are_found_as_encoders_are() {
+        let tonemap =
+            " .S tonemap           V->V       Conversion to/from different dynamic ranges.";
+        let zscale =
+            " .S zscale            V->V       Apply resizing, colorspace and bit depth conversion.";
+        let both = format!(" T.. = Timeline support\n{tonemap}\n{zscale}\n");
+        assert_eq!(first_missing(&both, &TONE_MAPPING), None);
+        assert_eq!(
+            first_missing(&format!("{tonemap}\n"), &TONE_MAPPING),
+            Some("zscale".to_owned())
+        );
+        assert_eq!(
+            first_missing(&format!("{zscale}\n"), &TONE_MAPPING),
+            Some("tonemap".to_owned())
+        );
+        // A name is the whole second field.
+        assert_eq!(
+            first_missing(" .S zscale_cuda  V->V ...\n", &TONE_MAPPING),
+            Some("zscale".to_owned())
+        );
+    }
 
     #[test]
     fn paths_that_leave_or_that_windows_refuses() {

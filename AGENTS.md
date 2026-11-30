@@ -579,7 +579,13 @@ goes however the job ends. A job of a kind the app does not know is still
   one's own) answers at once. "Works" means
   `ffmpeg -version`, `ffprobe -version`, `vips --version` and
   `vipsheader --version` each exit 0 and `ffmpeg -hide_banner -encoders`
-  lists `libx264` and `libx265`.
+  lists `libx264` and `libx265` (each the whole second field of a line,
+  `first_missing` in `toolbox.rs`). The filters an HDR video's tone map
+  needs, `zscale` and `tonemap` (`TONE_MAPPING`), are not part of it: a
+  folder of one's own without them passes the gate, pictures and standard
+  video still work, and `missing_filter` (`ffmpeg -hide_banner -filters`,
+  read the same way; a run that fails answers `zscale`) is asked at each
+  HDR job, which fails saying which filter is missing.
 - The gate (`App` in `src-tauri/src/app.rs`): after the update check and
   before pairing, the app looks for its tools; until they are ready the
   engine is not started (no check-in, no job), and the page shows the Tools
