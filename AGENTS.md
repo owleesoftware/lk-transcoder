@@ -200,6 +200,13 @@ Tests that run no encode take nothing.
   licence files, and the name of the entry in the credential store
   (`SERVICE` in `src-tauri/src/store.rs` stays "Lightkeeper Transcoder", or
   an installed app would lose its key).
+- Work shows, top to bottom: the header, the switch "enabled", the job in
+  hand, "processed" (one line for images and one for videos from the
+  status's `stats`, see "What was processed": "1,204 images · 3.2 GB of
+  originals · 410 MB of variants", the count grouped in thousands, the
+  sizes from `bytes()`, "image" or "video" when the count is 1, zeros shown
+  as zeros), "last results" (when there are any), "scratch disk" (see "The
+  scratch disk"), then the version and "check for updates".
 - Work says how the connection stands with a light before the words
   (`lights` in `Work.svelte`): the main green, glowing, for online (the
   `glow` animation of `src/app.css`, still when the system asks for less
@@ -262,7 +269,8 @@ Tests that run no encode take nothing.
   rendered to text with `svelte/server`, and `dom`, the `*.dom.test.ts`
   files, where a screen is mounted in `jsdom` with Svelte's browser build
   and typed into a character at a time (`Settings.dom.test.ts`, the fields
-  of Limits).
+  of Limits; `Work.dom.test.ts`, the scratch disk's folder, and the switch
+  "enabled" pressed).
 - The theme is copied from the web client by hand, to keep in step by hand:
   `src/app.css` is its `src/app.css` (comments about the web client's own
   files taken out, and its `choice` utility, unused here, whose `data:` image
@@ -371,7 +379,9 @@ Tests that run no encode take nothing.
   across drives; nothing else is removed, never the data folder, never a
   folder that holds the new root, and a place that cannot be reached is
   left alone.
-- Settings' "scratch disk" (once "downloaded originals"): what is kept there,
+- Work's "scratch disk" (`src/lib/components/ScratchDisk.svelte`; in
+  Settings until 0.1.5, and there no more: one home for a setting; once
+  "downloaded originals"): what is kept there,
   the folder as a field like the tools' (saved when left or on Enter),
   "choose folder…" and "use the app's own folder", that a change removes
   the originals kept before, the size used and the free space, "clear
