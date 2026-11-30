@@ -96,6 +96,10 @@ pub enum Connection {
     Online,
     Unreachable,
     Unauthorized,
+    /// The server answered the check-in `update_required`: this version is
+    /// below its minimum. The work ends until the app starts again.
+    #[serde(rename = "update_required")]
+    UpdateRequired,
 }
 
 /// What the screens draw. It holds no secret: the server's host, not its
@@ -460,7 +464,8 @@ impl Handle {
     /// and the loop goes on (`false`). Nothing is cancelled either way. Once
     /// this answers `true`, `stop` ends nothing but the finished loop. A
     /// check-in refused its key ends the loop too (`true`), its status left
-    /// `Unauthorized`.
+    /// `Unauthorized`, and so does one answered `update_required`, its status
+    /// left `UpdateRequired`.
     pub async fn stop_if_idle(&self) -> bool {
         let (reply, ended) = oneshot::channel();
         if self.commands.send(Command::StopIfIdle(reply)).is_err() {
@@ -650,7 +655,9 @@ impl Loop {
         sweeps.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut refresh = interval(PROGRESS_EVERY);
         refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        loop {
+        // The loop ends only with the connection it leaves: a key refused, or
+        // a version below the server's minimum.
+        let ended = loop {
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => {
@@ -680,7 +687,7 @@ impl Loop {
                     });
                     self.finished(&ended, outcome);
                     if unauthorized {
-                        break;
+                        break Connection::Unauthorized;
                     }
                     // The next job starts without waiting, unless this one
                     // came back after ending unreported.
@@ -720,7 +727,10 @@ impl Loop {
                             }
                             self.answered(answer, named, &mut in_hand);
                         }
-                        Err(ApiError::Unauthorized) => break,
+                        Err(ApiError::Unauthorized) => break Connection::Unauthorized,
+                        // The server has put back the job in hand, if any:
+                        // nothing is sent for it.
+                        Err(e) if e.is_update_required() => break Connection::UpdateRequired,
                         // Everything else that is not an answer means the server is
                         // away: no answer or a 5xx (`Unreachable`), an answer this
                         // version cannot read (`Unreadable`), any refusal
@@ -762,12 +772,14 @@ impl Loop {
                 _ = refresh.tick(), if in_hand.is_some() => self.copy_progress(&mut in_hand),
                 _ = sweeps.tick() => self.sweep(in_hand.as_ref().map(|h| h.job.asset.object_id)),
             }
-        }
-        // Unauthorized: the work ends and no request is sent again. The
+        };
+        // A key refused, or `update_required`: the work ends and no request
+        // is sent again. The job in hand is cancelled and reports nothing
+        // (on `update_required` the server has put it back already). The
         // screens' commands are still served until the loop is stopped.
         drop(in_flight);
         self.end_job(&mut in_hand).await;
-        self.publish(|s| s.connection = Connection::Unauthorized);
+        self.publish(|s| s.connection = ended);
         // A stop that waited for the check-in refused: no job is in hand
         // now, so the loop ends, as a stop asked from here on would.
         if let Some(reply) = idle_stop.take() {

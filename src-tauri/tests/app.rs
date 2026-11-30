@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine::api::Credentials;
-use engine::engine::GpuSearch;
+use engine::engine::{Connection, GpuSearch};
 use engine::host::Host;
 use engine::settings::Limits;
 use engine::toolbox::{self, FetchError, Missing, Own, Pin};
@@ -439,6 +439,38 @@ async fn unauthorized_goes_back_to_connect() {
     assert_eq!(view.notice.as_deref(), Some("unauthorized"));
     assert!(view.status.is_none());
     assert!(w.stored().is_none(), "the key is forgotten");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_required_shows_in_the_view_and_keeps_the_key() {
+    let w = world().await;
+    w.pairs().await;
+    w.check_ins(|_| {
+        ResponseTemplate::new(426)
+            .set_body_json(json!({ "error": "update_required", "minimumVersion": "0.2.0" }))
+    })
+    .await;
+
+    let app = w.app();
+    app.start().await;
+    app.connect(&w.code()).await.unwrap();
+    let view = until(&app, "update required", |v| {
+        v.status
+            .as_ref()
+            .is_some_and(|s| s.connection == Connection::UpdateRequired)
+    })
+    .await;
+    assert_eq!(view.screen, Screen::Work);
+    assert!(json(&view).contains(r#""connection":"update_required""#));
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let view = app.view().borrow().clone();
+    assert_eq!(view.screen, Screen::Work);
+    assert_eq!(
+        view.status.as_ref().map(|s| s.connection),
+        Some(Connection::UpdateRequired)
+    );
+    assert_eq!(w.stored().map(|c| c.key).as_deref(), Some(KEY));
+    assert_eq!(w.requests_to(CHECK_IN).await, 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

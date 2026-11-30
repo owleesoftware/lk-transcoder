@@ -626,3 +626,31 @@ fn metadata_is_keep_unless_it_says_strip() {
     .unwrap();
     assert_eq!(video.metadata, Metadata::Strip);
 }
+
+#[tokio::test]
+async fn a_check_in_below_the_minimum_is_update_required() {
+    let server = serving(
+        "check-in",
+        json_answer(
+            426,
+            json!({ "error": "update_required", "minimumVersion": "0.2.0" }),
+        ),
+    )
+    .await;
+    let error = client(&server).check_in(&check()).await.unwrap_err();
+    assert!(
+        matches!(&error, ApiError::Refused { status: 426, code } if code == "update_required"),
+        "{error:?}"
+    );
+    assert!(error.is_update_required());
+
+    for answer in [
+        json_answer(426, json!({ "error": "other" })),
+        ResponseTemplate::new(426),
+        json_answer(400, json!({ "error": "update_required" })),
+    ] {
+        let server = serving("check-in", answer).await;
+        let error = client(&server).check_in(&check()).await.unwrap_err();
+        assert!(!error.is_update_required(), "{error:?}");
+    }
+}

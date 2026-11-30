@@ -236,7 +236,15 @@ Tests that run no encode take nothing.
   out of the engine's loop answers a `stop_if_idle` that waits: a check-in
   refused its key ends the loop (`true`, the status `unauthorized`), and the
   command then forgets the key and shows Connect with the notice
-  `unauthorized`, which stays when the gate goes on with no key. A command of
+  `unauthorized`, which stays when the gate goes on with no key. A check-in
+  answered 426 `update_required` (`ApiError::is_update_required`: that
+  status with that code only; any other refusal is still a server away)
+  ends the loop the same way, the status `update_required`
+  (`Connection::UpdateRequired`): the job in hand is cancelled and reports
+  nothing (the server has put it back, and its routes answer 404), its work
+  directory goes, no check-in follows until the app starts again, and the
+  screens' commands are still served. The key is kept, and the view stays
+  on Work with that connection, which the page shows as Update required. A command of
   the page that fails as a command (a refused permission, a broken bridge)
   is never swallowed: `fetch_tools` then shows "The
   download failed. Check the connection and try again." on the Tools screen

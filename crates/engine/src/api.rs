@@ -47,6 +47,14 @@ pub enum ApiError {
     Unreadable,
 }
 
+impl ApiError {
+    /// The server's refusal of a check-in from an app below its minimum
+    /// version: 426 `update_required`. Any other refusal is not.
+    pub fn is_update_required(&self) -> bool {
+        matches!(self, ApiError::Refused { status: 426, code } if code == "update_required")
+    }
+}
+
 /// What the app keeps after pairing. `Debug` writes the key as `***`.
 #[derive(Clone)]
 pub struct Credentials {
