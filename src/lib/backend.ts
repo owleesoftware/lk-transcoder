@@ -7,7 +7,7 @@ import type { Backend, View } from './app.svelte';
 import { isConnectWord } from './text';
 
 export const backend: Backend = {
-	updateCheck: () => invoke<string | null>('update_check'),
+	updateCheck: (again) => invoke<string | null>('update_check', { again }),
 	updateInstall: () => invoke('update_install'),
 	view: () => invoke<View>('view'),
 	connect: async (code) => {

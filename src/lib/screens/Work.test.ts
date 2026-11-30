@@ -81,3 +81,78 @@ describe('work_screen_connection', () => {
 		expect(glows('unreachable')).toBe(false);
 	});
 });
+
+describe('work_screen_updates', () => {
+	const JOB = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+
+	/** The Work screen of an app set up by `set`. */
+	function shown(set: (app: AppState) => void, s: Status = status): string {
+		const app = new AppState({} as Backend);
+		app.view = { screen: 'work', status: s, version: '0.1.5', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+		set(app);
+		const { body } = render(Work, { props: { app, status: s } });
+		return body.replace(/<!--.*?-->/g, '');
+	}
+
+	/** The text of the element whose id is `id`, which must be a live region of `role`. */
+	function region(body: string, id: string, role: string): string {
+		const found = body.match(new RegExp(`<p[^>]*id="${id}"[^>]*>([^<]*)</p>`));
+		expect(found, id).not.toBeNull();
+		expect(found![0]).toContain(`role="${role}"`);
+		return found![1].trim();
+	}
+
+	function buttons(body: string): string[] {
+		return [...body.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((b) => b[1].trim());
+	}
+
+	test('below everything else, the version and a button to check for updates', () => {
+		const body = shown(() => {}, { ...status, recent: [done('c.jpg')] });
+		expect(body).toContain('version 0.1.5');
+		expect(buttons(body)).toContain('check for updates');
+		expect(body.indexOf('version 0.1.5')).toBeGreaterThan(body.indexOf('last results'));
+		expect(region(body, 'updates-message', 'status')).toBe('');
+		expect(region(body, 'updates-job', 'status')).toBe('');
+		expect(region(body, 'updates-install-message', 'alert')).toBe('');
+		expect(buttons(body)).not.toContain('update and restart');
+	});
+
+	test('the button is busy while it looks', () => {
+		const body = shown((app) => (app.lookingForUpdates = true));
+		expect(buttons(body)).toContain('looking for updates…');
+		expect(buttons(body)).not.toContain('check for updates');
+	});
+
+	test('nothing newer found', async () => {
+		const app = new AppState({ updateCheck: async () => null } as unknown as Backend);
+		app.view = { screen: 'work', status, version: '0.1.5', notice: null, tools: READY, scratch: { dir: null, unusable: false } };
+		await app.checkForUpdates();
+		const { body: after } = render(Work, { props: { app, status } });
+		expect(region(after.replace(/<!--.*?-->/g, ''), 'updates-message', 'status')).toBe('no newer version was found.');
+	});
+
+	test('a newer version: said, with update and restart, and the check for updates stays', () => {
+		const body = shown((app) => (app.newer = '0.2.0'));
+		expect(region(body, 'updates-message', 'status')).toBe('version 0.2.0 is out.');
+		expect(buttons(body)).toEqual(expect.arrayContaining(['update and restart', 'check for updates']));
+		expect(region(body, 'updates-job', 'status')).toBe('');
+	});
+
+	test('installing, and an install that failed', () => {
+		const busy = shown((app) => {
+			app.newer = '0.2.0';
+			app.installing = true;
+		});
+		expect(buttons(busy)).toContain('downloading…');
+		const failed = shown((app) => {
+			app.newer = '0.2.0';
+			app.installFailed = true;
+		});
+		expect(region(failed, 'updates-install-message', 'alert')).toBe('the update could not be installed. try again.');
+	});
+
+	test('with a job in hand, the job is said to start again after the update', () => {
+		const body = shown((app) => (app.newer = '0.2.0'), { ...status, job: JOB });
+		expect(region(body, 'updates-job', 'status')).toBe('the job in hand is started again after the update.');
+	});
+});

@@ -182,8 +182,11 @@ export type Page = 'checking' | 'update' | 'tools' | 'connect' | 'scratch' | 'wo
 
 /** The back end's commands and two events. */
 export interface Backend {
-	/** The newer version this one must update to, or `null`. */
-	updateCheck(): Promise<string | null>;
+	/**
+	 * The newer version, or `null`. The first check of the run is kept;
+	 * `again` checks anew ("check for updates" on Work).
+	 */
+	updateCheck(again: boolean): Promise<string | null>;
 	/** Installs it and restarts; rejects when it could not. */
 	updateInstall(): Promise<void>;
 	view(): Promise<View>;
@@ -232,6 +235,12 @@ export class AppState {
 	required = $state<string | null>(null);
 	installing = $state(false);
 	installFailed = $state(false);
+	/** A newer version found by "check for updates" on Work: offered, never required. */
+	newer = $state<string | null>(null);
+	/** "check for updates" is out. */
+	lookingForUpdates = $state(false);
+	/** "check for updates" has answered at least once. */
+	#looked = $state(false);
 	#view = $state<View | null>(null);
 	tab = $state<Tab>('work');
 	code = $state('');
@@ -297,7 +306,7 @@ export class AppState {
 	 */
 	async init(): Promise<() => void> {
 		try {
-			this.required = await this.#backend.updateCheck();
+			this.required = await this.#backend.updateCheck(false);
 		} catch {
 			// A check that fails is no answer: the app goes on.
 			this.required = null;
@@ -719,6 +728,37 @@ export class AppState {
 	/** The sentence under the update's button. */
 	get updateMessage(): string {
 		return this.installFailed ? text.update.failed : '';
+	}
+
+	/**
+	 * "check for updates" on Work: looks again (within the back end's 10
+	 * seconds). A version found is offered; the app works on, and nothing
+	 * else changes until "update and restart" is pressed.
+	 */
+	async checkForUpdates() {
+		if (this.lookingForUpdates) return;
+		this.lookingForUpdates = true;
+		try {
+			this.newer = await this.#backend.updateCheck(true);
+		} catch {
+			// A check that fails cannot be told from one that found nothing.
+			this.newer = null;
+		} finally {
+			this.#looked = true;
+			this.lookingForUpdates = false;
+		}
+	}
+
+	/** The sentence of the last "check for updates". */
+	get updatesMessage(): string {
+		if (this.lookingForUpdates) return '';
+		if (this.newer) return text.update.found(this.newer);
+		return this.#looked ? text.update.noneFound : '';
+	}
+
+	/** Under "update and restart" while a job is in hand. */
+	get updateJobMessage(): string {
+		return this.newer && this.status?.job ? text.update.jobStartsAgain : '';
 	}
 
 	async installUpdate() {

@@ -9,7 +9,12 @@ export const text = {
 		needed: (version: string) => `version ${version} is needed to go on.`,
 		button: 'update and restart',
 		busy: 'downloading…',
-		failed: 'the update could not be installed. try again.'
+		failed: 'the update could not be installed. try again.',
+		check: 'check for updates',
+		looking: 'looking for updates…',
+		noneFound: 'no newer version was found.',
+		found: (version: string) => `version ${version} is out.`,
+		jobStartsAgain: 'the job in hand is started again after the update.'
 	},
 	connect: {
 		heading: 'connect this transcoder',

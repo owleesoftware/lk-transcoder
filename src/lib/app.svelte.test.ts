@@ -37,11 +37,16 @@ function fake(
 	fetchEnds: Promise<void> = Promise.resolve()
 ) {
 	const calls: string[] = [];
+	/** The `again` of each update check, in order. */
+	const checks: boolean[] = [];
 	let installs = 0;
 	let sendView: (view: View) => void = () => {};
 	let askClose: () => void = () => {};
 	const backend: Backend = {
-		updateCheck: update,
+		updateCheck: (again) => {
+			checks.push(again);
+			return update();
+		},
 		updateInstall: async () => {
 			calls.push('updateInstall');
 			installs += 1;
@@ -121,7 +126,7 @@ function fake(
 			return () => {};
 		}
 	};
-	return { backend, calls, sendView: (v: View) => sendView(v), askClose: () => askClose() };
+	return { backend, calls, checks, sendView: (v: View) => sendView(v), askClose: () => askClose() };
 }
 
 describe('app_state', () => {
@@ -615,5 +620,98 @@ describe('scratch', () => {
 		end(null);
 		await saving;
 		expect(app.scratchBusy).toBe(false);
+	});
+});
+
+describe('update_from_work', () => {
+	const JOB = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
+
+	test('the start looks once, the button looks again', async () => {
+		const f = fake(workView);
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(f.checks).toEqual([false]);
+		await app.checkForUpdates();
+		expect(f.checks).toEqual([false, true]);
+	});
+
+	test('looking, then nothing newer found', async () => {
+		let answer: (version: string | null) => void = () => {};
+		let first = true;
+		const f = fake(workView, null, () => {
+			if (first) {
+				first = false;
+				return Promise.resolve(null);
+			}
+			return new Promise((resolve) => (answer = resolve));
+		});
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.updatesMessage).toBe('');
+		const looking = app.checkForUpdates();
+		expect(app.lookingForUpdates).toBe(true);
+		expect(app.updatesMessage).toBe('');
+		// Pressed again while it looks: nothing more.
+		void app.checkForUpdates();
+		expect(f.checks).toEqual([false, true]);
+		answer(null);
+		await looking;
+		expect(app.lookingForUpdates).toBe(false);
+		expect(app.newer).toBeNull();
+		expect(app.updatesMessage).toBe('no newer version was found.');
+	});
+
+	test('a look that fails is nothing found too', async () => {
+		let n = 0;
+		const f = fake(workView, null, () => (n++ === 0 ? Promise.resolve(null) : Promise.reject(new Error('offline'))));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.checkForUpdates();
+		expect(app.newer).toBeNull();
+		expect(app.updatesMessage).toBe('no newer version was found.');
+	});
+
+	test('a newer version found from the button is offered, and the app works on', async () => {
+		let n = 0;
+		const f = fake(workView, null, async () => (n++ === 0 ? null : '0.2.0'));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.checkForUpdates();
+		expect(app.newer).toBe('0.2.0');
+		expect(app.updatesMessage).toBe('version 0.2.0 is out.');
+		expect(app.required).toBeNull();
+		expect(app.page).toBe('work');
+		// A view that comes after is still shown.
+		f.sendView({ ...workView, status: { ...status, paused: true } });
+		expect(app.status?.paused).toBe(true);
+		expect(app.page).toBe('work');
+	});
+
+	test('update and restart installs; one that fails says so, and can be pressed again', async () => {
+		let n = 0;
+		const f = fake(workView, null, async () => (n++ === 0 ? null : '0.2.0'));
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.checkForUpdates();
+		const installing = app.installUpdate();
+		expect(app.installing).toBe(true);
+		await installing;
+		expect(app.installing).toBe(false);
+		expect(app.updateMessage).toBe('the update could not be installed. try again.');
+		await app.installUpdate();
+		expect(f.calls).toEqual(['view', 'updateInstall', 'updateInstall']);
+		expect(app.updateMessage).toBe('');
+	});
+
+	test('with a job in hand, it says the job is started again after the update', async () => {
+		let n = 0;
+		const f = fake({ ...workView, status: { ...status, job: JOB } }, null, async () => (n++ === 0 ? null : '0.2.0'));
+		const app = new AppState(f.backend);
+		await app.init();
+		expect(app.updateJobMessage).toBe('');
+		await app.checkForUpdates();
+		expect(app.updateJobMessage).toBe('the job in hand is started again after the update.');
+		f.sendView(workView);
+		expect(app.updateJobMessage).toBe('');
 	});
 });

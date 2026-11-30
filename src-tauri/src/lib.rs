@@ -195,14 +195,16 @@ fn keep_working(asked: State<'_, Asked>) {
     *asked.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// The newer version this one must update to, or nothing (nothing newer, or
-/// no answer within 10 seconds, or a debug build).
+/// The newer version, or nothing (nothing newer, or no answer within 10
+/// seconds, or a debug build). The first check of the run is kept; `again`
+/// checks anew ("check for updates" on Work).
 #[tauri::command]
 async fn update_check(
     handle: AppHandle,
     updates: State<'_, Updates>,
+    again: bool,
 ) -> Result<Option<String>, ()> {
-    Ok(updates.check(&handle).await)
+    Ok(updates.check(&handle, again).await)
 }
 
 /// Installs the newer version and restarts on it.
@@ -316,7 +318,7 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             // The engine starts only once the check has found nothing newer,
             // so an old version never checks in.
             tauri::async_runtime::spawn(async move {
-                let newer = handle.state::<Updates>().check(&handle).await;
+                let newer = handle.state::<Updates>().check(&handle, false).await;
                 if newer.is_none() {
                     app.start().await;
                 }

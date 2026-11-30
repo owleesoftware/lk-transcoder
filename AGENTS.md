@@ -730,6 +730,18 @@ goes however the job ends. A job of a kind the app does not know is still
   or no answer, starts the app. Installing is `passive` on Windows: the
   installer ends the app and starts the new version. A debug build skips the
   check (`bun run tauri dev` never asks).
+- Work ends with the version and "check for updates": `update_check` with
+  `again` true (the startup's is `false`), which looks anew and keeps its
+  answer for `update_install` (`Latest` in `src-tauri/src/update.rs`, the
+  shape pull request 8 gave it). The button says "looking for updates…"
+  while it looks (at most the same 10 seconds), then "no newer version was
+  found." (also when GitHub was not reached: the check cannot tell the two
+  apart) or "version X is out." with "update and restart" (the install of
+  Update required, its busy word and failure sentence), and, while a job is
+  in hand, that the job is started again after the update. A version found
+  there never shows Update required and never stops the engine: the app
+  works on until the person installs it (or starts the app again, where the
+  startup check holds). Nothing looks by itself while the app runs.
 - The updater checks each update against the public key in
   `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). The release
   workflow refuses to build while that value is missing or is the placeholder
