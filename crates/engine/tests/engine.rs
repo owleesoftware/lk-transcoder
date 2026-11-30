@@ -2422,9 +2422,11 @@ impl World {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_jobs_done_are_counted_and_kept() {
     let w = world().await;
+    // The first check-in brings nothing, so the status before any job is
+    // read while no job can have ended.
     w.check_ins(|n, _| match n {
-        0 => answer(Some(job_json(1, 1_000, small_webp())), false),
-        1 => answer(Some(video_json(2, 50_000)), false),
+        1 => answer(Some(job_json(1, 1_000, small_webp())), false),
+        2 => answer(Some(video_json(2, 50_000)), false),
         _ => answer(None, false),
     })
     .await;
@@ -2461,14 +2463,18 @@ async fn the_jobs_done_are_counted_and_kept() {
         .and(path(CHECK_IN))
         .respond_with(CheckIns {
             count: AtomicUsize::new(0),
+            // Again nothing at the first check-in.
             script: Box::new(|n, _| {
-                answer((n == 0).then(|| job_json(3, 2_000, small_webp())), false)
+                answer((n == 1).then(|| job_json(3, 2_000, small_webp())), false)
             }),
         })
         .mount(&again)
         .await;
     let h = Engine::start_with(
-        config_at(&again.uri(), w.dir.path()),
+        Config {
+            check_in_every: Duration::from_millis(50),
+            ..config_at(&again.uri(), w.dir.path())
+        },
         w.host.clone(),
         Tuning {
             waits: waits(),
@@ -2553,7 +2559,10 @@ async fn a_save_that_fails_fails_nothing_and_the_next_one_tries_again() {
     let second = go_on.clone();
     w.check_ins(move |n, _| match n {
         0 => answer(Some(job_json(1, 1_000, small_webp())), false),
-        _ if second.load(Ordering::SeqCst) => answer(Some(job_json(2, 2_000, small_webp())), false),
+        // Offered once only: no third job can be counted before the stop.
+        _ if second.swap(false, Ordering::SeqCst) => {
+            answer(Some(job_json(2, 2_000, small_webp())), false)
+        }
         _ => answer(None, false),
     })
     .await;
