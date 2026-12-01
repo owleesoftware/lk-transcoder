@@ -48,7 +48,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::store::CredentialStore;
 
-/// How often the engine checks in.
 const CHECK_IN_EVERY: Duration = Duration::from_secs(5);
 /// How often folders of one's own that did not pass are looked at again.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
@@ -62,7 +61,6 @@ const UNAUTHORIZED: &str = "unauthorized";
 /// works directly in the chosen one, whose `work` may be the person's.
 const SCRATCH_FOLDER: &str = "lightkeeper-transcoder";
 
-/// A future of the toolbox, boxed.
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// What the gate asks of the tools: the engine's `toolbox`, which tests
@@ -117,7 +115,6 @@ pub struct Downloads;
 
 impl Toolbox for Downloads {}
 
-/// Where the engine's tools come from.
 pub enum ToolSource {
     /// These, with no gate: the tests' and a debug build's (the environment's).
     Fixed(Tools),
@@ -150,11 +147,9 @@ pub struct View {
     pub notice: Option<String>,
     /// The tools gate: anything but `ready` is shown before Connect or Work.
     pub tools: ToolsView,
-    /// The scratch folder, and whether it held the engine back.
     pub scratch: ScratchView,
 }
 
-/// The scratch folder: where the originals and the work files are kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScratchView {
@@ -168,7 +163,6 @@ pub struct ScratchView {
     pub unusable: bool,
 }
 
-/// The tools: where the gate stands, the pins and the folders of one's own.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolsView {
@@ -217,7 +211,6 @@ pub enum ToolsState {
     Ready,
 }
 
-/// A pin as the Tools screen shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PinView {
     /// `ffmpeg` or `libvips`.
@@ -242,7 +235,6 @@ impl From<&Pin> for PinView {
     }
 }
 
-/// Why a download did not put the tools in place.
 #[derive(Debug)]
 enum Failure {
     Fetch(FetchError),
@@ -250,7 +242,6 @@ enum Failure {
     Busy,
 }
 
-/// The word of a download that failed.
 fn failed(failure: &Failure) -> ToolsState {
     let (reason, needs, name) = match failure {
         Failure::Busy => ("busy", None, None),
@@ -288,13 +279,10 @@ impl Drop for Registered<'_> {
     }
 }
 
-/// A folder as it is shown: as given.
 fn shown(dir: &Option<PathBuf>) -> Option<String> {
     dir.as_ref().map(|dir| dir.to_string_lossy().into_owned())
 }
 
-/// The scratch root of the folder `chosen`: the data folder itself, or the
-/// app's own folder inside the one chosen.
 fn scratch_root(data_dir: &Path, chosen: Option<&Path>) -> PathBuf {
     match chosen {
         Some(chosen) => chosen.join(SCRATCH_FOLDER),
@@ -302,8 +290,6 @@ fn scratch_root(data_dir: &Path, chosen: Option<&Path>) -> PathBuf {
     }
 }
 
-/// The scratch folder as the page shows it: the folder `chosen` and the
-/// root in use, not held back.
 fn scratch_view(data_dir: &Path, chosen: &Option<PathBuf>) -> ScratchView {
     ScratchView {
         dir: shown(chosen),
@@ -915,7 +901,6 @@ impl App {
         self.inner.show_connect(None);
     }
 
-    /// Whether a job is in hand.
     pub fn busy(&self) -> bool {
         self.inner
             .view
@@ -969,7 +954,6 @@ fn pair_word(error: &ApiError) -> &'static str {
     }
 }
 
-/// Why `start_engine` started no engine.
 #[derive(Debug)]
 enum NotStarted {
     /// The scratch folder chosen cannot be made or written to.
@@ -1003,7 +987,6 @@ impl Inner {
         self.running().is_some()
     }
 
-    /// Whether the engine that runs has a job in hand.
     fn job_in_hand(&self) -> bool {
         self.running()
             .as_ref()
@@ -1055,7 +1038,6 @@ impl Inner {
         self.publish(|view| view.tools.state = state);
     }
 
-    /// The folders of one's own, as kept.
     fn own(&self) -> Own {
         let kept = settings::load(&self.data_dir);
         Own {
@@ -1312,7 +1294,6 @@ impl Inner {
         });
     }
 
-    /// Whether the gate shows `missing` with a folder of one's own set.
     fn folders_due(&self) -> bool {
         let view = self.view.borrow();
         matches!(view.tools.state, ToolsState::Missing { .. })

@@ -25,9 +25,7 @@ pub struct Stats {
 #[serde(rename_all = "camelCase")]
 pub struct Counts {
     pub count: u64,
-    /// The bytes of the originals the jobs were made from.
     pub original_bytes: u64,
-    /// The bytes of the variants sent.
     pub variant_bytes: u64,
 }
 
@@ -176,7 +174,6 @@ mod tests {
                 },
             }
         );
-        // A kind that is not an object, or missing, is zeros; the other is read.
         std::fs::write(&file, r#"{ "images": 5, "videos": { "count": 2 } }"#).unwrap();
         assert_eq!(
             load(dir.path()),

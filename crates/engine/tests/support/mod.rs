@@ -14,7 +14,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use engine::tools::Tools;
 use tempfile::TempDir;
 
-/// The camera model `with_orientation` writes into the EXIF it adds.
 pub const CAMERA: &str = "Lightkeeper Test Camera";
 
 const MISSING: &str = "install libvips: brew install vips";
@@ -136,7 +135,6 @@ pub fn stand_in_answering(program: &Path, answers: &[Answer]) {
     build_stand_in(program, &main);
 }
 
-/// Builds the program `main` (a whole `main.rs`) at `program` with `rustc`.
 fn build_stand_in(program: &Path, main_rs: &str) {
     let source = tempfile::tempdir().expect("a temporary directory");
     let main = source.path().join("main.rs");
@@ -155,7 +153,6 @@ fn build_stand_in(program: &Path, main_rs: &str) {
     );
 }
 
-/// A temporary directory that the pictures are made in.
 pub struct Pictures {
     dir: TempDir,
     next: AtomicU32,
@@ -166,7 +163,6 @@ impl Pictures {
         Pictures::new_in(&std::env::temp_dir())
     }
 
-    /// Pictures made in a new directory inside `parent`.
     pub fn new_in(parent: &Path) -> Pictures {
         let tools = tools();
         for tool in [&tools.vips, &tools.vipsheader] {
@@ -463,7 +459,6 @@ impl Pictures {
         out
     }
 
-    /// A file of these bytes under this name.
     pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.dir.path().join(name);
         std::fs::write(&path, bytes).expect("written");
@@ -556,7 +551,6 @@ pub fn header(file: &Path) -> HashMap<String, String> {
     fields
 }
 
-/// One pixel's values, from `vips getpoint`.
 pub fn pixel(file: &Path, x: u32, y: u32) -> Vec<f64> {
     let out = Command::new(tools().vips)
         .args(["getpoint", s(file), &x.to_string(), &y.to_string()])
@@ -569,7 +563,6 @@ pub fn pixel(file: &Path, x: u32, y: u32) -> Vec<f64> {
         .collect()
 }
 
-/// The description of the embedded ICC profile.
 pub fn profile_description(file: &Path) -> String {
     let out = Command::new(tools().vipsheader)
         .args(["-f", "icc-profile-data"])

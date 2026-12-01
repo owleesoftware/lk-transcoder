@@ -69,7 +69,6 @@ pub async fn fetch_original(
     .await
 }
 
-/// `fetch_original` with its waits given.
 pub async fn fetch_original_with(
     client: &Client,
     cache: &Cache,

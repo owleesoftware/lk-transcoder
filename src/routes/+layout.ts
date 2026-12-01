@@ -1,4 +1,3 @@
-// The app is a single-page application inside the window: nothing is rendered
-// on a server and nothing is prerendered.
+// The app is a single-page application inside the window.
 export const ssr = false;
 export const prerender = false;

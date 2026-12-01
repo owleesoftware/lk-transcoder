@@ -58,7 +58,6 @@ fn strings(args: &[OsString]) -> Vec<String> {
         .collect()
 }
 
-/// The argument after `name`, when `name` is there.
 fn after<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     let at = args.iter().position(|a| a == name)?;
     args.get(at + 1).map(String::as_str)
@@ -141,7 +140,6 @@ fn encode_args_table() {
     assert_eq!(after(&hevc, "-tag:v"), Some("hvc1"));
     assert_eq!(after(&args, "-tag:v"), None);
 
-    // A smaller target has the one scale, and no path in it.
     let smaller = strings(&encode_args(
         &plain,
         &h264,
@@ -154,7 +152,6 @@ fn encode_args_table() {
     assert_eq!(smaller.iter().filter(|a| *a == "-vf").count(), 1);
     assert_eq!(after(&args, "-vf"), None);
 
-    // The source's own pixel format and colour tags, each one it has.
     let colour = [
         "-color_range",
         "-color_primaries",
@@ -231,7 +228,6 @@ fn encode_args_table() {
     assert_eq!(relative.last(), Some(&dotted("work/out.mp4")));
 }
 
-/// What a run of `make_video` gave, with every progress value it reported.
 struct Outcome {
     result: Result<Made, JobError>,
     progress: Vec<f32>,
@@ -544,7 +540,6 @@ async fn a_stripped_mirror_stays_a_mirror() {
     assert!(is_mirror(&kept), "{kept}");
 }
 
-/// Every mean Y of `file` from `low` to `high`.
 fn luma_between(file: &Path, low: f64, high: f64) {
     let means = luma_means(file);
     assert!(
@@ -816,7 +811,6 @@ async fn short_result_is_an_encoder_error() {
         async |file: &Path, facts: &VideoFacts, settings: &VideoSettings, target: (u32, u32)| {
             check_result(&tools, file, facts, settings, target, &cancel, None).await
         };
-    // The source itself is the whole video.
     check(&base, &source, &large, (640, 360))
         .await
         .expect("the whole video");

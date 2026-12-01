@@ -1,6 +1,4 @@
-//! The toolbox: the pins of `tools.lock.json`, their download, check and
-//! unpacking, where each tool is taken from, and the probe that says the
-//! tools work. Nothing reaches the network but the ignored test of the real
+//! Nothing reaches the network but the ignored test of the real
 //! pins: the archives are small zips made here, served by `wiremock` or by a
 //! listener of the test's own that stops sending part-way.
 
@@ -178,7 +176,6 @@ fn vips_zip() -> Vec<u8> {
     ])
 }
 
-/// A server of the two archives, a data folder, and pins naming them.
 struct World {
     server: MockServer,
     data: tempfile::TempDir,
@@ -366,7 +363,6 @@ async fn a_download_is_checked_and_unpacked() {
         b"LGPL"
     );
 
-    // `ready.json` lists every file unpacked, with its size.
     let ready: Value = serde_json::from_slice(&std::fs::read(home.join("ready.json")).unwrap())
         .expect("ready.json is JSON");
     let listed: Vec<(String, u64)> = ready["archives"]
@@ -391,7 +387,6 @@ async fn a_download_is_checked_and_unpacked() {
     );
     assert_eq!(listed.len(), 7);
 
-    // The progress reached the whole, which is both archives.
     let all: u64 = w.pins.iter().map(|p| p.size).sum();
     let seen = seen.into_inner().unwrap();
     assert_eq!(seen.last(), Some(&(all, all)));
@@ -400,7 +395,6 @@ async fn a_download_is_checked_and_unpacked() {
             .all(|&(so_far, total)| total == all && so_far <= all)
     );
 
-    // Each request says only the app and its version.
     for request in w.server.received_requests().await.unwrap() {
         assert_eq!(
             request.headers.get("user-agent").unwrap(),
@@ -410,12 +404,10 @@ async fn a_download_is_checked_and_unpacked() {
         assert!(request.headers.get("cookie").is_none());
     }
 
-    // Found where `locate` says, and every file there.
     let tools = toolbox::locate(w.data(), &Own::default());
     assert_eq!(tools, Tools::in_dir(&home));
     assert_eq!(toolbox::present(&tools), Ok(()));
 
-    // Everything ready: no request at all.
     assert_eq!(w.paths_asked().await, ["/ffmpeg.zip", "/vips.zip"]);
     assert_eq!(w.fetch(&Own::default(), &roomy()).await, Ok(()));
     assert_eq!(w.paths_asked().await, ["/ffmpeg.zip", "/vips.zip"]);
@@ -461,7 +453,6 @@ async fn a_wrong_archive_is_never_unpacked() {
         assert_eq!(fetched, Err(FetchError::NotTheFile), "{case}");
         let asked = server.received_requests().await.unwrap().len();
         assert_eq!(asked, 3, "{case}: three tries");
-        // No folder, no part file: nothing at all.
         assert_eq!(tree(data.path()), Vec::<String>::new(), "{case}");
     }
 }
@@ -634,7 +625,6 @@ async fn plain_http_only_for_a_loopback_pin() {
         .await;
     let port = target.address().port();
 
-    // A pin of plain http to the name `localhost` is refused before any request.
     let named = pin(
         "ffmpeg",
         format!("http://localhost:{port}/ffmpeg.zip"),
@@ -647,7 +637,6 @@ async fn plain_http_only_for_a_loopback_pin() {
     );
     assert_eq!(target.received_requests().await.unwrap().len(), 0);
 
-    // A loopback pin sent on to another loopback port is followed.
     let start = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/ffmpeg.zip"))
@@ -694,7 +683,6 @@ async fn plain_http_only_for_a_loopback_pin() {
 async fn a_cancelled_download_leaves_nothing() {
     let archive = ffmpeg_zip();
 
-    // A cancel once bytes have come.
     let (address, asked) = stalling(archive.clone(), archive.len() / 2).await;
     let pins = [pin("ffmpeg", address, &archive, &ffmpeg_files())];
     let data = tempfile::tempdir().unwrap();
@@ -723,8 +711,6 @@ async fn a_cancelled_download_leaves_nothing() {
     );
     assert_eq!(tree(data.path()), Vec::<String>::new());
 
-    // A server that goes quiet part-way: given up after the idle limit,
-    // three times; the progress shown never goes back on a new try.
     let (address, asked) = stalling(archive.clone(), archive.len() / 2).await;
     let pins = [pin("ffmpeg", address, &archive, &ffmpeg_files())];
     let data = tempfile::tempdir().unwrap();
@@ -767,7 +753,6 @@ async fn no_space_before_any_request() {
         })
     );
     assert_eq!(w.paths_asked().await, Vec::<String>::new());
-    // Exactly that much is enough.
     assert_eq!(
         w.fetch(&Own::default(), &FakeHost { free: needs }).await,
         Ok(())
@@ -780,7 +765,6 @@ async fn a_tool_that_does_not_work_is_not_ready() {
     let _encodes = support::heavy().await;
     let cancel = CancellationToken::new();
 
-    // A file missing: named, and nothing is run.
     let data = tempfile::tempdir().unwrap();
     let tools = toolbox::locate(data.path(), &Own::default());
     assert_eq!(
@@ -792,7 +776,6 @@ async fn a_tool_that_does_not_work_is_not_ready() {
         Err(Missing::File(tools.ffmpeg.clone()))
     );
 
-    // An empty file in each place: present, but it does not run.
     for program in [
         &tools.ffmpeg,
         &tools.ffprobe,
@@ -811,8 +794,6 @@ async fn a_tool_that_does_not_work_is_not_ready() {
         other => panic!("{other:?}"),
     }
 
-    // A tool that fails naming a file of the data folder: the detail names
-    // the folder only as `<data folder>`.
     let folder = data.path().to_string_lossy().into_owned();
     let said = format!("{folder}{}x.dll was not found\n", std::path::MAIN_SEPARATOR);
     support::stand_in_at(&tools.ffmpeg, "", &said, 1);
@@ -826,11 +807,9 @@ async fn a_tool_that_does_not_work_is_not_ready() {
         other => panic!("{other:?}"),
     }
 
-    // The tools of the tests' environment work.
     let real = support::tools();
     assert_eq!(toolbox::probe(&real, &cancel).await, Ok(()));
 
-    // An FFmpeg whose encoders lack x265.
     let dir = tempfile::tempdir().unwrap();
     let says = " V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC (codec h264)\n \
                 V....D libvpx               libvpx VP8 (codec vp8)\n";
@@ -933,7 +912,6 @@ async fn a_folder_of_ones_own_is_used() {
         }
     );
 
-    // Only libvips is downloaded.
     assert_eq!(w.fetch(&own, &roomy()).await, Ok(()));
     assert_eq!(w.paths_asked().await, ["/vips.zip"]);
     let files = tree(&home);
@@ -948,7 +926,6 @@ async fn earlier_copies_are_removed_once_ready() {
     std::fs::create_dir_all(earlier.join("ffmpeg")).unwrap();
     std::fs::write(earlier.join("ffmpeg/ffmpeg.exe"), b"old").unwrap();
 
-    // A fetch that fails leaves the earlier copy.
     let mut wrong = w.pins.clone();
     wrong[1].sha256 = "0".repeat(64);
     let failed = toolbox::fetch_from(
@@ -966,7 +943,6 @@ async fn earlier_copies_are_removed_once_ready() {
     assert_eq!(failed, Err(FetchError::NotTheFile));
     assert_eq!(tree(&w.tools_dir()), ["0123456789ab/ffmpeg/ffmpeg.exe"]);
 
-    // One that succeeds removes it.
     assert_eq!(w.fetch(&Own::default(), &roomy()).await, Ok(()));
     let left: Vec<String> = std::fs::read_dir(w.tools_dir())
         .unwrap()
@@ -1006,7 +982,6 @@ fn the_folders_of_ones_own_survive() {
     assert_eq!(settings::load(dir.path()).ffmpeg_dir, None);
     assert_eq!(settings::load(dir.path()).vips_dir, None);
 
-    // Kept and read back; one not set is no key.
     let mine = dir.path().join("my ffmpeg");
     let kept = Settings {
         ffmpeg_dir: Some(mine.clone()),
@@ -1027,7 +1002,6 @@ fn the_folders_of_ones_own_survive() {
     settings::save(dir.path(), &both).expect("saved");
     assert_eq!(settings::load(dir.path()), both);
 
-    // Missing, empty, or not a string: the app's own, and the rest still read.
     for text in [
         r#"{"forceSoftware": true}"#,
         r#"{"forceSoftware": true, "ffmpegDir": "", "vipsDir": ""}"#,
@@ -1049,10 +1023,8 @@ fn the_folders_of_ones_own_survive() {
 fn the_scratch_folder_survives() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("settings.json");
-    // Absent: the app's own data folder.
     assert_eq!(settings::load(dir.path()).scratch_dir, None);
 
-    // Kept and read back, beside the other keys, which it leaves alone.
     let mine = dir.path().join("my scratch");
     let kept = Settings {
         force_software: true,
@@ -1071,13 +1043,10 @@ fn the_scratch_folder_survives() {
             "scratchDir": mine.to_str().unwrap(),
         })
     );
-    // None again: no key.
     settings::save(dir.path(), &Settings::default()).expect("saved");
     let written: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(written, json!({ "forceSoftware": false }));
 
-    // Missing, empty, not a string or relative: the app's own, and the rest
-    // still read.
     for text in [
         r#"{"forceSoftware": true, "vipsDir": "VIPS"}"#,
         r#"{"forceSoftware": true, "vipsDir": "VIPS", "scratchDir": ""}"#,
@@ -1118,7 +1087,6 @@ async fn a_fresh_fetch_replaces_a_ready_copy_that_does_not_run() {
     );
     assert_eq!(std::fs::read(&tools.ffmpeg).unwrap(), b"\0\0\0\0\0\0");
 
-    // Asked for afresh: both archives again, and the copy replaced.
     assert_eq!(w.fetch_fresh(&Own::default(), true, &roomy()).await, Ok(()));
     assert_eq!(
         w.paths_asked().await,
@@ -1140,7 +1108,6 @@ async fn a_fresh_fetch_with_nothing_to_download_is_done() {
         ffmpeg_dir: Some(mine.path().join("ffmpeg")),
         vips_dir: Some(mine.path().join("vips")),
     };
-    // Both tools are folders of one's own: nothing is asked, fresh or not.
     assert_eq!(w.fetch_fresh(&own, true, &roomy()).await, Ok(()));
     assert_eq!(w.fetch_fresh(&own, false, &roomy()).await, Ok(()));
     assert!(w.paths_asked().await.is_empty());
@@ -1198,14 +1165,12 @@ async fn the_earlier_copy_is_kept_when_a_rename_fails_twice() {
     assert_eq!(kept, [format!("{id}.earlier")]);
     assert_eq!(tree(&w.tools_dir().join(format!("{id}.earlier"))), files);
 
-    // The next fetch puts it back and, as it is ready, asks for nothing.
     let asked = w.paths_asked().await.len();
     assert_eq!(w.fetch(&Own::default(), &roomy()).await, Ok(()));
     assert_eq!(tree(&home), files);
     assert_eq!(w.paths_asked().await.len(), asked);
     assert!(!w.tools_dir().join(format!("{id}.earlier")).exists());
 
-    // An earlier copy beside a folder in place is stale, and is cleared.
     let stale = w.tools_dir().join(format!("{id}.earlier"));
     std::fs::create_dir_all(stale.join("ffmpeg")).unwrap();
     std::fs::write(stale.join("ffmpeg/ffmpeg.exe"), b"old").unwrap();

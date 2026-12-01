@@ -302,7 +302,6 @@ impl Encoders {
     }
 }
 
-/// `run_job_with` with the waits of the app.
 pub async fn run_job(
     ctx: &JobContext,
     job: &Job,
@@ -402,7 +401,6 @@ async fn produce(
     })
 }
 
-/// A result sent: what encoded it (a video's) and its size.
 struct Sent {
     encoder: Option<Encoder>,
     bytes: u64,
@@ -423,7 +421,6 @@ fn room_to_encode(host: &dyn Host, work: &Path, needed: u64) -> Result<(), JobEr
     Ok(())
 }
 
-/// What a job makes, with the recipe's settings.
 enum Recipe {
     Image(ImageSettings),
     Video(VideoSettings),
@@ -674,7 +671,6 @@ mod tests {
         for (given, expected) in cases {
             assert_eq!(without_data_dir(&given, dir), expected);
         }
-        // A detail cut short in the middle of the path keeps no part of it.
         let cut: String = format!("error: {text}").chars().take(30).collect();
         assert_eq!(without_data_dir(&cut, dir), "error: <data folder>");
     }
@@ -721,7 +717,6 @@ mod tests {
         for (given, expected) in cases {
             assert_eq!(without_folders(&given, data, scratch), expected);
         }
-        // A detail cut short in the middle of either path keeps no part of it.
         for (text, word) in [
             (&scratch_text, "<scratch folder>"),
             (&data_text, "<data folder>"),
@@ -732,14 +727,11 @@ mod tests {
                 format!("error: {word}")
             );
         }
-        // The scratch root is the data folder itself (no scratch folder
-        // chosen): it is the data folder, as before.
         let given = format!("{data_text}{sep}originals{sep}abc: bad");
         assert_eq!(
             without_folders(&given, data, data),
             format!("<data folder>{sep}originals{sep}abc: bad")
         );
-        // A scratch folder chosen inside the data folder is named whole.
         let inner = data.join("mine").join("lightkeeper-transcoder");
         let given = format!("{}{sep}work: full", inner.display());
         assert_eq!(

@@ -61,7 +61,6 @@ impl<T: Clone> Latest<T> {
     }
 }
 
-/// The checks of this run and the update the last one found.
 #[derive(Default)]
 pub struct Updates {
     latest: Latest<Update>,
@@ -115,7 +114,6 @@ mod tests {
 
     const LIMIT: Duration = Duration::from_millis(20);
 
-    /// A look that counts itself and answers `answer`.
     fn counted<'a>(
         looks: &'a AtomicUsize,
         answer: Option<&'static str>,

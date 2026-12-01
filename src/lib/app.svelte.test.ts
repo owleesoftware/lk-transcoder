@@ -271,7 +271,6 @@ describe('update_required', () => {
 		expect(app.required).toBeNull();
 		expect(asked).toEqual([false, true]);
 		expect(app.looking).toBe(true);
-		// A second such view, and a look asked while one is out, do nothing.
 		f.sendView(requiredView);
 		await app.lookForUpdate();
 		expect(asked).toEqual([false, true]);
@@ -333,7 +332,6 @@ describe('update_required', () => {
 		expect(app.checkedAgain).toBe('working');
 		f.sendView(workView);
 		expect(app.page).toBe('work');
-		// Asked again later, the server's answer is looked at anew.
 		f.sendView(requiredView);
 		expect(app.checkedAgain).toBeNull();
 		expect(app.page).toBe('update');
@@ -409,7 +407,6 @@ describe('screen_order', () => {
 		expect(app.page).toBe('connect');
 		f.sendView({ ...workView, tools: { ...READY, pins: PINS } });
 		expect(app.page).toBe('work');
-		// Tools gone while at work: Tools again.
 		f.sendView({ ...workView, tools: { ...READY, state: 'missing', reason: null, name: null, bytes: 1 } as ToolsView });
 		expect(app.page).toBe('tools');
 	});
@@ -434,7 +431,6 @@ describe('tools_state', () => {
 		expect(at(500, 1000)).toBe(99);
 		expect(at(2000, 1000)).toBe(100);
 		expect(at(1000, 0)).toBe(100);
-		// A new download starts again from 0.
 		app.view = toolsView({ state: 'missing', reason: null, name: null, bytes: 1 });
 		expect(app.toolsPercent).toBe(0);
 		expect(at(10, 1000)).toBe(1);
@@ -541,11 +537,9 @@ describe('tools_state', () => {
 		await app.fetchTools();
 		expect(app.toolsMessage).toBe('the download failed. check the connection and try again.');
 		expect(app.toolsBusy).toBe(false);
-		// A download that shows progress after all: the sentence goes.
 		f.sendView(toolsView({ state: 'downloading', done: 0, total: 1 }));
 		expect(app.toolsMessage).toBe('');
 
-		// A change of folders clears it.
 		f.sendView(toolsView(MISSING));
 		await app.fetchTools();
 		expect(app.toolsMessage).toBe('the download failed. check the connection and try again.');
@@ -553,7 +547,6 @@ describe('tools_state', () => {
 		expect(app.toolsMessage).toBe('');
 		expect(app.toolsDownloadFailed).toBe(false);
 
-		// A file missing from a folder of one's own is said over a stale failure.
 		await app.fetchTools();
 		f.sendView(toolsView({ state: 'missing', reason: 'file', name: 'vips.exe', bytes: 0 }));
 		expect(app.toolsMessage).toBe('vips.exe is not in that folder.');
@@ -647,7 +640,6 @@ describe('tools_held_and_busy', () => {
 		await app.commitDir('vipsDir');
 		expect(app.dirText('vipsDir')).toBe('');
 		expect(app.dirsMessage).toBe('');
-		// The job ends: the tools can be changed again.
 		f.sendView({ ...workView, tools: { ...READY, pins: PINS } });
 		expect(app.toolsHeld).toBe(false);
 	});
@@ -699,7 +691,6 @@ describe('scratch', () => {
 			await app.chooseScratch();
 			expect(f.calls, word).toEqual(['view', 'chooseFolder', 'setScratchDir F:\\other']);
 			expect(app.scratchMessage, word).toBe(sentence);
-			// A try again that fails says it too.
 			await app.retryScratch();
 			expect(app.scratchMessage, word).toBe(sentence);
 		}
@@ -778,7 +769,6 @@ describe('update_from_work', () => {
 		const looking = app.checkForUpdates();
 		expect(app.lookingForUpdates).toBe(true);
 		expect(app.updatesMessage).toBe('');
-		// Pressed again while it looks: nothing more.
 		void app.checkForUpdates();
 		expect(f.checks).toEqual([false, true]);
 		answer(null);
@@ -808,7 +798,6 @@ describe('update_from_work', () => {
 		expect(app.updatesMessage).toBe('version 0.2.0 is out.');
 		expect(app.required).toBeNull();
 		expect(app.page).toBe('work');
-		// A view that comes after is still shown.
 		f.sendView({ ...workView, status: { ...status, paused: true } });
 		expect(app.status?.paused).toBe(true);
 		expect(app.page).toBe('work');

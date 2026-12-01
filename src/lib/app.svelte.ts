@@ -1,5 +1,3 @@
-// The state of the window: the view the back end sends, and what the screens
-// hold between calls (the code being typed, the tab, the question on close).
 // The back end comes in as an argument, so tests pass a fake.
 
 import { connectMessage, text } from './text';
@@ -107,13 +105,11 @@ export interface Counts {
 	variantBytes: number;
 }
 
-/** What this PC has processed, for each kind. */
 export interface Stats {
 	images: Counts;
 	videos: Counts;
 }
 
-/** Where the tools gate stands. */
 export type ToolsState =
 	| { state: 'checking' }
 	/**
@@ -165,7 +161,6 @@ export type ToolsView = (ToolsState | { state: 'ready' }) & {
 	downloadFailed: boolean;
 };
 
-/** The folder of a pin's tool. */
 export function dirOf(pin: Pin): DirKey {
 	return pin.name === 'ffmpeg' ? 'ffmpegDir' : 'vipsDir';
 }
@@ -199,7 +194,6 @@ export interface View {
 /** What the window shows, in this order of precedence. */
 export type Page = 'checking' | 'update' | 'tools' | 'connect' | 'scratch' | 'work';
 
-/** The back end's commands and two events. */
 export interface Backend {
 	/**
 	 * The newer version, or `null`. The first check of the run is kept;
@@ -594,7 +588,6 @@ export class AppState {
 		}
 	}
 
-	/** The sentence under the folder fields. */
 	get dirsMessage(): string {
 		if (!this.dirsError) return '';
 		return this.dirsError === 'folder' ? text.tools.notWhole : text.settings.softwareFailed;
@@ -649,7 +642,6 @@ export class AppState {
 		await this.#saveScratch(null);
 	}
 
-	/** Tries the scratch folder kept again (its drive is back). */
 	async retryScratch() {
 		if (this.#scratchPending) return;
 		this.scratchError = null;
@@ -721,7 +713,6 @@ export class AppState {
 		return this.#forceSoftware ?? this.status?.forceSoftware ?? false;
 	}
 
-	/** The sentence under the software switch. */
 	get forceSoftwareMessage(): string {
 		return this.forceSoftwareFailed ? text.settings.softwareFailed : '';
 	}
@@ -736,7 +727,6 @@ export class AppState {
 		return this.#limitDrafts[key] ?? String(this.limits[key] ?? '');
 	}
 
-	/** The sentence under a field of Limits. */
 	limitMessage(key: LimitKey): string {
 		return this.#limitErrors[key] ? text.settings.badLimit : '';
 	}
@@ -775,7 +765,6 @@ export class AppState {
 		}
 	}
 
-	/** The sentence under "Show licences". */
 	get licencesMessage(): string {
 		return this.licencesFailed ? text.settings.licencesFailed : '';
 	}
@@ -785,7 +774,6 @@ export class AppState {
 		this.licencesFailed = !(await this.#backend.showLicences());
 	}
 
-	/** The sentence under "Get a code in Lightkeeper". */
 	get lightkeeperMessage(): string {
 		return this.lightkeeperFailed ? text.connect.lightkeeperFailed : '';
 	}
@@ -795,7 +783,6 @@ export class AppState {
 		this.lightkeeperFailed = !(await this.#backend.openLightkeeper());
 	}
 
-	/** The sentence under the update's button. */
 	get updateMessage(): string {
 		return this.installFailed ? text.update.failed : '';
 	}

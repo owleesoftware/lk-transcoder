@@ -247,7 +247,6 @@ describe('settings_screen_limits', () => {
 			expect(fields[n]).toContain('type="text"');
 			expect(fields[n]).toContain('inputmode="numeric"');
 			expect(fields[n]).toContain('autocomplete="off"');
-			// The line under it is in the page, empty, before anything is said.
 			const described = fields[n].match(/aria-describedby="([^"]+)"/)![1].split(' ');
 			const line = new RegExp(`<p id="${id}-error"[^>]*role="alert"[^>]*>\\s*</p>`);
 			expect(described).toContain(`${id}-error`);
@@ -279,7 +278,6 @@ describe('settings_screen_limits', () => {
 			expect(limitFields(body)[0]).toContain('value="50"');
 			expect(limitFields(body)[0]).toContain('aria-invalid="true"');
 			expect(body).toContain('enter a whole number, or leave it empty.');
-			// The other fields say nothing.
 			expect(app.limitMessage('videoHours')).toBe('');
 		}
 	});
@@ -303,7 +301,6 @@ describe('settings_screen_limits', () => {
 			quietMinutes: null,
 			gpuFailures: null
 		});
-		// The same value again is not sent again.
 		app.editLimit('quietMinutes', '');
 		await app.commitLimit('quietMinutes');
 		expect(f.limits).toHaveLength(2);
@@ -368,7 +365,6 @@ describe('settings_screen_licences', () => {
 		await other.showLicences();
 		expect(other.licencesMessage).toBe('the folder could not be opened.');
 		expect(page(other)).toContain('the folder could not be opened.');
-		// A later try that opens it takes the sentence away.
 		opens = true;
 		await other.showLicences();
 		expect(other.licencesMessage).toBe('');

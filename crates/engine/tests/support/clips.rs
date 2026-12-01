@@ -28,11 +28,8 @@ use tempfile::TempDir;
 
 const MISSING: &str = "install FFmpeg built with x264, x265 and libzimg on the path: brew install homebrew-ffmpeg/ffmpeg/ffmpeg --with-zimg";
 
-/// The creation time `base` writes.
 pub const CREATED: &str = "2024-05-06T07:08:09Z";
-/// The maker `with_timecode` tags.
 pub const MAKE: &str = "Lightkeeper Test Camera";
-/// The place of filming `from_a_phone` tags.
 pub const PLACE: &str = "+51.5074-000.1278/";
 
 /// The tools the tests run: `in_dir($LK_TRANSCODER_TOOLS)`, else the path's.
@@ -40,12 +37,10 @@ pub fn tools() -> Tools {
     Tools::from_env()
 }
 
-/// The two seconds of picture, at 30 frames a second.
 fn picture(size: &str) -> Vec<String> {
     lavfi(&format!("testsrc2=size={size}:rate=30:duration=2"))
 }
 
-/// Two seconds of a tone.
 fn tone(frequency: u32) -> Vec<String> {
     lavfi(&format!(
         "sine=frequency={frequency}:sample_rate=48000:duration=2"
@@ -60,7 +55,6 @@ fn words(list: &[&str]) -> Vec<String> {
     list.iter().map(|w| (*w).to_owned()).collect()
 }
 
-/// H.264 in 8 bits, fast.
 const X264: [&str; 6] = [
     "-c:v",
     "libx264",
@@ -82,7 +76,6 @@ const X265: [&str; 8] = [
     "hvc1",
 ];
 
-/// The x265 parameters of a PQ clip mastered as HDR10.
 const PQ_PARAMS: &str = "log-level=error:hdr10=1:repeat-headers=1:\
     master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):\
     max-cll=1000,400";
@@ -99,7 +92,6 @@ fn x265(params: &str) -> Vec<String> {
     args
 }
 
-/// A temporary directory that the clips are made in.
 pub struct Clips {
     dir: TempDir,
     next: AtomicU32,
@@ -149,7 +141,6 @@ impl Clips {
         self.dir.path().join(format!("c{n}.{ext}"))
     }
 
-    /// `ffmpeg` with these inputs and options, writing a new file of `ext`.
     fn make(&self, ext: &str, args: Vec<String>) -> PathBuf {
         let out = self.name(ext);
         ffmpeg(&args, &out);
@@ -690,9 +681,7 @@ impl Clips {
         out
     }
 
-    /// What a phone writes into a MOV, as `-metadata` options: the creation
-    /// time, the maker, the place of filming, and the video stream's language
-    /// and handler.
+    /// What a phone writes into a MOV, as `-metadata` options.
     fn phone_tags() -> Vec<String> {
         let mut args = words(&["-metadata"]);
         args.push(format!("creation_time={CREATED}"));
@@ -789,7 +778,6 @@ impl Clips {
         self.make("jpg", args)
     }
 
-    /// A file of these bytes under this name.
     pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.dir.path().join(name);
         std::fs::write(&path, bytes).expect("written");

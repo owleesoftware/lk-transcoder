@@ -12,7 +12,6 @@ use uuid::Uuid;
 
 use crate::code::PairingCode;
 
-/// The limit of each request.
 const REQUEST_LIMIT: Duration = Duration::from_secs(15);
 /// The server cuts a failure's detail to this many characters.
 const DETAIL_CHARS: usize = 200;
@@ -454,7 +453,6 @@ impl Client {
         Client::with_timeout(credentials, REQUEST_LIMIT)
     }
 
-    /// The address of the server the app is paired with.
     pub(crate) fn server(&self) -> &Url {
         &self.credentials.server
     }

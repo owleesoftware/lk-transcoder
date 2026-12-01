@@ -1,6 +1,5 @@
 <script lang="ts">
-	// A switch between two states. The knob slides across the track as it
-	// goes. `label` says what is on when the switch is on. The knob carries
+	// `label` says what is on when the switch is on. The knob carries
 	// no icon here, so its colour alone tells it from the track: grey on the
 	// field's ground when off, dark on the main colour when on, both held to
 	// 3 to 1 by `Toggle.test.ts`.

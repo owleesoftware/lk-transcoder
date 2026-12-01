@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 
-// The theme is the web client's, copied by hand (`src/app.css`). What the
-// fills look like is held here too (Seb, 2026-11-30).
+// The theme is the web client's, copied by hand (`src/app.css`).
 const css = readFileSync('src/app.css', 'utf8');
 
 /** A colour token's two values, light then dark, as `#rrggbb,#rrggbb`. */
@@ -32,8 +31,7 @@ describe('the fills', () => {
 
 describe('the field', () => {
 	// Not the web client's: its field is 58 pixels tall, drawn for a sign-in
-	// form, and far too large beside this app's text and buttons (Seb,
-	// 2026-11-30).
+	// form, and far too large beside this app's text and buttons.
 	test('a field is 40 pixels tall, with the corner of a button', () => {
 		const field = (/@utility field \{\s*@apply ([^;]*);/.exec(css)?.[1] ?? '').split(/\s+/);
 		// 24 of line, 6 above and below, an edge of 2 around.

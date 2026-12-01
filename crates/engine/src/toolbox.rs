@@ -754,7 +754,6 @@ impl Fetching<'_> {
             archives.push(((*pin).clone(), file));
         }
 
-        // What each archive gives, read from its central directory.
         let listed = archives.clone();
         let plans = blocking(move || {
             listed
@@ -1361,12 +1360,10 @@ mod tests {
             assert!(!pin_allowed(&url(refused)), "{refused}");
         }
 
-        // An https pin is sent on only to https.
         assert!(follows(&https, &url("https://objects.example.com/b")));
         assert!(!follows(&https, &url("http://127.0.0.1:9/b")));
         assert!(!follows(&https, &url("http://[::1]:9/b")));
         assert!(!follows(&https, &url("http://example.com/b")));
-        // A loopback pin, to https or to another loopback address.
         assert!(follows(&loopback, &url("http://127.0.0.1:10/b")));
         assert!(follows(&loopback, &url("https://example.com/b")));
         assert!(!follows(&loopback, &url("http://localhost:10/b")));
@@ -1395,7 +1392,6 @@ mod tests {
         made.await.unwrap();
         assert!(to.is_dir());
 
-        // One that never can fails once its tries are spent.
         let started = std::time::Instant::now();
         let never = rename_with(
             &Renames::default(),

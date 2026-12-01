@@ -5,11 +5,8 @@
 	import { bytes, text } from '$lib/text';
 
 	// Where the large working files go (the originals downloaded and the
-	// job's work folder), on the main screen: its one home. A card that
-	// shows the folder in use, whole, also when it is the app's own; how
-	// much the app uses there and how much the disk has free; and what can
-	// be done about it. Nothing is typed: another folder is chosen in the
-	// system's picker.
+	// job's work folder), on the main screen: its one home. Nothing is
+	// typed: another folder is chosen in the system's picker.
 	let { app, status }: { app: AppState; status: Status } = $props();
 </script>
 

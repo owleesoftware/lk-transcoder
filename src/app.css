@@ -42,7 +42,7 @@
  * (`main`), a tint to sit behind a message (`main-soft`) and a text colour
  * that reads on the tint, on a card and on the page (`main-ink`). `main`
  * is the green of the product; `accent` is the yellow, used sparingly
- * beside it; the status roles are bright so they cannot be missed. Words on a fill are solid black (`on-fill`) on the bright ones, main, accent and positive, and white (`on-deep`) on the four that were darkened a little to carry it: notification, neutral, warning and error (Seb, 2026-11-30). `focus` is the ring around
+ * beside it; the status roles are bright so they cannot be missed. Words on a fill are solid black (`on-fill`) on the bright ones, main, accent and positive, and white (`on-deep`) on the four that were darkened a little to carry it: notification, neutral, warning and error. `focus` is the ring around
  * whatever has the keyboard.
  *
  * `inline` writes the value into each utility in place of a variable on the
@@ -112,7 +112,7 @@
 
 /*
  * Lit: the grain, and with it a faint light at the two ends of a fill, so
- * that a button has a little shape (Seb, 2026-11-30). It takes the place of
+ * that a button has a little shape. It takes the place of
  * `grain` on a fill that is pressed or that names a status. The light is the
  * yellow of the logo, a little over a fifth strong at the very ends and gone
  * a quarter of the way in. `lit-amber` and `lit-green` change its colour,
@@ -161,7 +161,7 @@
  * This app's own size, not the web client's: 40 pixels tall with the corner
  * of a button, where the web client's is 58 with a larger corner and a
  * three-pixel edge, drawn for a sign-in form and far too large beside this
- * app's text and its buttons (Seb, 2026-11-30).
+ * app's text and its buttons.
  */
 @utility field {
 	@apply block w-full rounded-xl border-2 border-transparent bg-field px-3 py-1.5 text-base text-field-ink transition-[border-color,box-shadow] duration-150 outline-none placeholder:text-placeholder;

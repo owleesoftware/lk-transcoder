@@ -1,5 +1,4 @@
-// The one module that talks to Tauri: the app's commands and the two events,
-// as plain functions.
+// The one module that talks to Tauri.
 
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';

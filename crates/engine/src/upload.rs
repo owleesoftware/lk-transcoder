@@ -45,7 +45,6 @@ const FAILED_BY_THE_SERVER: [&str; 4] = [
 /// The share of the upload's progress given to the bytes: the rest is `done`'s.
 const BYTES_SHARE: f32 = 0.99;
 
-/// `send_result_with` with the waits of the app.
 pub async fn send_result(
     client: &Client,
     job: Uuid,

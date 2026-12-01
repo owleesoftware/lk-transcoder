@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
 const script = join(import.meta.dirname, 'fetch-tools.mjs');
 
-/** A zip archive of `files` (name to contents), deflated. */
 function zip(files: Record<string, string>): Buffer {
 	const locals: Buffer[] = [];
 	const centrals: Buffer[] = [];
@@ -53,7 +52,6 @@ function zip(files: Record<string, string>): Buffer {
 
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 
-/** Every file under `dir`, as paths relative to it with `/`. */
 function tree(dir: string): string[] {
 	if (!existsSync(dir)) return [];
 	return readdirSync(dir, { recursive: true, withFileTypes: true })

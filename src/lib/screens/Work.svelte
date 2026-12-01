@@ -8,9 +8,7 @@
 
 	let { app, status }: { app: AppState; status: Status } = $props();
 
-	// The light before the words that say how the connection stands. Online
-	// is the main green and glows; the other two are still. The words say it
-	// all, so the light is hidden from a screen reader.
+	// The words say it all, so the light is hidden from a screen reader.
 	const lights: Record<string, string> = {
 		online: 'bg-main text-main shadow-[0_0_0.6rem_0.1rem_currentColor] animate-glow motion-reduce:animate-none',
 		connecting: 'bg-neutral',
@@ -28,7 +26,6 @@
 		return text.work.failed(reasonText(finished.reason ?? ''));
 	}
 
-	/** The kinds of "processed", in the order of their cards. */
 	const KINDS = ['images', 'videos'] as const;
 </script>
 
@@ -88,7 +85,6 @@
 		{/if}
 	</section>
 
-	<!-- A card for each kind: how many, large, then the sizes of their originals and of their variants. -->
 	<section class="flex flex-col gap-2.5" aria-labelledby="processed-heading">
 		<h2 id="processed-heading" class="text-lg font-extrabold">{text.work.processed}</h2>
 		<div class="grid grid-cols-2 gap-3">

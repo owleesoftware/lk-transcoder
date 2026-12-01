@@ -4,9 +4,6 @@
 	import Field from '$lib/components/Field.svelte';
 	import { text } from '$lib/text';
 
-	// The two folders of one's own copy of the tools, on the Tools screen and
-	// in Settings: each typed (saved when the field is left, or on Enter),
-	// chosen with the system's picker, or emptied for the download.
 	let { app, disabled = false }: { app: AppState; disabled?: boolean } = $props();
 
 	function onkeydown(key: DirKey, event: KeyboardEvent) {

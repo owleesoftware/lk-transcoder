@@ -4,8 +4,6 @@
 	import ToolFolders from '$lib/components/ToolFolders.svelte';
 	import { text } from '$lib/text';
 
-	// Shown while the tools are not ready: what will be downloaded, from whom,
-	// under which licence, how large, and one button; or folders of one's own.
 	let { app }: { app: AppState } = $props();
 
 	const tools = $derived(app.tools);
@@ -40,7 +38,7 @@
 			</Button>
 		{/if}
 	{/if}
-	<!-- Why the tools are not ready, and why they cannot be changed now. Always
+	<!-- Always
 	     in the page and only their text changes, so that it is read out when
 	     it comes. Empty, they take no room and add no gap: the group cancels
 	     the column's gap before it, and a region takes one back only once it

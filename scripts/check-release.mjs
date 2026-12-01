@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// The release workflow's checks.
-//
 //   node scripts/check-release.mjs <tag>
 //     Before anything is built: the pushed tag is `v` and the version, the
 //     version is the same in src-tauri/tauri.conf.json, the workspace's
@@ -86,7 +84,6 @@ export function assetsProblem(names, version) {
 	return null;
 }
 
-/** Whether HEAD is on origin/main. */
 function headOnMain(repo) {
 	try {
 		execFileSync('git', ['merge-base', '--is-ancestor', 'HEAD', 'origin/main'], {

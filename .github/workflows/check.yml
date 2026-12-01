@@ -85,20 +85,15 @@ jobs:
       # The tests ignored elsewhere, each a step of its own so that a failure
       # names itself, and each failing unless exactly that one test ran and
       # passed (scripts/exactly-one.sh: a name that matches nothing would
-      # pass with no test run). The app's own download of the pinned tools,
-      # from their makers' addresses, checked, unpacked and run:
+      # pass with no test run).
       - name: The real download of the pinned tools
         if: ${{ !cancelled() }}
         run: bash scripts/exactly-one.sh cargo test -p lk-transcoder-engine --locked --test toolbox -- --ignored --exact fetches_the_pinned_tools_for_real
 
-      # The same download through the app's gate, as a first start meets it:
-      # the real toolbox and the system's host, from missing to ready.
       - name: The real download through the app
         if: ${{ !cancelled() }}
         run: bash scripts/exactly-one.sh cargo test -p lk-transcoder --locked --test app -- --ignored --exact the_app_downloads_the_pinned_tools_for_real
 
-      # The Windows Credential Manager, each test under a service name of its
-      # own, its entry removed however it ends.
       - name: The Credential Manager through the store
         if: ${{ !cancelled() }}
         run: bash scripts/exactly-one.sh cargo test -p lk-transcoder --locked --lib -- --ignored --exact store::tests::keyring_round_trip
@@ -156,12 +151,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # Installs it silently, checks the installed folder (the licences folder
-      # holds the app's own files, and no tools are installed), starts the app,
-      # takes a picture of its first start, presses Download (UI Automation)
-      # and waits for the pairing screen, takes a second picture, starts the
-      # app again to see the second copy end, ends it and uninstalls; it
-      # leaves nothing running and removes the app's data folder.
       - name: Start the installed app and take its picture
         shell: pwsh
         run: ./scripts/smoke.ps1

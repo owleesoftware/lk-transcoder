@@ -23,7 +23,6 @@ mod tests {
     use super::open_lightkeeper;
     use crate::licences::Opener;
 
-    /// Records the addresses it is asked to open, and answers `fails`.
     #[derive(Default)]
     struct Fake {
         opened: Mutex<Vec<String>>,

@@ -1,8 +1,7 @@
 <script lang="ts">
 	import type { HTMLInputAttributes } from 'svelte/elements';
 
-	// One line of text with its label: the label above, in bold, then a soft
-	// block with room in it. `status` puts
+	// `status` puts
 	// a solid edge and a glow of that colour around the block, and `message`
 	// says why underneath. Everything else goes to the input as written.
 	interface Props extends Omit<HTMLInputAttributes, 'class' | 'value'> {

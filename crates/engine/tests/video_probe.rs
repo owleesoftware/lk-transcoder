@@ -11,7 +11,6 @@ use tokio_util::sync::CancellationToken;
 
 const UNREADABLE: &str = "not a video the app can read";
 
-/// What ffprobe answers for a plain clip: H.264 in an MP4 with one AAC stream.
 const PLAIN: &str = r#"{
     "streams": [
         {
@@ -58,7 +57,6 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(path).expect("the fixture")
 }
 
-/// `PLAIN` with `change` made to its JSON.
 fn plain_with(change: impl FnOnce(&mut serde_json::Value)) -> String {
     let mut value: serde_json::Value = serde_json::from_str(PLAIN).unwrap();
     change(&mut value);
@@ -101,9 +99,6 @@ fn read_probe_table() {
     assert_eq!(phone.codec, Codec::Hevc);
     assert!(phone.has_audio);
 
-    // Dolby Vision: profiles 7 and 8 are read as the HDR stream under them,
-    // another profile is refused by its number, a record without one as
-    // before.
     let phone = read_probe(&fixture("dolby-vision-8.json")).unwrap();
     assert_eq!(phone.hdr, Some(Hdr::Hlg));
     assert_eq!(phone.dolby_vision, Some(8));
@@ -201,7 +196,6 @@ fn read_probe_table() {
         "rotation 45 degrees"
     );
 
-    // Colour values that are unknown are none.
     let unknown = plain_with(|v| {
         v["streams"][0]["color_transfer"] = "unknown".into();
         v["streams"][0]["color_space"] = serde_json::Value::Null;
@@ -216,7 +210,6 @@ fn read_probe_table() {
         (None, None, None)
     );
 
-    // Numbers out of bounds, or not numbers, are not a video.
     let broken: [fn(&mut serde_json::Value); 11] = [
         |v| v["streams"][0]["width"] = 0.into(),
         // A side under 2 cannot be encoded at an even size without enlarging.
@@ -250,7 +243,6 @@ fn read_probe_table() {
         "not an MP4 or MOV file (matroska,webm)"
     );
 
-    // What the file names reaches the detail plain and short.
     let odd = plain_with(|v| {
         v["format"]["format_name"] = format!("avi\n<b>{}", "x".repeat(100)).into();
     });
@@ -307,8 +299,6 @@ fn read_probe_table() {
         "pixels that are not square (4:3)"
     );
 
-    // Interlaced video: each field order of two fields is refused;
-    // progressive, unknown and an absent value are taken.
     let fields = |order: &str| plain_with(|v| v["streams"][0]["field_order"] = order.into());
     for order in ["tt", "bb", "tb", "bt"] {
         assert_eq!(

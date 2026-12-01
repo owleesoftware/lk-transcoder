@@ -26,7 +26,6 @@ fn settings(max_width: u32, max_height: u32, max_bytes: u64, format: ImageFormat
     }
 }
 
-/// What a run of `make_image` gave, with every progress value it reported.
 struct Outcome {
     result: Result<Made, JobError>,
     progress: Vec<f32>,
@@ -154,7 +153,6 @@ async fn image_fits_every_limit() {
     for format in FORMATS {
         let work = pics.subdir(&format!("work-{format:?}"));
 
-        // It fits at once: one encode, at quality 90.
         let (made, progress) = make(&flat, &settings(1200, 1200, 5_000_000, format), &work)
             .await
             .made();
@@ -175,7 +173,6 @@ async fn image_fits_every_limit() {
         assert!((3..=7).contains(&encodes), "{format:?}: {progress:?}");
         progress_is_regular(&progress);
 
-        // The shrink: smaller sides, the same proportions.
         let (made, progress) = make(&photo, &settings(1200, 1200, 20_000, format), &work)
             .await
             .made();
@@ -191,7 +188,6 @@ async fn image_fits_every_limit() {
         );
         progress_is_regular(&progress);
 
-        // Never enlarged.
         let (made, _) = make(&small, &settings(1200, 1200, 5_000_000, format), &work)
             .await
             .made();
@@ -340,7 +336,6 @@ async fn odd_images() {
     let jpeg = settings(1000, 1000, 5_000_000, ImageFormat::Jpeg);
     let webp = settings(1000, 1000, 5_000_000, ImageFormat::Webp);
 
-    // Transparency laid on white.
     let alpha = pics.with_alpha(400, 300);
     assert_eq!(pixel(&alpha, 0, 0)[3], 0.0, "the source is clear there");
     let (made, _) = make(&alpha, &jpeg, &work).await.made();
@@ -350,7 +345,6 @@ async fn odd_images() {
     assert!(white.iter().all(|v| *v >= 250.0), "not white: {white:?}");
     std::fs::remove_file(&made.path).unwrap();
 
-    // CMYK and 16 bits: written, 8 bits.
     let (made, _) = make(&pics.cmyk(400, 300), &webp, &work).await.made();
     check_made(&made, ImageFormat::Webp, &work);
     assert_eq!(header(&made.path)["format"], "uchar");
@@ -360,7 +354,6 @@ async fn odd_images() {
     assert_eq!(header(&made.path)["format"], "uchar");
     std::fs::remove_file(&made.path).unwrap();
 
-    // An animation: its first frame.
     let animated = pics.animated();
     assert_eq!(header(&animated)["n-pages"], "3");
     let (made, _) = make(&animated, &jpeg, &work).await.made();
@@ -398,7 +391,6 @@ async fn odd_images() {
         std::fs::remove_file(&made.path).unwrap();
     }
 
-    // Not images.
     for file in [
         pics.file("empty.jpg", b""),
         pics.file("p.jpg", b"not a picture, only words\n"),
@@ -629,7 +621,6 @@ async fn a_picture_over_its_megapixels_is_refused_before_it_is_decoded() {
         max_pixels: Some(1_000_000),
         ..JobLimits::NONE
     };
-    // Two megapixels under a limit of one: refused, and no encode runs.
     let two = pics.claims(2000, 1000);
     let started = Instant::now();
     let outcome = make_with(
@@ -708,7 +699,6 @@ async fn the_shrink_goes_on_past_twelve_tries() {
 
 #[tokio::test]
 async fn a_tool_that_takes_too_long_is_ended() {
-    // A tool that would sleep for 37 seconds; the limit is half a second.
     let (program, args): (&str, Vec<OsString>) = if cfg!(windows) {
         (
             "powershell",

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks the fetched tools on Windows, where they run: `ffmpeg -encoders` must
 // list every encoder the app needs, and `ffprobe -version` and `vips --version`
-// must answer. It fails with what is missing. The workflows run it; on a Mac
+// must answer. It fails with what is missing. On a Mac
 // the programs,
 // which are Windows ones, cannot run, and only the parsing is tested.
 //
@@ -11,7 +11,6 @@ import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-/** The encoders the app needs: software H.264 and H.265, then NVENC, Quick Sync and AMF. */
 export const ENCODERS = [
 	'libx264',
 	'libx265',

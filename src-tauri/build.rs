@@ -5,7 +5,7 @@ fn main() {
     std::fs::create_dir_all("../build").expect("create the front end's build directory");
     // The licences folder is a resource (`licences/` in tauri.conf.json),
     // which the build refuses when it is missing; `node scripts/licences.mjs`
-    // fills it. The installer carries no tools: the app downloads them.
+    // fills it.
     std::fs::create_dir_all("licences").expect("create the licences folder");
     // Each command gets a permission of its own (`allow-connect` and so on),
     // so the window may call only those its capability grants.

@@ -82,7 +82,6 @@ fn h264(max_side: u32, quality: u8) -> Value {
     json!({ "maxWidth": max_side, "maxHeight": max_side, "codec": "H264", "quality": quality })
 }
 
-/// `job` as a video of `clip.mp4`.
 fn as_video(mut job: Job) -> Job {
     job.kind = Kind::Video;
     job.asset.name = "clip.mp4".into();
@@ -355,8 +354,6 @@ async fn video_job_from_source_to_done() {
     assert!(w.requests("POST", &route("fail")).await.is_empty());
     assert!(w.work_files().is_empty(), "{:?}", w.work_files());
 
-    // An interlaced clip: refused with what was found, nothing sent to the
-    // bucket.
     let w = world().await;
     let the_job = as_video(w.original(&clips.interlaced(), h264(320, 60)).await);
     w.single_plan().await;
@@ -443,7 +440,6 @@ fn a_gpu_that_fails_its_count_in_a_row_is_given_up() {
     encoders.set_gpu_failures(Some(3));
     assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
     assert!(!encoders.gpu_given_up());
-    // Two failures, then a success: the count starts again.
     encoders.gpu_ended(false);
     encoders.gpu_ended(false);
     assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
@@ -462,7 +458,6 @@ fn a_gpu_that_fails_its_count_in_a_row_is_given_up() {
     encoders.set_force_software(false);
     assert_eq!(encoders.for_a_job(), None);
     assert_eq!(encoders.gpu(), Some(Encoder::Qsv));
-    // A higher count set later applies from the next job.
     encoders.set_gpu_failures(Some(4));
     assert!(!encoders.gpu_given_up());
     assert_eq!(encoders.for_a_job(), Some(Encoder::Qsv));
@@ -528,7 +523,6 @@ async fn job_failures_are_reported() {
     };
     let fail_body = |reason: &str, detail: &str| json!({ "reason": reason, "detail": detail });
 
-    // A GIF: `unsupported_input`, with the loader said.
     let w = world().await;
     let gif_detail = "not a JPEG, PNG, WebP, TIFF or AVIF image (gifload)";
     let the_job = w.original(&w.pics.gif(40, 30), webp(100_000)).await;
@@ -546,7 +540,6 @@ async fn job_failures_are_reported() {
     assert!(w.requests("POST", &route("output")).await.is_empty());
     assert!(w.work_files().is_empty());
 
-    // No space for the original.
     let w = world_with(0, Duration::from_secs(2)).await;
     let the_job = w.original(&w.pics.flat(64, 48), webp(100_000)).await;
     w.answer("fail", 204, json!({})).await;
@@ -558,7 +551,6 @@ async fn job_failures_are_reported() {
     assert_eq!(body_of(&fails[0])["reason"], "no_space");
     assert!(w.requests("GET", "/bucket/original").await.is_empty());
 
-    // A video whose settings the app cannot read: `encoder_error`, nothing fetched.
     let w = world().await;
     w.answer("fail", 204, json!({})).await;
     let video = job(Kind::Video, 10, json!({ "maxWidth": 320, "codec": "VP9" }));
@@ -573,7 +565,6 @@ async fn job_failures_are_reported() {
     );
     assert!(w.requests("POST", &route("source")).await.is_empty());
 
-    // A kind this version does not know.
     let w = world().await;
     w.answer("fail", 204, json!({})).await;
     let other = "this version of the app cannot do this kind of job";
@@ -583,7 +574,6 @@ async fn job_failures_are_reported() {
     );
     assert!(w.requests("POST", &route("source")).await.is_empty());
 
-    // Settings the app cannot read: `encoder_error`, nothing fetched.
     let w = world().await;
     w.answer("fail", 204, json!({})).await;
     let odd = job(Kind::Image, 10, json!({ "maxWidth": "wide" }));
@@ -613,12 +603,10 @@ async fn job_failures_are_reported() {
     assert!(outcome.unreported());
     assert!(w.requests("POST", &route("fail")).await.is_empty());
 
-    // `fail` itself answering 404.
     let w = world().await;
     w.answer("fail", 404, json!({ "error": "not_found" })).await;
     assert_eq!(w.run(&job(Kind::Other, 10, json!({}))).await, Outcome::Gone);
 
-    // `fail` refused: the job ends failed, and the server does not know it.
     for (status, body) in [
         (400, json!({ "error": "invalid_detail" })),
         (409, json!({ "error": "job_not_running" })),
@@ -638,7 +626,6 @@ async fn job_failures_are_reported() {
         assert!(outcome.unreported());
     }
 
-    // The key no longer accepted.
     let w = world().await;
     w.answer("source", 401, json!({ "error": "unauthorized" }))
         .await;
@@ -927,7 +914,6 @@ async fn an_answer_that_cannot_be_read_fails_the_job() {
         json!({ "reason": "upload_failed", "detail": unreadable })
     );
 
-    // `source`: `download_failed`.
     let w = world().await;
     w.answer("source", 200, json!({ "url": 5 })).await;
     w.answer("fail", 204, json!({})).await;
