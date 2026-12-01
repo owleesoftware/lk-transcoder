@@ -181,7 +181,6 @@ async fn download_then_cache_hit() {
     assert_eq!(w.calls("/source").await, 1);
     assert_eq!(w.calls("/bucket/original").await, 1);
 
-    // The bucket never got the key.
     let requests = w.server.received_requests().await.unwrap();
     let get = requests
         .iter()
@@ -218,7 +217,6 @@ async fn progress_follows_the_bytes() {
     assert!(seen.windows(2).all(|p| p[0] <= p[1]));
     assert!(seen.iter().all(|p| (0.0..=1.0).contains(p)));
 
-    // A hit is 1.0 too.
     let hit = Mutex::new(Vec::new());
     fetch_original_with(
         &w.client,
@@ -313,7 +311,6 @@ async fn whole_on_the_third_try() {
 async fn a_wrong_size_never_fills_the_disk() {
     let w = world().await;
     w.source_ok(1000).await;
-    // The server holds more than it said.
     Mock::given(method("GET"))
         .and(path("/bucket/original"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(body(5000)))
@@ -405,7 +402,6 @@ async fn download_follows_the_servers_answers() {
             ("refused", JobError::Download(code)) => assert_eq!(code, "job_not_ready"),
             (_, other) => panic!("{status} gave {other:?}"),
         }
-        // None of them is tried again.
         assert_eq!(w.calls("/source").await, 1, "{status}");
     }
 }
@@ -492,7 +488,6 @@ async fn a_cancel_during_the_transfer_leaves_nothing() {
         retry_unit: Duration::from_secs(30),
         idle_limit: Duration::from_secs(60),
     };
-    // The cancel comes once the part holds bytes, which is observed.
     let part = w.cache.part_path(Uuid::from_u128(300));
     let trigger = cancel.clone();
     let watcher = tokio::spawn(async move {

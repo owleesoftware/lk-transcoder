@@ -11,8 +11,8 @@ use url::Url;
 pub const SERVICE: &str = "Lightkeeper Transcoder";
 pub const ACCOUNT: &str = "transcoder";
 
-/// What can go wrong with the store. The text never holds the secret, nor
-/// the store's own words (which could quote what it holds).
+/// The text never holds the secret, nor the store's own words (which could
+/// quote what it holds).
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum StoreError {
     #[error("the system's credential store cannot be used")]
@@ -27,7 +27,6 @@ pub trait CredentialStore: Send + Sync {
     fn clear(&self) -> Result<(), StoreError>;
 }
 
-/// The secret as it is kept: `{"server", "key", "account"}`.
 #[derive(Serialize, Deserialize)]
 struct Secret {
     server: String,
@@ -41,7 +40,6 @@ pub struct Keyring {
 }
 
 impl Keyring {
-    /// The app's entry: service `SERVICE`, account `ACCOUNT`.
     pub fn new() -> Keyring {
         Keyring::with_service(SERVICE)
     }

@@ -186,7 +186,6 @@ pub struct Finished {
     pub at: OffsetDateTime,
 }
 
-/// What a check-in call answers, boxed.
 #[doc(hidden)]
 pub type CheckInFuture<'a> =
     Pin<Box<dyn Future<Output = Result<CheckInAnswer, ApiError>> + Send + 'a>>;
@@ -203,7 +202,6 @@ impl CheckInCall for Client {
     }
 }
 
-/// What a job's run answers, boxed.
 #[doc(hidden)]
 pub type JobFuture<'a> = Pin<Box<dyn Future<Output = Outcome> + Send + 'a>>;
 
@@ -221,7 +219,6 @@ pub trait JobCall: Send + Sync {
     ) -> JobFuture<'a>;
 }
 
-/// The app's run of a job.
 struct RunJob;
 
 impl JobCall for RunJob {
@@ -304,7 +301,6 @@ pub enum StartError {
     ScratchInUse,
 }
 
-/// The name of the lock file in the data directory.
 const LOCK_FILE: &str = "lock";
 
 /// How long a lock held by another is tried again before the start is refused.
@@ -358,7 +354,6 @@ fn take_lock(dir: &Path) -> Result<std::fs::File, Locked> {
     }
 }
 
-/// The file made and removed to prove a folder can be written to.
 const WRITE_PROOF: &str = ".write-proof";
 
 /// Makes `root` (and what leads to it) and proves it can be written to, by
@@ -1329,7 +1324,6 @@ mod tests {
     #[test]
     fn a_failed_proof_removes_only_the_folders_it_made() {
         let dir = tempfile::tempdir().unwrap();
-        // A folder there before, with a file of its own.
         let theirs = dir.path().join("theirs");
         std::fs::create_dir(&theirs).unwrap();
         std::fs::write(theirs.join("mine.txt"), b"mine").unwrap();
@@ -1341,13 +1335,11 @@ mod tests {
         assert!(prove_with(&root, refused, remove).is_err());
         assert!(!theirs.join("a").exists(), "a folder it made is left");
         assert_eq!(std::fs::read(theirs.join("mine.txt")).unwrap(), b"mine");
-        // A folder there before that is empty stays too.
         let empty = dir.path().join("empty");
         std::fs::create_dir(&empty).unwrap();
         assert!(prove_with(&empty.join("x"), refused, remove).is_err());
         assert!(empty.is_dir());
         assert!(!empty.join("x").exists());
-        // One that passes leaves the folders and no proof.
         assert!(prove_writable(&root).is_ok());
         assert!(root.is_dir());
         assert!(!root.join(WRITE_PROOF).exists());

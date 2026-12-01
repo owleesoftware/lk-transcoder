@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { ENCODERS, missingEncoders } from './check-tools.mjs';
 
-/** The shape of `ffmpeg -encoders`: a legend, a rule, then one encoder a line. */
 function listing(names: string[]): string {
 	const legend = [
 		'Encoders:',

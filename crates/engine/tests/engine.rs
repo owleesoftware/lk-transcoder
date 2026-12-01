@@ -413,7 +413,6 @@ async fn check_in_says_what_the_app_is_doing() {
         last_result(s) == Some("done")
     })
     .await;
-    // Two more check-ins after the job, both paused and with no job.
     let after = w.check_in_bodies().await.len();
     let started = Instant::now();
     while w.check_in_bodies().await.len() < after + 2 {
@@ -491,7 +490,6 @@ async fn one_job_at_a_time() {
     let _encodes = support::alone().await;
     let w = world().await;
     let size = w.serve(&w.pics.flat(64, 48)).await;
-    // Every answer offers a new job.
     w.check_ins(move |n, _| answer(Some(job_json(1000 + n as u128, size, small_webp())), false))
         .await;
     let h = w.start();
@@ -519,7 +517,6 @@ async fn one_job_at_a_time() {
             assert_eq!(*done, ("done", pair[0].1), "{events:?}");
         }
     }
-    // A check-in never names a job other than the last one started.
     let started: Vec<Uuid> = events
         .iter()
         .filter(|e| e.0 == "source")
@@ -614,7 +611,6 @@ async fn server_away_job_carries_on() {
     let w = world().await;
     let size = w.serve(&w.pics.photo(3000, 2000)).await;
     let away = w.away.clone();
-    // From the answer that hands out the job, the server is away.
     w.check_ins(move |n, _| {
         if away.load(Ordering::SeqCst) {
             ResponseTemplate::new(503)
@@ -641,7 +637,6 @@ async fn server_away_job_carries_on() {
         !lost,
         "the job or the connection changed while the server was away"
     );
-    // `output` was asked and not answered.
     let started = Instant::now();
     while w.job_requests("output").await.len() < 2 {
         assert!(
@@ -807,7 +802,6 @@ async fn unauthorized_ends_the_work() {
     assert_eq!(h.status().borrow().connection, Connection::Unauthorized);
     h.stop().await;
 
-    // The job's own call answered 401.
     let w = world().await;
     w.job_route(
         "source",
@@ -898,7 +892,6 @@ fn no_gpu() -> Tuning {
     }
 }
 
-/// A config whose server is `server` and whose data directory is `data_dir`.
 fn config_at(server: &str, data_dir: &Path) -> Config {
     Config {
         credentials: Credentials {
@@ -1002,8 +995,6 @@ async fn the_scratch_folder_holds_the_originals_and_the_work() {
     );
     assert_eq!(s.cache_bytes, size);
     assert!(s.force_software, "the settings of the data folder");
-    // Nothing of the originals or the work in the data folder; its own
-    // files stay there, and only there.
     for gone in ["originals", "work"] {
         assert!(!data.join(gone).exists(), "{gone} in the data folder");
     }
@@ -1026,7 +1017,6 @@ async fn the_scratch_folder_holds_the_originals_and_the_work() {
     );
 }
 
-/// A config of `w` whose scratch root is `root`, with no GPU search.
 fn scratch_config(w: &World, root: &Path) -> Config {
     Config {
         scratch_dir: root.to_owned(),
@@ -1094,7 +1084,6 @@ async fn one_engine_at_a_time_on_a_scratch_folder() {
     let held = root.join("work").join("in-hand");
     std::fs::create_dir_all(&held).unwrap();
     std::fs::write(held.join("out.webp"), b"half").unwrap();
-    // Another data folder, the same scratch folder.
     let Err(error) = Engine::start_with(
         scratch_config(&two, &root),
         Arc::new(FakeHost::default()),
@@ -1193,8 +1182,7 @@ async fn a_scratch_folder_that_goes_away_stops_the_asking() {
     assert!(!s.scratch_missing);
     assert_eq!(serde_json::to_value(&s).unwrap()["scratchMissing"], false);
 
-    // Its `work` gone (as with a drive pulled out): no further check-in,
-    // no job taken, none failed, and the status says so.
+    // Its `work` gone (as with a drive pulled out).
     std::fs::remove_dir_all(root.join("work")).unwrap();
     std::fs::write(root.join("work"), b"in the way").unwrap();
     let s = until(
@@ -1214,7 +1202,6 @@ async fn a_scratch_folder_that_goes_away_stops_the_asking() {
     assert!(w.job_requests("fail").await.is_empty(), "a job was failed");
     let s = h.status().borrow().clone();
     assert!(s.scratch_missing && s.job.is_none() && s.recent.is_empty());
-    // The engine still stops at once when asked.
     assert!(h.stop_if_idle().await);
     h.stop().await;
 }
@@ -1253,7 +1240,6 @@ async fn status_says_the_free_space_of_the_scratch_folder() {
     .await;
     h.stop().await;
 
-    // A volume that cannot be asked: nothing is said.
     host.free.store(u64::MAX, Ordering::SeqCst);
     let h = Engine::start_with(
         Config {
@@ -1644,8 +1630,6 @@ async fn a_job_that_ended_unreported_is_taken_again_more_slowly() {
     h.stop().await;
 }
 
-/// A job whose task panics is reported with one `fail`, its work directory
-/// removed, and the screens say it failed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_job_is_reported() {
     let w = world().await;
@@ -1679,7 +1663,6 @@ async fn a_lost_job_is_reported() {
         s.recent[0].detail.as_deref(),
         Some("the job stopped unexpectedly")
     );
-    // Check-ins go on after it; still one `fail`.
     let after = w.check_in_bodies().await.len();
     while w.check_in_bodies().await.len() < after + 2 {
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1738,7 +1721,6 @@ async fn status_says_the_gpu() {
     })
     .await;
     assert_eq!(s.gpu.as_deref(), Some("NVENC"));
-    // Two more check-ins after the switch, which say the GPU all the same.
     let after = w.check_in_bodies().await.len();
     let started = Instant::now();
     while w.check_in_bodies().await.len() < after + 2 {
@@ -1827,14 +1809,12 @@ async fn stop_ends_the_gpu_search() {
     };
     let h = start();
     tokio::time::sleep(Duration::from_millis(200)).await;
-    // No check-in before the search has ended: the status says so.
     let s = h.status().borrow().clone();
     assert_eq!(s.connection, Connection::Connecting);
     assert_eq!(s.gpu, None);
     assert!(s.looking_for_gpu);
     assert!(s.gpu_skipped.is_empty());
     assert!(w.check_in_bodies().await.is_empty());
-    // A command is still served meanwhile.
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(1), h.clear_cache())
             .await
@@ -1844,7 +1824,6 @@ async fn stop_ends_the_gpu_search() {
     tokio::time::timeout(Duration::from_secs(1), h.stop())
         .await
         .expect("stop ends the search at once");
-    // Dropped, the handle ends it too and frees the data directory.
     drop(start());
     let started = Instant::now();
     loop {
@@ -1920,7 +1899,6 @@ async fn recent_says_which_encoder_made_a_video() {
         .expect("the engine starts")
     };
 
-    // Made on the GPU: its name.
     let h = start(Arc::new(Video {
         encoder: Encoder::Nvenc,
         gpu_failed: false,
@@ -1935,7 +1913,6 @@ async fn recent_says_which_encoder_made_a_video() {
     assert_eq!(shown["gpuGivenUp"], false);
     h.stop().await;
 
-    // An image says none: the field is absent.
     let w2 = world().await;
     w2.check_ins(|n, _| {
         if n == 0 {
@@ -1972,7 +1949,6 @@ async fn recent_says_which_encoder_made_a_video() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gpu_that_fails_its_count_in_a_row_is_not_used_again() {
     let w = world().await;
-    // Set on this device: three failures in a row.
     engine::settings::save(
         w.dir.path(),
         &Settings {
@@ -2021,7 +1997,6 @@ async fn a_gpu_that_fails_its_count_in_a_row_is_not_used_again() {
         s.gpu_given_up
     })
     .await;
-    // What was found is still named, on the screen and in each check-in.
     assert_eq!(s.gpu.as_deref(), Some("NVENC"));
     let shown = serde_json::to_value(&s).unwrap();
     assert_eq!(shown["gpuGivenUp"], true);
@@ -2064,8 +2039,6 @@ async fn status_says_the_limits() {
         },
     )
     .expect("the engine starts");
-    // None at first: the status has no value, and two failures in a row do
-    // not give the GPU up.
     let s = until(&h, Duration::from_secs(5), "two jobs done", |s| {
         s.recent.len() == 2
     })
@@ -2097,7 +2070,6 @@ async fn status_says_the_limits() {
             "quietMinutes": 7, "gpuFailures": 2,
         })
     );
-    // Emptied again: no limit, and the GPU is used again.
     h.set_limits(Limits::default());
     let s = until(&h, Duration::from_secs(5), "no limits", |s| {
         s.limits == Limits::default()
@@ -2106,7 +2078,6 @@ async fn status_says_the_limits() {
     assert!(!s.gpu_given_up);
     h.stop().await;
 
-    // A start reads them from the file.
     engine::settings::save(
         w.dir.path(),
         &Settings {
@@ -2147,7 +2118,6 @@ async fn a_tool_that_vanishes_stops_the_asking() {
     let shown: Value = serde_json::to_value(&s).unwrap();
     assert_eq!(shown["toolsMissing"], false);
 
-    // Gone: no further check-in, and the status says so.
     present.store(false, Ordering::SeqCst);
     let s = until(&h, Duration::from_secs(5), "the tools missing", |s| {
         s.tools_missing
@@ -2163,7 +2133,6 @@ async fn a_tool_that_vanishes_stops_the_asking() {
     assert_eq!(w.check_in_bodies().await.len(), asked, "no check-in");
     assert!(h.status().borrow().tools_missing);
 
-    // Back: the check-ins resume.
     present.store(true, Ordering::SeqCst);
     until(&h, Duration::from_secs(5), "the tools back", |s| {
         !s.tools_missing
@@ -2179,9 +2148,6 @@ async fn a_tool_that_vanishes_stops_the_asking() {
     }
     h.stop().await;
 }
-
-// `stop_if_idle`, with check-ins the test answers itself: each one sent
-// hands the test the sender of its answer, and the engine waits for it.
 
 type Reply = Result<CheckInAnswer, ApiError>;
 
@@ -2202,7 +2168,6 @@ impl CheckInCall for Held {
     }
 }
 
-/// A job that runs until it is cancelled.
 struct UntilCancelled;
 
 impl JobCall for UntilCancelled {
@@ -2325,7 +2290,6 @@ async fn stop_if_idle_with_a_job_arriving_leaves_the_job_running() {
     })
     .await;
     assert_eq!(s.job.unwrap().id, Uuid::from_u128(1));
-    // Asked again with the job in hand: no.
     assert!(!h.stop_if_idle().await);
     h.stop().await;
 }
@@ -2386,7 +2350,6 @@ impl JobCall for DoneAtOnce {
     }
 }
 
-/// `job_json` of a video.
 fn video_json(id: u128, size: u64) -> Value {
     let mut job = job_json(id, size, json!({}));
     job["kind"] = json!("VIDEO");
@@ -2457,7 +2420,6 @@ async fn the_jobs_done_are_counted_and_kept() {
     assert_eq!(serde_json::to_value(&s).unwrap()["stats"], wire);
     assert_eq!(w.kept_stats(), Some(wire));
 
-    // Started again on the same data folder, the engine goes on from them.
     let again = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path(CHECK_IN))
@@ -2666,7 +2628,6 @@ async fn update_required_stops_the_work() {
         calls.try_recv().is_err(),
         "a check-in after update_required"
     );
-    // The screens' commands are still served.
     h.set_paused(true);
     until(&h, Duration::from_secs(10), "paused", |s| s.paused).await;
     assert_eq!(h.clear_cache().await, 0);
@@ -2786,7 +2747,6 @@ async fn a_check_in_asked_again_and_taken_goes_back_to_work() {
     .await;
     tokio::time::sleep(bound).await;
     assert!(calls.try_recv().is_err(), "a check-in by itself");
-    // The server was put right: one check-in, taken, and the work goes on.
     assert_eq!(h.check_in_again().await, CheckedAgain::Working);
     assert!(calls.try_recv().is_ok(), "the check-in asked");
     assert_eq!(h.status().borrow().connection, Connection::Online);
@@ -2799,7 +2759,6 @@ async fn a_check_in_asked_again_and_taken_goes_back_to_work() {
         .unwrap()
         .unwrap();
     assert_eq!((after - next).as_secs(), 2, "check-ins as usual again");
-    // Asked while at work, it sends nothing more.
     let before = calls.len();
     assert_eq!(h.check_in_again().await, CheckedAgain::Working);
     assert_eq!(calls.len(), before);
@@ -2864,7 +2823,6 @@ async fn a_check_in_asked_again_without_the_tools_is_not_sent() {
     let s = h.status().borrow().clone();
     assert!(s.tools_missing);
     assert_eq!(s.connection, Connection::UpdateRequired);
-    // Back: the check-in is sent and taken.
     present.store(true, Ordering::SeqCst);
     assert_eq!(h.check_in_again().await, CheckedAgain::Working);
     assert!(calls.try_recv().is_ok());
@@ -2916,7 +2874,6 @@ async fn a_check_in_asked_again_without_the_scratch_folder_is_not_sent() {
     let s = h.status().borrow().clone();
     assert!(s.scratch_missing);
     assert_eq!(s.connection, Connection::UpdateRequired);
-    // Back: the check-in is sent and taken.
     std::fs::remove_file(root.join("work")).unwrap();
     std::fs::create_dir(root.join("work")).unwrap();
     assert_eq!(h.check_in_again().await, CheckedAgain::Working);

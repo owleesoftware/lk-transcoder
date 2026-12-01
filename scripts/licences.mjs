@@ -52,10 +52,8 @@ import {
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-/** The top-level files of a package that hold its licence or its notices. */
 const LICENCE_FILE = /^(licen[cs]e|copying|notice|copyright|unlicense)([-._].*)?$/i;
 
-/** The Windows target the app is built for. */
 const TARGET = 'x86_64-pc-windows-msvc';
 
 const RULE = '='.repeat(78);
@@ -82,10 +80,8 @@ request from their makers' own releases, as THIRD-PARTY.md in this folder
 describes, and their licence files are unpacked with them.
 `;
 
-/** The app's own files at the top of the folder, from the repository's top. */
 const OWN = ['LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY.md'];
 
-/** The names of the licence and notice files at the top of `dir`, sorted. */
 export function licenceFiles(dir) {
 	if (!existsSync(dir)) return [];
 	return readdirSync(dir)
@@ -93,11 +89,6 @@ export function licenceFiles(dir) {
 		.sort();
 }
 
-/**
- * The crates linked into `rootName`, sorted by name and version: each with
- * `name`, `version`, `license` (or null), `licenseFile` (or null),
- * `repository` (or null) and `dir`, where its sources are.
- */
 export function linkedCrates(metadata, rootName) {
 	const packages = new Map(metadata.packages.map((p) => [p.id, p]));
 	const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
@@ -152,11 +143,6 @@ function repositoryOf(manifest) {
 	return repository ? repository.replace(/^git\+/, '') : null;
 }
 
-/**
- * The npm packages of the page, sorted: the dependencies of `web`'s
- * package.json with their own, and the package folders `bundled` names
- * (relative to `web`).
- */
 export function frontEndPackages(web, bundled) {
 	const found = new Map();
 	const add = (dir, follow) => {
@@ -324,7 +310,7 @@ function notices(crates, packages, std, found, stdFiles) {
 	return parts.join('\n');
 }
 
-/** Writes the folder `out` anew; see the top of this file. */
+/** Writes the folder `out` anew. */
 export function writeLicences({ metadata, rootCrate, web, bundled, thirdParty, app, rustVersion, out }) {
 	for (const file of OWN) {
 		if (!existsSync(join(app, file))) throw new Error(`The app's ${file} is missing.`);

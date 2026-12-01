@@ -3,7 +3,6 @@ import { PLACEHOLDER, assetsProblem, cargoVersion, releaseProblem } from './chec
 
 const key = 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEyMzQK';
 
-/** The three places of the version, all at `version`, the key, and on main. */
 function repo(version: string, pubkey = key, onMain = true) {
 	return {
 		config: { version, plugins: { updater: { pubkey } } },

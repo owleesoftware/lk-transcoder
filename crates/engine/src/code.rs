@@ -4,7 +4,7 @@ use std::fmt;
 
 use url::Url;
 
-/// What the code holds. The token is a secret: `Debug` does not print it.
+/// The token is a secret: `Debug` does not print it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PairingCode {
     pub server: Url,
@@ -100,14 +100,12 @@ mod tests {
         let remote = url("https://api.example.org/");
         let locals = [url("http://localhost:8349/"), url("http://127.0.0.1:8349/")];
         let signed = "?sig=SECRET_SIG";
-        // https always.
         for server in locals.iter().chain([&remote]) {
             assert!(signed_address_allowed(
                 &url(&format!("https://bucket.example.org/o{signed}")),
                 server
             ));
         }
-        // http to the machine itself only when the server is on it too.
         for address in ["http://localhost:8350/o", "http://127.0.0.1:8350/o"] {
             let address = url(&format!("{address}{signed}"));
             for server in &locals {
@@ -118,7 +116,6 @@ mod tests {
             }
             assert!(!signed_address_allowed(&address, &remote), "{address}");
         }
-        // Never http elsewhere, nor another scheme.
         for address in ["http://198.51.100.7/o", "ftp://localhost/o", "file:///o"] {
             for server in locals.iter().chain([&remote]) {
                 assert!(

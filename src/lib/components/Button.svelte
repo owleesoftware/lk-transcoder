@@ -3,7 +3,6 @@
 	import type { HTMLButtonAttributes } from 'svelte/elements';
 	import { text } from '$lib/text';
 
-	// A button with a body: something pressed to make a thing happen.
 	interface Props extends HTMLButtonAttributes {
 		/** A request is running: the button is disabled and shows `busyLabel`. */
 		busy?: boolean;

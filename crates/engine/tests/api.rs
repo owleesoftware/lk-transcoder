@@ -389,7 +389,6 @@ async fn client_maps_refusals() {
 
 #[tokio::test]
 async fn unreachable_cases() {
-    // A closed port.
     let closed = {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
@@ -400,7 +399,6 @@ async fn unreachable_cases() {
     let err = gone.source(Uuid::from_u128(5)).await.unwrap_err();
     assert!(matches!(err, ApiError::Unreachable(_)), "{err:?}");
 
-    // An answer later than the limit.
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_millis(1500)))

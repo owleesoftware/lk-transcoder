@@ -45,7 +45,6 @@ impl Host for PlentyOfSpace {
     fn keep_awake(&self, _on: bool) {}
 }
 
-/// A store that refuses to keep anything.
 struct Refusing;
 
 impl CredentialStore for Refusing {
@@ -248,7 +247,6 @@ impl World {
     }
 }
 
-/// Waits until the app's view passes `test`, and answers it.
 async fn until(app: &App, what: &str, test: impl Fn(&View) -> bool) -> View {
     let mut view = app.view();
     let bound = Duration::from_secs(60);
@@ -303,7 +301,6 @@ async fn connect_saves_the_key_and_starts() {
     assert_eq!(view.status.as_ref().unwrap().account, ACCOUNT);
     app.quit().await;
 
-    // The next launch starts with the key it kept, and no code.
     let again = w.app();
     again.start().await;
     assert_eq!(again.view().borrow().screen, Screen::Work);
@@ -354,14 +351,12 @@ async fn connect_says_when_the_key_or_the_folder_fails() {
     w.pairs().await;
     w.check_ins(|_| answer(None)).await;
 
-    // A key the store does not take: nothing starts.
     let app = w.app_on(Arc::new(Refusing));
     app.start().await;
     assert_eq!(app.connect(&w.code()).await, Err("store".to_owned()));
     assert_eq!(app.view().borrow().screen, Screen::Connect);
     assert_eq!(w.requests_to(CHECK_IN).await, 0);
 
-    // A data directory that is a file: the key stays kept for the next launch.
     let file = w.dir.path().join("in-the-way");
     std::fs::write(&file, b"").unwrap();
     let app = App::new_with(
@@ -498,14 +493,12 @@ async fn a_check_in_asked_again_goes_back_to_work_once_the_server_takes_it() {
             .is_some_and(|s| s.connection == Connection::UpdateRequired)
     })
     .await;
-    // Still refused: the screen stays.
     assert_eq!(app.check_in_again().await, "update_required");
     assert_eq!(
         app.view().borrow().status.as_ref().map(|s| s.connection),
         Some(Connection::UpdateRequired)
     );
     assert_eq!(w.requests_to(CHECK_IN).await, 2);
-    // The server put right: taken, and the work goes on.
     refuse.store(false, Ordering::SeqCst);
     assert_eq!(app.check_in_again().await, "working");
     let view = until(&app, "online", |v| {
@@ -552,7 +545,6 @@ async fn an_update_installed_from_update_required_leaves_the_engine_as_it_is() {
         app.view().borrow().status.as_ref().map(|s| s.connection),
         Some(Connection::UpdateRequired)
     );
-    // The engine is still there for the check-in asked again.
     refuse.store(false, Ordering::SeqCst);
     assert_eq!(app.check_in_again().await, "working");
     app.quit().await;
@@ -564,7 +556,6 @@ async fn a_disconnect_during_a_check_in_asked_again_leaves_nothing_running() {
     let pics = Pictures::new();
     let job = w.long_job(&pics).await;
     w.pairs().await;
-    // The check-in asked again is slow, and hands out a job.
     w.check_ins(move |n| match n {
         0 => ResponseTemplate::new(426)
             .set_body_json(json!({ "error": "update_required", "minimumVersion": "0.2.0" })),
@@ -702,7 +693,6 @@ async fn a_second_connect_is_refused_and_pairs_nothing() {
     answers.sort();
     assert_eq!(answers, vec![Ok(()), Err("connected".to_owned())]);
     assert_eq!(w.requests_to(PAIR).await, 1, "one pairing");
-    // The engine that runs is untouched.
     until(&app, "the name", |v| {
         v.status.as_ref().and_then(|s| s.name.as_deref()) == Some(NAME)
     })
@@ -740,7 +730,6 @@ async fn unauthorized_during_a_job_goes_back_to_connect() {
     let pics = Pictures::new();
     let job = w.long_job(&pics).await;
     w.pairs().await;
-    // The job, then a refused key at the next check-in, five seconds on.
     w.check_ins(move |n| {
         if n == 0 {
             answer(Some(job.clone()))
@@ -829,12 +818,10 @@ async fn the_software_switch_is_kept() {
     assert_eq!(kept, json!({ "forceSoftware": true }));
     app.quit().await;
 
-    // The next start reads it.
     let again = w.app();
     again.start().await;
     assert_eq!(forced(&again.view().borrow()), Some(true));
 
-    // A save that fails says so and changes nothing: the switch goes back.
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert_eq!(again.set_force_software(false), Err("settings".to_owned()));
@@ -952,7 +939,6 @@ async fn the_limits_are_kept_and_apply_from_the_next_job() {
     w.pairs().await;
     let recipe =
         json!({ "maxWidth": 800, "maxHeight": 800, "maxBytes": 1_000_000, "format": "WEBP" });
-    // Job 2 is of the same original as job 1.
     let mut second = job_json(2, size, recipe.clone());
     second["asset"]["objectId"] = json!(Uuid::from_u128(1));
     w.check_ins(move |n| match n {
@@ -969,12 +955,10 @@ async fn the_limits_are_kept_and_apply_from_the_next_job() {
         v.status.as_ref().is_some_and(|s| s.job.is_some())
     })
     .await;
-    // Empty at first.
     assert_eq!(limits_of(&view), Some(Limits::default()));
     let shown: Value = serde_json::from_str(&json(&view)).unwrap();
     assert_eq!(shown["status"]["limits"], json!({}));
 
-    // Set while job 1 is downloading: job 1 keeps what it started with.
     let one = Limits {
         max_megapixels: Some(1),
         ..Limits::default()
@@ -987,7 +971,6 @@ async fn the_limits_are_kept_and_apply_from_the_next_job() {
     let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(kept, json!({ "forceSoftware": false, "maxMegapixels": 1 }));
 
-    // Job 1 is done; job 2, started after the change, is refused.
     let view = until(&app, "job 2 ended", |v| {
         v.status.as_ref().is_some_and(|s| s.recent.len() >= 2)
     })
@@ -1003,7 +986,6 @@ async fn the_limits_are_kept_and_apply_from_the_next_job() {
         Some("the picture is too large (2000 by 1000)")
     );
 
-    // The switch keeps the limits beside it.
     assert_eq!(app.set_force_software(true), Ok(()));
     let kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(kept, json!({ "forceSoftware": true, "maxMegapixels": 1 }));
@@ -1020,12 +1002,10 @@ async fn the_limits_are_kept_and_apply_from_the_next_job() {
     assert_eq!(kept, json!({ "forceSoftware": true, "maxMegapixels": 1 }));
     app.quit().await;
 
-    // The next start reads them.
     let again = w.app();
     again.start().await;
     assert_eq!(limits_of(&again.view().borrow()), Some(one));
 
-    // A save that fails says so and changes nothing.
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert_eq!(
@@ -1036,11 +1016,6 @@ async fn the_limits_are_kept_and_apply_from_the_next_job() {
     assert_eq!(limits_of(&again.view().borrow()), Some(one));
     again.quit().await;
 }
-
-// The tools gate, with a fake toolbox: its pins are two small archives, its
-// download writes empty files where the tools go (or fails as a test says),
-// and its probe answers what a test says for each folder. Finding the files
-// is the engine's own `toolbox::present`.
 
 const FFMPEG_BYTES: u64 = 119_467_219;
 const VIPS_BYTES: u64 = 11_472_086;
@@ -1059,7 +1034,6 @@ fn fake_pins() -> Vec<Pin> {
     vec![pin("ffmpeg", FFMPEG_BYTES), pin("libvips", VIPS_BYTES)]
 }
 
-/// How the fake download ends.
 #[derive(Clone)]
 enum Ends {
     /// The files are written.
@@ -1295,7 +1269,6 @@ async fn a_start_without_the_tools_asks_for_them_and_starts_no_engine() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(w.requests_to(CHECK_IN).await, 0, "no engine, no check-in");
 
-    // Download: its progress, then the tools ready and the engine started.
     let seen = record(&app);
     app.fetch_tools().await.unwrap();
     let view = until(&app, "the engine", |v| v.screen == Screen::Work).await;
@@ -1325,7 +1298,6 @@ async fn a_start_without_the_tools_asks_for_them_and_starts_no_engine() {
     assert!(done.windows(2).all(|p| p[0] <= p[1]), "{done:?}");
     app.quit().await;
 
-    // The next start finds them, and goes straight on.
     let again = w.gated(toolbox.clone());
     again.start().await;
     let view = again.view().borrow().clone();
@@ -1369,7 +1341,6 @@ async fn each_failure_of_the_download_has_its_word() {
             Some(n) => assert_eq!(tools["needs"], n),
             None => assert!(tools.get("needs").is_none(), "{tools}"),
         }
-        // A refusal names the pin whose address refused.
         match word {
             "refused" => assert_eq!(tools["name"], "libvips"),
             _ => assert!(tools.get("name").is_none(), "{tools}"),
@@ -1444,7 +1415,6 @@ async fn folders_of_ones_own_are_kept_and_probed() {
     std::fs::remove_file(&tools.ffprobe).unwrap();
     let text = |p: &Path| Some(p.to_string_lossy().into_owned());
 
-    // A file that is not there.
     assert_eq!(
         app.set_tools_dirs(text(&ffmpeg_dir), text(&vips_dir)).await,
         Ok(())
@@ -1472,7 +1442,6 @@ async fn folders_of_ones_own_are_kept_and_probed() {
     assert_eq!(shown["bytes"], 0, "nothing to download");
     assert_eq!(w.requests_to(CHECK_IN).await, 0);
 
-    // There, but the probe finds no encoder: it is looked at again.
     toolbox.answer(&ffmpeg_dir, Err(Missing::Encoder("libx265".into())));
     std::fs::write(&tools.ffprobe, b"").unwrap();
     let view = until(&app, "the encoder missing", |v| {
@@ -1487,7 +1456,6 @@ async fn folders_of_ones_own_are_kept_and_probed() {
         "probed again"
     );
 
-    // A tool that does not start.
     toolbox.answer(
         &ffmpeg_dir,
         Err(Missing::DoesNotRun {
@@ -1501,7 +1469,6 @@ async fn folders_of_ones_own_are_kept_and_probed() {
     .await;
     assert_eq!(tools_of(&view)["name"], "ffprobe");
 
-    // One that passes: ready, and the engine starts with it.
     toolbox.answer(&ffmpeg_dir, Ok(()));
     let view = until(&app, "the engine", |v| v.screen == Screen::Work).await;
     assert_eq!(state_of(&view), "ready");
@@ -1516,7 +1483,6 @@ async fn folders_of_ones_own_are_kept_and_probed() {
         Some((true, Some(7)))
     );
 
-    // Back to the downloaded copy, which is not there: the engine stops.
     assert_eq!(app.set_tools_dirs(None, Some(String::new())).await, Ok(()));
     let view = app.view().borrow().clone();
     let shown = tools_of(&view);
@@ -1530,7 +1496,6 @@ async fn folders_of_ones_own_are_kept_and_probed() {
             .unwrap();
     assert_eq!(kept, json!({ "forceSoftware": true, "maxMegapixels": 7 }));
 
-    // A folder that is not a whole path is refused, and nothing changes.
     assert_eq!(
         app.set_tools_dirs(Some("tools".into()), None).await,
         Err("folder".to_owned())
@@ -1558,7 +1523,6 @@ async fn tools_that_vanish_bring_the_tools_screen_back() {
     std::fs::remove_file(&tools.vips).unwrap();
     let view = until(&app, "the tools screen", |v| state_of(v) == "missing").await;
     assert_eq!(tools_of(&view)["bytes"], FFMPEG_BYTES + VIPS_BYTES);
-    // The engine is stopped: no more check-ins.
     until(&app, "the engine stopped", |v| v.status.is_none()).await;
     let asked = w.requests_to(CHECK_IN).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1598,7 +1562,6 @@ async fn one_download_at_a_time_and_cancel_reaches_it() {
     let app = w.gated(toolbox.clone());
     app.start().await;
 
-    // A cancel with nothing under way changes nothing.
     let before = app.view().borrow().clone();
     app.cancel_fetch_tools();
     assert_eq!(*app.view().borrow(), before);
@@ -1620,7 +1583,6 @@ async fn one_download_at_a_time_and_cancel_reaches_it() {
     assert_eq!(state_of(&app.view().borrow()), "missing");
     assert_eq!(w.requests_to(CHECK_IN).await, 0);
 
-    // Two that end: one download, one engine started.
     toolbox.ends(Ends::Fetched);
     let seen = record(&app);
     let (one, two) = (spawn(&app), spawn(&app));
@@ -1683,7 +1645,6 @@ async fn a_save_that_fails_after_a_look_was_cancelled_looks_again() {
         serde_json::to_vec(&json!({ "ffmpegDir": own.ffmpeg_dir })).unwrap(),
     )
     .unwrap();
-    // The first look's probe hangs until it is cancelled.
     toolbox.hangs.store(1, Ordering::SeqCst);
     let app = w.gated(toolbox.clone());
     let starting = tokio::spawn({
@@ -1703,7 +1664,6 @@ async fn a_save_that_fails_after_a_look_was_cancelled_looks_again() {
         Err("settings".to_owned())
     );
     starting.await.unwrap();
-    // Not left on "checking": the gate looked again.
     let view = app.view().borrow().clone();
     assert_eq!(state_of(&view), "missing", "{}", json(&view));
     app.quit().await;
@@ -1733,7 +1693,6 @@ async fn the_totals_are_those_of_the_pins_wanted() {
         ffmpeg_dir: Some(mine.path().to_owned()),
         vips_dir: None,
     };
-    // FFmpeg in a folder of one's own; libvips not downloaded yet.
     let tools = toolbox::locate(w.dir.path(), &own);
     for file in [&tools.ffmpeg, &tools.ffprobe] {
         std::fs::write(file, b"").unwrap();
@@ -1772,7 +1731,6 @@ async fn download_again_downloads_and_keeps_the_copies_when_it_fails() {
     assert_eq!(*toolbox.fresh.lock().unwrap(), [false]);
     assert_eq!(tools_of(&app.view().borrow())["downloadFailed"], false);
 
-    // Download again, which fails: the copies here are used again.
     toolbox.ends(Ends::Fails(FetchError::Unreachable("no".into())));
     app.fetch_tools().await.unwrap();
     assert_eq!(*toolbox.fresh.lock().unwrap(), [false, true], "afresh");
@@ -1784,7 +1742,6 @@ async fn download_again_downloads_and_keeps_the_copies_when_it_fails() {
     assert_eq!(tools["state"], "ready");
     assert_eq!(tools["downloadFailed"], true);
 
-    // One that succeeds says nothing more.
     toolbox.ends(Ends::Fetched);
     app.fetch_tools().await.unwrap();
     let view = until(&app, "the engine once more", |v| {
@@ -1794,7 +1751,6 @@ async fn download_again_downloads_and_keeps_the_copies_when_it_fails() {
     assert_eq!(tools_of(&view)["downloadFailed"], false);
     app.quit().await;
 
-    // A downloaded tool that does not start: Download fetches afresh.
     let home = w.dir.path().join("tools").join(toolbox::lock_id());
     toolbox.answer(
         &home,
@@ -1864,7 +1820,6 @@ async fn a_job_arriving_while_the_tools_are_changed_is_left_alone() {
                 account: ACCOUNT.into(),
             })
             .unwrap();
-        // The first check-in is held open by the server, and brings the job.
         w.check_ins(move |n| {
             let reply = answer((n == 0).then(|| job.clone()));
             if n == 0 {
@@ -1899,7 +1854,6 @@ async fn a_job_arriving_while_the_tools_are_changed_is_left_alone() {
             !w.dir.path().join("settings.json").exists(),
             "{action}: nothing saved"
         );
-        // Nothing was cancelled: the job goes on.
         until(&app, "the encode", encoding).await;
         assert!(app.busy(), "{action}: the job goes on");
         assert_eq!(app.view().borrow().screen, Screen::Work);
@@ -1953,7 +1907,6 @@ async fn a_key_refused_while_the_tools_are_changed_goes_back_to_connect() {
                 account: ACCOUNT.into(),
             })
             .unwrap();
-        // The first check-in is held open by the server, and refuses the key.
         w.check_ins(|_| {
             ResponseTemplate::new(401)
                 .set_body_json(json!({ "error": "unauthorized" }))
@@ -1996,7 +1949,6 @@ async fn a_key_refused_while_the_tools_are_changed_goes_back_to_connect() {
         assert!(view.status.is_none(), "{action}");
         assert_eq!(state_of(&view), "ready", "{action}: the tools pass");
         assert!(w.stored().is_none(), "{action}: the key is forgotten");
-        // The refused key is never sent again.
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(w.requests_to(CHECK_IN).await, 1, "{action}");
         tokio::time::timeout(Duration::from_secs(20), app.quit())
@@ -2141,7 +2093,6 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// The scratch folder kept in `settings.json`.
 fn kept_scratch(w: &World) -> Option<PathBuf> {
     engine::settings::load(w.dir.path()).scratch_dir
 }
@@ -2165,7 +2116,6 @@ async fn a_scratch_folder_of_ones_own_holds_the_work() {
             account: ACCOUNT.into(),
         })
         .unwrap();
-    // Job 1 is offered once, when the test says.
     let offer = Arc::new(AtomicBool::new(false));
     w.check_ins({
         let offer = offer.clone();
@@ -2185,8 +2135,6 @@ async fn a_scratch_folder_of_ones_own_holds_the_work() {
     let view = online(&app, "the engine in the data folder").await;
     assert_eq!(scratch_of(&view), own_scratch(&w));
     let data = w.dir.path();
-    // What the data folder holds: an original of the cache, a file left in
-    // `work/`, and the app's own files, which stay.
     let old = data.join("originals").join(Uuid::from_u128(50).to_string());
     std::fs::write(&old, b"an original").unwrap();
     std::fs::write(data.join("work").join("left-over"), b"half").unwrap();
@@ -2205,7 +2153,6 @@ async fn a_scratch_folder_of_ones_own_holds_the_work() {
     let root = chosen.path().join(SCRATCH);
     assert_eq!(names(chosen.path()), [SCRATCH]);
     assert_eq!(names(&root), ["lock", "originals", "work"]);
-    // The old originals and work are gone; the data folder's own files stay.
     assert!(!data.join("originals").exists());
     assert!(!data.join("work").exists());
     assert_eq!(names(data), ["lock", "settings.json", "tools"]);
@@ -2215,7 +2162,6 @@ async fn a_scratch_folder_of_ones_own_holds_the_work() {
     );
     assert!(view.status.as_ref().unwrap().force_software);
 
-    // A job: its original is kept in the scratch folder.
     offer.store(true, Ordering::SeqCst);
     until(&app, "the job done", |v| {
         v.status
@@ -2229,7 +2175,6 @@ async fn a_scratch_folder_of_ones_own_holds_the_work() {
     assert!(!data.join("work").exists());
     app.quit().await;
 
-    // The next start works there again.
     let again = w.app();
     again.start().await;
     let view = online(&again, "the engine in the scratch folder again").await;
@@ -2246,7 +2191,6 @@ async fn back_to_the_apps_own_folder_removes_only_what_the_app_made() {
     let app = w.app();
     app.start().await;
     online(&app, "the engine").await;
-    // The chosen folder holds a `work` folder and a file of the person's own.
     let chosen = tempfile::tempdir().unwrap();
     let theirs = chosen.path().join("work");
     std::fs::create_dir(&theirs).unwrap();
@@ -2271,12 +2215,10 @@ async fn back_to_the_apps_own_folder_removes_only_what_the_app_made() {
         assert_eq!(scratch_of(&view), own_scratch(&w));
         assert_eq!(kept_scratch(&w), None);
         if own_file {
-            // Kept, with the person's file alone in it.
             assert_eq!(names(&root), ["mine.txt"]);
         } else {
             assert!(!root.exists(), "{:?}", names(&root));
         }
-        // Nothing else of the chosen folder is touched.
         let mut expected = vec!["notes.txt", "work"];
         if own_file {
             expected.push(SCRATCH);
@@ -2289,7 +2231,6 @@ async fn back_to_the_apps_own_folder_removes_only_what_the_app_made() {
             std::fs::read(chosen.path().join("notes.txt")).unwrap(),
             b"notes"
         );
-        // The engine works in the data folder again.
         assert!(w.dir.path().join("originals").is_dir());
         assert!(w.dir.path().join("work").is_dir());
     }
@@ -2341,7 +2282,6 @@ async fn a_scratch_folder_that_cannot_be_used_is_refused() {
     app.set_force_software(true).unwrap();
     let kept = std::fs::read(w.dir.path().join("settings.json")).unwrap();
 
-    // Not a whole path.
     assert_eq!(
         app.set_scratch_dir(Some("scratch".into())).await,
         Err("folder".to_owned())
@@ -2354,7 +2294,6 @@ async fn a_scratch_folder_that_cannot_be_used_is_refused() {
         app.set_scratch_dir(text(&file.join("scratch"))).await,
         Err("unusable".to_owned())
     );
-    // Nothing saved, and the engine works on in the data folder.
     assert_eq!(
         std::fs::read(w.dir.path().join("settings.json")).unwrap(),
         kept
@@ -2385,7 +2324,6 @@ async fn a_kept_scratch_folder_that_cannot_be_used_holds_the_engine() {
     let app = w.app();
     app.start().await;
     let view = app.view().borrow().clone();
-    // No engine, the key kept, the folder said unusable: never Connect.
     assert_eq!(view.screen, Screen::Work, "{}", json(&view));
     assert!(view.status.is_none());
     assert_eq!(view.notice, None);
@@ -2399,11 +2337,9 @@ async fn a_kept_scratch_folder_that_cannot_be_used_holds_the_engine() {
     assert_eq!(w.requests_to(CHECK_IN).await, 0);
     assert!(!w.dir.path().join("originals").exists(), "no fallback");
 
-    // Tried again while it still cannot be used.
     assert_eq!(app.retry_scratch().await, Err("unusable".to_owned()));
     assert_eq!(scratch_of(&app.view().borrow())["unusable"], true);
 
-    // The drive is back: tried again, the engine starts there.
     std::fs::remove_file(&file).unwrap();
     assert_eq!(app.retry_scratch().await, Ok(()));
     let view = online(&app, "the engine in the scratch folder").await;
@@ -2414,7 +2350,6 @@ async fn a_kept_scratch_folder_that_cannot_be_used_holds_the_engine() {
     assert!(gone.join(SCRATCH).join("originals").is_dir());
     app.quit().await;
 
-    // Gone again at the next start: the app's own folder from there.
     std::fs::remove_dir_all(&file).unwrap();
     std::fs::write(&file, b"in the way").unwrap();
     let again = w.app();
@@ -2453,7 +2388,6 @@ async fn stopping_for_an_update_ends_the_job_and_the_engine() {
 
     assert!(app.stop_for_update().await, "an engine was running");
     assert!(!app.busy());
-    // The job's work folder is gone with its tool, and nothing was reported.
     assert_eq!(names(&w.dir.path().join("work")), Vec::<String>::new());
     let asked = w.requests_to(CHECK_IN).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -2461,12 +2395,10 @@ async fn stopping_for_an_update_ends_the_job_and_the_engine() {
     assert_eq!(w.requests_to("/fail").await, 0);
     assert_eq!(w.requests_to("/done").await, 0);
 
-    // The install failed: the engine starts again.
     app.go_on_after_update().await;
     online(&app, "the engine again").await;
     app.quit().await;
 
-    // No engine ran (Update required): nothing to stop, nothing started after.
     let required = w.app();
     assert!(!required.stop_for_update().await);
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2523,7 +2455,6 @@ async fn a_scratch_folder_the_engine_refuses_changes_nothing() {
     let refused = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(refused.path().join(SCRATCH)).unwrap();
     std::fs::write(refused.path().join(SCRATCH).join("work"), b"in the way").unwrap();
-    // Another copy of the app holds this one.
     let held = tempfile::tempdir().unwrap();
     let other_data = tempfile::tempdir().unwrap();
     let other = engine::engine::Engine::start_with(
@@ -2554,7 +2485,6 @@ async fn a_scratch_folder_the_engine_refuses_changes_nothing() {
             Err("unusable".to_owned()),
             "{chosen:?}"
         );
-        // Nothing deleted, nothing changed: the engine works in the data folder.
         assert_eq!(std::fs::read(&old).unwrap(), b"an original");
         assert_eq!(kept_scratch(&w), None);
         let view = online(&app, "the engine in the data folder").await;
@@ -2615,7 +2545,6 @@ async fn a_scratch_folder_that_goes_away_brings_the_scratch_screen() {
     assert!(view.status.is_none());
     assert!(w.stored().is_some(), "the key is kept");
 
-    // Back: tried again, the engine starts there.
     std::fs::remove_file(&work).unwrap();
     assert_eq!(app.retry_scratch().await, Ok(()));
     online(&app, "the engine back").await;
@@ -2651,7 +2580,6 @@ async fn unusable_is_said_only_while_the_scratch_folder_is_what_fails() {
     assert_eq!(state_of(&view), "missing");
     assert_eq!(scratch_of(&view)["unusable"], false);
 
-    // Connect for another reason: not unusable either.
     toolbox.answer(ffmpeg.parent().unwrap(), Ok(()));
     assert_eq!(app.retry_scratch().await, Err("unusable".to_owned()));
     app.disconnect().await;

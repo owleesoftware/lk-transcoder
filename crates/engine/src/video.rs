@@ -27,7 +27,6 @@ const MAX_SIDE: u64 = 65535;
 /// The most characters of the file's own text a refusal's detail quotes.
 const QUOTED_CHARS: usize = 40;
 
-/// A transfer of high dynamic range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hdr {
     /// SMPTE ST 2084, as HDR10 and Dolby Vision write it.
@@ -472,7 +471,6 @@ const GPU_ENCODERS: [Encoder; 3] = [Encoder::Nvenc, Encoder::Qsv, Encoder::Amf];
 /// and holds no job.
 pub const TRIAL_LIMIT: Duration = Duration::from_secs(20);
 
-/// The rate factor of a trial.
 const TRIAL_FACTOR: u8 = 30;
 
 /// The arguments that pick the encoder and its quality, and the pixel format
@@ -883,7 +881,6 @@ fn tolerance(source: f64) -> f64 {
     (source / 10.0).clamp(0.1, 1.0)
 }
 
-/// What `check_result` asks ffprobe of the result.
 const RESULT_ENTRIES: &str = "format=format_name,duration\
     :format_tags=major_brand\
     :stream=codec_type,codec_name,width,height,duration,pix_fmt,color_transfer\
@@ -1243,8 +1240,6 @@ mod tests {
 
     #[test]
     fn the_duration_may_differ_by_a_tenth_up_to_a_second() {
-        // One second, or a tenth of the source when that is less, never under
-        // a tenth of a second.
         assert_eq!(tolerance(60.0), 1.0);
         assert_eq!(tolerance(10.0), 1.0);
         assert_eq!(tolerance(2.0), 0.2);
@@ -1475,7 +1470,6 @@ mod tests {
                 hevc.contains("-c:v libx265 -preset medium -crf 31 -tag:v hvc1 -pix_fmt yuv420p "),
                 "{hevc}"
             );
-            // A Dolby Vision source: x265 is told to write none of it.
             let dolby = VideoFacts {
                 dolby_vision: Some(8),
                 ..hdr.clone()

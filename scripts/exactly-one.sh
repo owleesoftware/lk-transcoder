@@ -2,7 +2,7 @@
 # Runs the `cargo test ... --exact <name>` given as its arguments, and fails
 # unless its output says that exactly one test ran and passed: a name that
 # matches nothing (renamed, moved, a typo) still passes `cargo test`, with
-# no test run. The workflows' steps of one named test run it.
+# no test run.
 #
 #   scripts/exactly-one.sh cargo test -p <package> --test <file> -- --exact <name>
 set -euo pipefail

@@ -21,7 +21,6 @@ pub struct Cache {
     dir: PathBuf,
 }
 
-/// What a name in the directory is.
 enum Entry {
     Kept(Uuid),
     Part(Uuid),
@@ -58,7 +57,6 @@ impl Cache {
         Ok(Cache { dir })
     }
 
-    /// The directory of the cache, where the free space is asked.
     pub fn dir(&self) -> &Path {
         &self.dir
     }

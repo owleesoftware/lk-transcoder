@@ -14,8 +14,7 @@ use totp_rs::{Algorithm, Secret, TOTP};
 /// The seeded tenant every user of the stand-in server belongs to.
 const TENANT: &str = "00000000-0000-0000-0000-000000000000";
 
-/// What `scripts/e2e.sh` tells the test: the API's address, the server's log
-/// and the stand-in bucket.
+/// What `scripts/e2e.sh` tells the test.
 pub struct Setup {
     pub api: String,
     pub log: PathBuf,

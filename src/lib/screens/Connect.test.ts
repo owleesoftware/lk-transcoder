@@ -52,7 +52,6 @@ describe('connect_screen_lightkeeper', () => {
 		expect(button).toContain('type="button"');
 		expect(body.indexOf('get a code in lightkeeper')).toBeGreaterThan(body.indexOf('type="submit"'));
 		expect(body).toContain('paste the code shown under queue in lightkeeper.');
-		// The live region is there before it has anything to say.
 		expect(region, 'the region is rendered').not.toBeNull();
 		expect(region![0]).toContain('role="alert"');
 		expect(region![1].replace(/<!--.*?-->/g, '').trim()).toBe('');
@@ -71,7 +70,6 @@ describe('connect_screen_lightkeeper', () => {
 		expect(calls).toEqual([1]);
 		expect(app.lightkeeperMessage).toBe(SENTENCE);
 		expect(lightkeeper(app).region![1]).toContain(SENTENCE);
-		// A later try that opens it takes the sentence away.
 		opens = true;
 		await app.openLightkeeper();
 		expect(app.lightkeeperMessage).toBe('');

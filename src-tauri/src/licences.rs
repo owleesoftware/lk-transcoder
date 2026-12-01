@@ -1,14 +1,11 @@
 //! "Show licences": the installed `licences` folder opened in the system's
 //! file manager. The folder is the one the installer put beside the app, in
 //! the resource directory, which the app finds itself: the page names no
-//! path, so the command can open nothing else. The `Opener` here opens
-//! Lightkeeper's address too (`lightkeeper`).
+//! path, so the command can open nothing else.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// What opens a folder or an address for the person: the system's file
-/// manager and its handler of `https`, or a fake.
 pub trait Opener {
     fn open_folder(&self, dir: &Path) -> std::io::Result<()>;
     fn open_address(&self, address: &str) -> std::io::Result<()>;
@@ -57,7 +54,6 @@ impl Opener for SystemOpener {
     }
 }
 
-/// `open` on a Mac and `xdg-open` elsewhere, for development.
 #[cfg(not(windows))]
 fn open_address(address: &str) -> std::io::Result<()> {
     let program = if cfg!(target_os = "macos") {
@@ -166,7 +162,6 @@ mod tests {
 
     use super::{Opener, licences_dir, show_licences};
 
-    /// Records the folders it is asked to open, and answers `fails`.
     #[derive(Default)]
     struct Fake {
         opened: Mutex<Vec<PathBuf>>,

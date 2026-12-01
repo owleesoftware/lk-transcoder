@@ -414,7 +414,6 @@ async fn an_expired_part_address_is_asked_again() {
 
 #[tokio::test]
 async fn upload_gives_up_after_three_tries() {
-    // A bucket that fails: three tries, then `Upload` with no address in it, and no `done`.
     let w = world().await;
     w.single_plan().await;
     Mock::given(method("PUT"))
@@ -441,7 +440,6 @@ async fn upload_gives_up_after_three_tries() {
     );
     assert!(w.requests("PUT", "/").await.is_empty());
 
-    // `done` refused: the bytes are not there.
     let w = world().await;
     w.single_plan().await;
     Mock::given(method("PUT"))
@@ -520,7 +518,6 @@ async fn other_refusals_of_output_are_not_the_servers_failure() {
 
 #[tokio::test]
 async fn the_server_away_is_waited_for() {
-    // `output`, `parts` and `done` each fail twice with no answer (a 503, a 429), then answer.
     let w = world().await;
     for action in ["output", "parts", "done"] {
         for status in [503, 429] {

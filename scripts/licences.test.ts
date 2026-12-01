@@ -18,7 +18,6 @@ afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-/** Writes `files` (path to contents) under the fake tree. */
 function tree(files: Record<string, string>) {
 	for (const [path, contents] of Object.entries(files)) {
 		mkdirSync(join(root, path, '..'), { recursive: true });
@@ -30,7 +29,6 @@ const sha256 = (text: string | Buffer) => createHash('sha256').update(text).dige
 
 const registry = 'registry+https://github.com/rust-lang/crates.io-index';
 
-/** A package of `cargo metadata`, its sources under `crates/<name>`. */
 function crate(
 	name: string,
 	license: string | null,
@@ -54,8 +52,6 @@ const dep = (name: string, kinds: (string | null)[]) => ({
 	dep_kinds: kinds.map((kind) => ({ kind, target: null }))
 });
 
-/** The app, which links `linked` (and `deep` and `bare` through it), but only
- * tests with `dev`, builds with `build` and expands macros with `macros`. */
 function metadata(deepLicence: string | null = 'MIT') {
 	return {
 		packages: [
@@ -90,12 +86,10 @@ function metadata(deepLicence: string | null = 'MIT') {
 	};
 }
 
-/** A text of `third-party/`, as its JSON names it. */
 function text(file: string, contents: string) {
 	return { file, from: `https://example.org/${file}`, sha256: sha256(contents) };
 }
 
-/** A `third-party/` folder: the app's extra texts. */
 function thirdParty(extra: Partial<Record<string, unknown>> = {}) {
 	const texts: Record<string, string> = {
 		'third-party/app/texts/bare-1.0.0/LICENSE': 'the BSD text of bare',
@@ -136,7 +130,6 @@ function thirdParty(extra: Partial<Record<string, unknown>> = {}) {
 	});
 }
 
-/** The crates' and packages' own files, and the app's. */
 function packages() {
 	tree({
 		'crates/linked/Cargo.toml': '',
@@ -193,7 +186,6 @@ function packages() {
 	});
 }
 
-/** Writes the folder from the fake tree into `out`. */
 function write(overrides: Record<string, unknown> = {}) {
 	const out = join(root, 'out');
 	writeLicences({
@@ -211,7 +203,6 @@ function write(overrides: Record<string, unknown> = {}) {
 	return out;
 }
 
-/** Every file under `dir`, as paths relative to it with `/`. */
 function files(dir: string, at = ''): string[] {
 	return readdirSync(join(dir, at))
 		.flatMap((name) => {
@@ -268,8 +259,6 @@ describe('licences', () => {
 		expect(readFileSync(join(out, 'typefaces', 'nunito.txt'), 'utf8')).toBe('the OFL text of Nunito');
 
 		const notices = readFileSync(join(out, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
-		// The header says where the typefaces' licences are, and that the app
-		// downloads FFmpeg and libvips rather than carrying them.
 		const header = notices.slice(0, notices.indexOf('Rust crates ('));
 		expect(header).toContain('typefaces');
 		expect(header.replace(/\s+/g, ' ')).toContain('The installer does not carry FFmpeg or libvips');
@@ -301,7 +290,6 @@ describe('licences', () => {
 		}
 		// Nothing of the machine that built it.
 		expect(notices).not.toContain(root);
-		// Written again, the folder is the same: nothing stale is left.
 		writeFileSync(join(out, 'stale.txt'), 'old');
 		write();
 		expect(existsSync(join(out, 'stale.txt'))).toBe(false);
@@ -363,7 +351,6 @@ describe('licences', () => {
 		expect(() => write()).toThrow('linked 0.9.0');
 		rmSync(join(root, 'third-party'), { recursive: true });
 		thirdParty();
-		// The Rust library of another toolchain than rust-toolchain.toml's.
 		expect(() => write({ rustVersion: '1.101.0' })).toThrow('1.101.0');
 	});
 });
@@ -401,7 +388,6 @@ describe('third_party_lists', () => {
 });
 
 describe('third_party_texts', () => {
-	/** Every `texts` entry of the JSON files of third-party/, with the folder it is in. */
 	function entries() {
 		const found: { dir: string; file: string; sha256: string }[] = [];
 		const add = (dir: string, list: { texts?: { file: string; sha256: string }[] }[]) => {

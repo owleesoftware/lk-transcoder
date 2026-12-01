@@ -17,7 +17,6 @@ use crate::error::JobError;
 /// What `run` keeps of each output, at most.
 const KEPT_BYTES: usize = 1 << 20;
 
-/// Where the four programs are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tools {
     pub vips: PathBuf,
@@ -321,7 +320,6 @@ async fn keep(mut stream: impl AsyncRead + Unpin, which: Keep) -> Vec<u8> {
 /// The most characters of a tool's line that a detail keeps.
 const LINE_CHARS: usize = 200;
 
-/// A line cut to 200 characters.
 pub(crate) fn cut_line(line: &str) -> String {
     line.chars().take(LINE_CHARS).collect()
 }

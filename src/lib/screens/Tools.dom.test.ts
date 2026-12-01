@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-// The Tools screen in a document: the folder fields opened and used by
-// keyboard, and the live region in the page before its sentence comes.
 
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -110,7 +108,6 @@ describe('tools_screen_in_a_document', () => {
 		const section = document.querySelector('section')!;
 		const group = document.getElementById('tools-live')!;
 		expect(group.parentElement).toBe(section);
-		// Both regions are in the group, in the page and empty.
 		for (const id of ['tools-message', 'tools-held']) {
 			const region = document.getElementById(id)!;
 			expect(region.parentElement, id).toBe(group);

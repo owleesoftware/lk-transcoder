@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-// The fields of Limits in a document, typed into one character at a time as a
-// person types, then left (blur) or confirmed with Enter.
 
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, test } from 'vitest';

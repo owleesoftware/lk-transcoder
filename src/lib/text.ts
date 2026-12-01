@@ -1,5 +1,4 @@
-// Every word and sentence the screens show. A screen names a key here and
-// never writes its own text.
+// A screen names a key here and never writes its own text.
 
 export const text = {
 	busy: 'working…',
@@ -83,7 +82,6 @@ export const text = {
 		cancelled: 'cancelled',
 		failed: (sentence: string) => `failed: ${sentence}`,
 		processed: 'processed',
-		/** The name on the card of each kind, over its count. */
 		kinds: { images: 'images', videos: 'videos' },
 		originals: 'originals',
 		variants: 'variants'
@@ -116,7 +114,6 @@ export const text = {
 		noLimit: 'no limit',
 		badLimit: 'enter a whole number, or leave it empty.',
 		scratch: 'scratch disk',
-		/** Under the folder in use, when it is the data folder. */
 		ownFolder: "the app's own folder",
 		changeFolder: 'change folder…',
 		useOwnFolder: "use the app's own folder",
@@ -189,7 +186,6 @@ export function connectMessage(word: string): string {
 	return connectSentences[word] ?? connectSentences.unreachable;
 }
 
-/** Whether the back end answered one of the app's words. */
 export function isConnectWord(word: unknown): word is string {
 	return typeof word === 'string' && Object.hasOwn(connectSentences, word);
 }

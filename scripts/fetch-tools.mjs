@@ -107,7 +107,6 @@ function readLock(file) {
 	return { lock, hash: createHash('sha256').update(text).digest('hex') };
 }
 
-/** Whether a stamp of this lock is beside the files, and every file it names is there. */
 function inPlace(out, hash) {
 	try {
 		const stamp = JSON.parse(readFileSync(join(out, STAMP), 'utf8'));
@@ -117,7 +116,6 @@ function inPlace(out, hash) {
 	}
 }
 
-/** Downloads `url` to `file`, answering the SHA-256 and the size of what was written. */
 async function download(url, file) {
 	const response = await fetch(url, {
 		redirect: 'follow',
@@ -137,7 +135,6 @@ async function download(url, file) {
 	return { sha256: hash.digest('hex'), size };
 }
 
-/** The entries of a zip archive: name, method, sizes, CRC and where its data is. */
 function entries(zip, name) {
 	const refuse = (why) => {
 		throw new Refusal(`The archive ${name} cannot be read: ${why}.`);
@@ -202,7 +199,6 @@ function put(dir, to, data) {
 	writeFileSync(target, data);
 }
 
-/** Unpacks the files the lock names from one archive into `dir`; answers the paths written and their bytes. */
 function unpack(file, archive, dir) {
 	const zip = readFileSync(file);
 	const list = entries(zip, archive.name);

@@ -1,5 +1,5 @@
 <script lang="ts">
-	// A message that is not an error: something done, or a warning. The
+	// The
 	// region is always in the page and only its text changes, so a screen
 	// reader announces a message when it appears.
 	let { kind, message }: { kind: 'ok' | 'warn'; message: string } = $props();

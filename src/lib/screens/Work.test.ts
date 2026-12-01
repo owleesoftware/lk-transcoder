@@ -68,9 +68,7 @@ describe('work_screen_last_results', () => {
 });
 
 describe('work_screen_enabled', () => {
-	/** The switch's button. */
 	const theSwitch = (body: string) => /<button[^>]*role="switch"[^>]*>/.exec(body)![0];
-	/** The text of the hint the switch is described by. */
 	function hint(body: string): string {
 		const id = /aria-describedby="([^"]*)"/.exec(theSwitch(body))![1];
 		return new RegExp(`<p[^>]*id="${id}"[^>]*>([^<]*)</p>`).exec(body)![1].trim();
@@ -93,7 +91,6 @@ describe('work_screen_enabled', () => {
 });
 
 describe('work_screen_connection', () => {
-	/** The paragraph that says how the connection stands. */
 	const said = (body: string) => /<p[^>]*role="status"[^>]*>([\s\S]*?)<\/p>/.exec(body)![1];
 
 	test.each(['online', 'connecting', 'unreachable'] as const)('%s is said with a light of its own before the words', (connection) => {
@@ -116,7 +113,6 @@ describe('work_screen_connection', () => {
 describe('work_screen_updates', () => {
 	const JOB = { id: 'j', file: 'a.jpg', recipe: 'web', stage: 'encoding' as const, percent: 40 };
 
-	/** The Work screen of an app set up by `set`. */
 	function shown(set: (app: AppState) => void, s: Status = status): string {
 		const app = new AppState({} as Backend);
 		app.view = { screen: 'work', status: s, version: '0.1.5', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
@@ -188,7 +184,6 @@ describe('work_screen_updates', () => {
 	});
 });
 
-/** What a card's list says for `term`. */
 function said(body: string, term: string): string | undefined {
 	return new RegExp(`<dt[^>]*>${term}</dt>\\s*<dd[^>]*>([^<]*)</dd>`).exec(body)?.[1].trim();
 }
@@ -196,14 +191,12 @@ function said(body: string, term: string): string | undefined {
 /** The attribute `disabled`, not a class that names it. */
 const DISABLED = /\sdisabled(=""|\s|>|\/)/;
 
-/** The app showing a view of work with this status. */
 function appWith(backend: Backend, shown: Status): AppState {
 	const app = new AppState(backend);
 	app.view = { screen: 'work', status: shown, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
 	return app;
 }
 
-/** Work as `app` shows it. */
 function pageOf(app: AppState): string {
 	const { body } = render(Work, { props: { app, status: app.status! } });
 	return body.replace(/<!--.*?-->/g, '');
@@ -217,7 +210,6 @@ describe('work_screen_scratch', () => {
 	/** The data folder, which is the scratch folder until another is chosen. */
 	const OWN = 'C:\\Users\\ana\\AppData\\Local\\software.owlee.lightkeeper.transcoder';
 
-	/** The app showing work with `shown`, the scratch folder `dir`, and a back end answering `word`. */
 	function withScratch(shown: Status, dir: string | null, word: string | null = null) {
 		const calls: (string | null)[] = [];
 		const backend = {
@@ -233,7 +225,6 @@ describe('work_screen_scratch', () => {
 		return { app, calls };
 	}
 
-	/** The part "scratch disk" of Work as `app` shows it. */
 	function part(app: AppState): string {
 		const found = /<section[^>]*aria-labelledby="scratch-heading"[^>]*>([\s\S]*?)<\/section>/.exec(pageOf(app));
 		expect(found, 'the part "scratch disk"').not.toBeNull();
@@ -250,7 +241,6 @@ describe('work_screen_scratch', () => {
 		return found![0];
 	}
 
-	/** The folder the card shows as the one in use. */
 	function folder(body: string): string | undefined {
 		return /<p[^>]*id="scratch-root"[^>]*>([^<]*)<\/p>/.exec(body)?.[1].trim();
 	}
@@ -259,7 +249,6 @@ describe('work_screen_scratch', () => {
 		const body = part(withScratch({ ...status, cacheBytes: 1_500_000_000, scratchFreeBytes: 2_340_000_000_000 }, 'D:\\scratch').app);
 		expect(body).toMatch(/<h2[^>]*id="scratch-heading"[^>]*>scratch disk<\/h2>/);
 		expect(folder(body)).toBe('D:\\scratch\\lightkeeper-transcoder');
-		// A folder of one's own is not named as the app's.
 		expect(body).not.toMatch(/<p[^>]*>\s*the app's own folder\s*<\/p>/);
 		expect(said(body, 'used by this app')).toBe('1.5 GB');
 		expect(said(body, 'free on this disk')).toBe('2.3 TB');
@@ -270,7 +259,6 @@ describe('work_screen_scratch', () => {
 		expect(body).not.toContain('7 days');
 		expect(body).not.toContain('leave empty');
 		expect(body).not.toContain('a change removes');
-		// The lines of its errors and of a job in hand are in the page, empty.
 		expect(body).toMatch(/<p id="scratch-message"[^>]*role="alert"[^>]*>\s*<\/p>/);
 		expect(body).toMatch(/<p id="scratch-held"[^>]*role="status"[^>]*>\s*<\/p>/);
 	});
@@ -346,7 +334,6 @@ describe('work_screen_scratch', () => {
 });
 
 describe('work_screen_processed', () => {
-	/** The cards of the part "processed": the name of each, its count and its two sizes. */
 	function cards(body: string) {
 		const part = /<section[^>]*aria-labelledby="processed-heading"[^>]*>([\s\S]*?)<\/section>/.exec(body);
 		expect(part, 'the part "processed"').not.toBeNull();

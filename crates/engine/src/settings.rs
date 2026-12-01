@@ -103,7 +103,6 @@ pub struct JobLimits {
 }
 
 impl JobLimits {
-    /// No limit at all.
     pub const NONE: JobLimits = JobLimits {
         max_pixels: None,
         image_tool: None,

@@ -1,5 +1,4 @@
-//! The GPU: its arguments, the search for one, the fallback to software, and
-//! the app's own settings file. No machine these tests run on has a GPU
+//! No machine these tests run on has a GPU
 //! encoder that works (the Mac's FFmpeg has none of the three, the Windows
 //! runner's has them and no hardware): the GPU's own arguments are checked
 //! as lists only, and only a PC with such a GPU proves them.
@@ -150,7 +149,6 @@ async fn find_gpu_on_a_machine_without_one() {
     let started = Instant::now();
     let found = search(tools.clone(), CancellationToken::new()).await;
     assert_eq!(found.encoder, None);
-    // Each kind tried says why it is not used, in the tool's own words.
     let names: Vec<&str> = found.skipped.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["NVENC", "Quick Sync", "AMF"], "{found:?}");
     assert!(
@@ -161,7 +159,6 @@ async fn find_gpu_on_a_machine_without_one() {
     assert!(took < TRIAL_LIMIT * 3, "the search took {took:?}");
     println!("find_gpu took {took:?}: {:?}", found.skipped);
 
-    // A program that refuses the trial's arguments works no better.
     let refusing = Tools {
         ffmpeg: tools.ffprobe.clone(),
         ..tools.clone()
@@ -170,7 +167,6 @@ async fn find_gpu_on_a_machine_without_one() {
     assert_eq!(found.encoder, None);
     assert_eq!(found.skipped.len(), 3, "{found:?}");
 
-    // A cancel ends it at once, before a trial and during one.
     let cancel = CancellationToken::new();
     cancel.cancel();
     let started = Instant::now();
@@ -218,7 +214,6 @@ fn answer<'a>(word: &'a str, stderr: &'a str, code: i32) -> Answer<'a> {
     }
 }
 
-/// The search with a stand-in FFmpeg that answers each trial by its encoder.
 async fn search_with(answers: &[Answer<'_>], limit: Duration) -> (GpuFound, tempfile::TempDir) {
     let data = tempfile::tempdir().expect("a data folder");
     let ffmpeg = data
@@ -274,7 +269,6 @@ async fn find_gpu_says_why_each_kind_before_the_one_taken_is_not_used() {
     assert_eq!(found.encoder, Some(Encoder::Nvenc));
     assert_eq!(found.skipped, []);
 
-    // All fail: none found, three reasons.
     let (found, _data) = search_with(
         &[
             answer("h264_nvenc", NVENC_OLD_DRIVER, 1),
@@ -362,7 +356,6 @@ async fn a_reason_is_cut_and_never_names_the_data_folder() {
     );
 }
 
-/// What a run of `make_video` gave, with every progress value it reported.
 struct Outcome {
     result: Result<Made, JobError>,
     progress: Vec<f32>,
@@ -431,7 +424,6 @@ fn runs(progress: &[f32]) -> Vec<&[f32]> {
         .collect()
 }
 
-/// Whether one run's progress only rises.
 fn rises(run: &[f32]) -> bool {
     run.windows(2).all(|w| w[0] <= w[1])
 }
@@ -483,8 +475,6 @@ async fn gpu_failure_retries_in_software() {
     assert!(each.iter().all(|run| rises(run)), "{progress:?}");
     assert_eq!(each[1].last(), Some(&1.0), "{progress:?}");
 
-    // A tool that always fails: two runs, and the software run's first
-    // error line.
     let refusing = Tools {
         ffmpeg: tools.ffprobe.clone(),
         ..tools.clone()
@@ -550,7 +540,6 @@ async fn full_range_stays_in_software() {
 fn settings_survive() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("settings.json");
-    // None yet: the default.
     assert_eq!(settings::load(dir.path()), Settings::default());
     assert!(!Settings::default().force_software);
 
@@ -573,7 +562,6 @@ fn settings_survive() {
 fn the_limits_survive() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("settings.json");
-    // A fresh install has none.
     assert_eq!(settings::load(dir.path()).limits, Limits::default());
     assert_eq!(
         Limits::default(),
@@ -586,7 +574,6 @@ fn the_limits_survive() {
         }
     );
 
-    // The five, kept and read back.
     let limits = Limits {
         max_megapixels: Some(50),
         image_minutes: Some(10),
@@ -646,7 +633,6 @@ fn the_limits_survive() {
         assert_eq!(settings::load(dir.path()).limits, expected, "{text}");
         assert_eq!(std::fs::read(&file).unwrap(), text.as_bytes());
     }
-    // A key of nonsense spares the others.
     std::fs::write(&file, r#"{"forceSoftware": "yes", "gpuFailures": 2}"#).unwrap();
     let read = settings::load(dir.path());
     assert!(!read.force_software);
@@ -658,7 +644,6 @@ fn a_file_of_nonsense_is_the_default() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("settings.json");
 
-    // A file of nonsense is the default, and is left as it is.
     for nonsense in [
         &b"not json {"[..],
         br#"{"forceSoftware": "yes"}"#,
@@ -671,7 +656,6 @@ fn a_file_of_nonsense_is_the_default() {
         assert_eq!(std::fs::read(&file).unwrap(), nonsense);
     }
 
-    // A data directory that is a file cannot hold one.
     let in_the_way = dir.path().join("a file");
     std::fs::write(&in_the_way, b"x").unwrap();
     assert!(
@@ -828,8 +812,6 @@ fn the_runs_are_told_apart() {
 #[tokio::test]
 async fn a_tool_that_goes_quiet_is_ended() {
     let _encodes = support::alone().await;
-    // A stand-in that waits 37 seconds without a word, given half a second of
-    // quiet: it is ended long before its own end or the limit.
     let (program, args): (&str, Vec<OsString>) = if cfg!(windows) {
         (
             "powershell",
@@ -906,8 +888,6 @@ async fn a_tool_that_goes_quiet_is_ended() {
         other => panic!("{:?}", other.map(|r| r.ok)),
     }
 
-    // With no quiet limit, the same lines that never count as progress, and
-    // a stand-in that says nothing for a second, run to their end.
     let ran = run_lines(
         &tools.ffmpeg,
         &paced,

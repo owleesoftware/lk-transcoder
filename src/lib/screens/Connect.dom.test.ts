@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// Connect in a document: "get a code in lightkeeper" pressed with a code typed.
 
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, test } from 'vitest';

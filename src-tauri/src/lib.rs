@@ -1,11 +1,6 @@
 //! The Tauri shell of Lightkeeper Transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
-//! do is in `app`, which has no Tauri type in it. This file is the thin layer
-//! between the two: eighteen commands (`check_in_again`, after
-//! `update_required`; `show_licences`, from `licences`;
-//! `open_lightkeeper`, from `lightkeeper`; `choose_folder`, the system's
-//! folder picker), the two of the update check (`update`), the events, and
-//! the window's close.
+//! do is in `app`, which has no Tauri type in it.
 
 pub mod app;
 pub mod host;
@@ -31,8 +26,8 @@ use crate::licences::SystemOpener;
 use crate::store::{CredentialStore, Keyring};
 use crate::update::Updates;
 
-/// The app's context: its configuration and the front end's files. The macro
-/// may be used once in a crate, so the tests take the context from here too.
+/// The macro may be used once in a crate, so the tests take the context from
+/// here too.
 fn context() -> tauri::Context {
     tauri::generate_context!()
 }
@@ -45,22 +40,18 @@ struct Quitting(AtomicBool);
 #[derive(Default)]
 struct Asked(Mutex<Option<Instant>>);
 
-/// How long a raised question holds back another close request.
 const QUESTION_HOLDS: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq, Eq)]
 enum Close {
     Quit,
-    /// Raise the question.
     Ask,
-    /// The question is up: nothing more.
     Wait,
 }
 
-/// What a close request does. With no job in hand the app quits; with one the
-/// screen asks. A request within 3 seconds of a question still unanswered
-/// changes nothing; a later one quits, so a page that never answers cannot
-/// keep the window open.
+/// With no job in hand the app quits; with one the screen asks. A request
+/// within 3 seconds of a question still unanswered changes nothing; a later
+/// one quits, so a page that never answers cannot keep the window open.
 fn on_close(busy: bool, asked: Option<Instant>, now: Instant) -> Close {
     match asked {
         _ if !busy => Close::Quit,
@@ -236,7 +227,6 @@ async fn update_install(
     installed
 }
 
-/// Stops the engine, then ends the app.
 fn end(handle: &AppHandle) {
     if handle.state::<Quitting>().0.swap(true, Ordering::SeqCst) {
         return;
@@ -248,7 +238,6 @@ fn end(handle: &AppHandle) {
     });
 }
 
-/// A close of the window, as `on_close` rules.
 fn close_requested(handle: &AppHandle) {
     if handle.state::<Quitting>().0.load(Ordering::SeqCst) {
         return;
@@ -284,13 +273,10 @@ fn tools() -> ToolSource {
     }
 }
 
-/// Whether the tools come from the toolbox, behind the gate: always in a
-/// release build, and in a debug build when `gate` is set and not empty.
 fn behind_the_gate(debug: bool, gate: Option<&std::ffi::OsStr>) -> bool {
     !debug || gate.is_some_and(|v| !v.is_empty())
 }
 
-/// Shows the main window and brings it to the front.
 fn focus(handle: &AppHandle) {
     if let Some(window) = handle.get_webview_window("main") {
         let _ = window.unminimize();
@@ -322,7 +308,6 @@ fn first_size(area: (f64, f64)) -> (f64, f64) {
     )
 }
 
-/// Sizes the main window for its screen, centres it there and shows it.
 /// The window is made hidden (`visible` in `tauri.conf.json`), so that it
 /// is never seen at another size first; it is shown whatever the screen
 /// answers, at the configuration's size when it answers nothing. The size
@@ -341,12 +326,10 @@ fn place(window: &WebviewWindow) {
     let _ = window.show();
 }
 
-/// Starts the app and runs until it quits.
 pub fn run() {
     run_with(Arc::new(Keyring::new()));
 }
 
-/// The app with the key kept in `store`.
 fn run_with(store: Arc<dyn CredentialStore>) {
     tauri::Builder::default()
         // First, as the plugin asks: a second launch brings this window to
@@ -443,16 +426,11 @@ mod tests {
 
     use super::{Close, first_size, on_close};
 
-    /// The window starts at a share of its screen: about six tenths of the
-    /// width and nearly four fifths of the height of what the taskbar
-    /// leaves, in the pixels the system scales.
     #[test]
     fn the_window_starts_at_a_share_of_its_screen() {
         // A 4K screen scaled to 175%, as Seb drew the window on his.
         assert_eq!(first_size((2194.0, 1194.0)), (1316.0, 931.0));
-        // Full HD, not scaled.
         assert_eq!(first_size((1920.0, 1040.0)), (1152.0, 811.0));
-        // A small laptop.
         assert_eq!(first_size((1366.0, 728.0)), (820.0, 568.0));
         // Never under the size it had before, where the screen has the room.
         assert_eq!(first_size((1024.0, 728.0)), (720.0, 568.0));
@@ -487,10 +465,8 @@ mod tests {
     fn a_question_unanswered_for_three_seconds_never_traps_the_user() {
         let asked = Instant::now();
         let at = |ms| asked + Duration::from_millis(ms);
-        // A second request while the question is fresh raises no second question.
         assert_eq!(on_close(true, Some(asked), at(0)), Close::Wait);
         assert_eq!(on_close(true, Some(asked), at(3_000)), Close::Wait);
-        // Later, a page that never answered cannot hold the window open.
         assert_eq!(on_close(true, Some(asked), at(3_001)), Close::Quit);
     }
 
@@ -500,10 +476,8 @@ mod tests {
 
         use super::behind_the_gate;
 
-        // A release build takes its tools from the toolbox, whatever is set.
         assert!(behind_the_gate(false, None));
         assert!(behind_the_gate(false, Some(OsStr::new(""))));
-        // A debug build only when asked to.
         assert!(!behind_the_gate(true, None));
         assert!(!behind_the_gate(true, Some(OsStr::new(""))));
         assert!(behind_the_gate(true, Some(OsStr::new("1"))));

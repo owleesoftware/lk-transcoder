@@ -34,7 +34,6 @@ impl Host for PlentyOfSpace {
     fn keep_awake(&self, _on: bool) {}
 }
 
-/// Width and height of an image file, by `vipsheader`, and its loader.
 fn header(tools: &Tools, file: &Path, field: &str) -> String {
     let out = std::process::Command::new(&tools.vipsheader)
         .args(["-f", field])
@@ -136,7 +135,6 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     assert_eq!(header(&tools, &file, "width"), "800");
     assert_eq!(header(&tools, &file, "height"), "600");
 
-    // The engine says it is there, with its version, and has nothing waiting.
     let mut seen = None;
     for _ in 0..40 {
         let list = server.transcoders().await;
@@ -155,7 +153,6 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         "a job is still running, or the answer has no job field"
     );
 
-    // A second press finds nothing missing; the spent code is refused.
     assert_eq!(server.press(&root, &transcoder).await, 0);
     match pair(&parse_code(&code).expect("a pairing code")).await {
         Err(ApiError::Refused { status, code }) => {
@@ -164,9 +161,6 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         other => panic!("pairing again: {other:?}"),
     }
 
-    // A video recipe that strips, on the same root: a clip is made at its
-    // size without the source's metadata, an HDR clip is tone-mapped, and a
-    // Matroska file is refused with what was found, the refusal counted.
     let clip = server
         .upload(&root, "clip.mp4", "video/mp4", &clips.base())
         .await;
@@ -258,8 +252,6 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     let counted = server.missing(&root).await;
     assert_eq!(counted["unsupported"], 1, "{counted}");
 
-    // A text file named `.jpg`: the job is failed with `fail`, on the real
-    // wire, and the server keeps it FAILED with the app's reason.
     let words = pictures.file("notes.jpg", b"Only words, no picture.\n");
     let notes = server
         .upload(&root, "notes.jpg", "image/jpeg", &words)
@@ -286,9 +278,8 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     assert_eq!(recent[0].reason.as_deref(), Some("unsupported_input"));
     assert!(made_of(&server, &notes).await.is_empty());
 
-    // A job cancelled by a person while the app has it: the app drops it,
-    // says so, and no variant appears. A large noise picture under a size it
-    // never fits keeps the encode running.
+    // A large noise picture under a size it never fits keeps the encode
+    // running.
     let slow_root = server.root("Transcoder e2e slow", &location).await;
     let big = pictures.photo(6000, 4000);
     let big_asset = server
@@ -341,9 +332,6 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
 
     engine.stop().await;
 
-    // An app below the server's minimum, on the same key in a data folder of
-    // its own: its check-in is answered `update_required`, the work stops,
-    // and the server lists it with its version and as needing an update.
     let old_data = tempfile::tempdir().expect("a data directory");
     let old = Engine::start(
         Config {

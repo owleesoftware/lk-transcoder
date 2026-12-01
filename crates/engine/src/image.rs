@@ -16,7 +16,6 @@ use crate::tools::{Tools, last_line, run};
 const UNREADABLE: &str = "not an image the app can read";
 /// `uhdrload` reads a JPEG with an Ultra HDR gain map: it is a JPEG.
 const ACCEPTED: [&str; 5] = ["jpegload", "uhdrload", "pngload", "webpload", "tiffload"];
-/// The first quality tried, and the floor of the search.
 const TOP_QUALITY: u8 = 90;
 const FLOOR_QUALITY: u8 = 60;
 
@@ -423,7 +422,6 @@ mod tests {
         assert_eq!(smaller((3, 1000), (3, 1000), 0.5), (1, 333));
         assert_eq!(smaller((3000, 2000), (1200, 800), 0.5), (600, 400));
         assert_eq!(smaller((3000, 2000), (999, 666), 0.9), (898, 599));
-        // A side at 1 stays at 1, and the other still shrinks.
         assert_eq!(smaller((1, 65535), (1, 65535), 0.5), (1, 32767));
         assert_eq!(smaller((5, 5), (1, 1), 0.5), (1, 1));
         for (w, h) in [(4000, 3000), (3000, 4000), (16_000, 2), (7, 9001)] {
@@ -441,11 +439,9 @@ mod tests {
         let limits = settings(800, 600, 100_000);
         assert!(within((800, 533), 100_000, &limits, (3000, 2000)));
         assert!(within((300, 200), 1, &limits, (300, 200)));
-        // Wider, taller or larger than the recipe allows.
         assert!(!within((801, 533), 1_000, &limits, (3000, 2000)));
         assert!(!within((800, 601), 1_000, &limits, (3000, 2000)));
         assert!(!within((800, 533), 100_001, &limits, (3000, 2000)));
-        // Larger than its source, on either side.
         assert!(!within((301, 200), 1_000, &limits, (300, 200)));
         assert!(!within((300, 201), 1_000, &limits, (300, 200)));
     }

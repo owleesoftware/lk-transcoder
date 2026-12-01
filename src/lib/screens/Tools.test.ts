@@ -65,7 +65,6 @@ describe('tools_screen', () => {
 		expect(body).not.toContain('try again');
 		expect(body).not.toContain('cancel');
 		expect(alert(body)).toBe('');
-		// "use my own copies" is a button that says it opens the fields, closed.
 		expect(body).toMatch(/<button[^>]*aria-expanded="false"[^>]*>\s*use my own copies/);
 		expect(body).not.toContain('folder with ffmpeg.exe and ffprobe.exe');
 	});
@@ -140,7 +139,6 @@ describe('tools_screen', () => {
 		expect(body).toContain('folder with vips.exe and vipsheader.exe');
 		expect(body).toContain('value="C:\\Tools\\vips"');
 		expect(body).not.toMatch(/<button[^>]*>\s*download\s*<\/button>/);
-		// With no folder of one's own, checking shows only that.
 		expect(page({ state: 'checking' })).not.toContain('Folder with');
 	});
 

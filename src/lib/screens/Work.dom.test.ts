@@ -1,7 +1,4 @@
 // @vitest-environment jsdom
-// The Work screen in a document: the switch "enabled" pressed as a person
-// presses it, and the scratch disk's "change folder…" pressed, which saves
-// the folder the system's picker answers.
 
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -77,7 +74,6 @@ describe('work_screen_enabled_pressed', () => {
 	});
 });
 
-/** The button named `name`. */
 function button(name: string): HTMLButtonElement {
 	const found = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent!.trim() === name);
 	expect(found, name).toBeDefined();
