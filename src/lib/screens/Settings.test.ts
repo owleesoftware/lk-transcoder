@@ -88,8 +88,8 @@ describe('settings_screen_words', () => {
 		const body = page(appWith(fake(true).backend, { ...status, gpu: 'NVENC' }));
 		expect(body).toContain('video encoder');
 		expect(body).toContain('NVENC found on this PC');
-		expect(body).not.toContain('No GPU encoder found.');
-		expect(body).not.toContain('Looking for a GPU encoder');
+		expect(body).not.toContain('no GPU encoder found.');
+		expect(body).not.toContain('looking for a GPU encoder');
 		expect(body.indexOf('video encoder')).toBeLessThan(body.indexOf('>limits<'));
 	});
 
@@ -97,13 +97,13 @@ describe('settings_screen_words', () => {
 		const body = page(appWith(fake(true).backend, status));
 		expect(body).toContain('no GPU encoder found. videos are encoded in software.');
 		expect(body).not.toContain('found on this PC');
-		expect(body).not.toContain('Looking for a GPU encoder');
+		expect(body).not.toContain('looking for a GPU encoder');
 	});
 
 	test('still looking', () => {
 		const body = page(appWith(fake(true).backend, { ...status, lookingForGpu: true }));
 		expect(body).toContain('looking for a GPU encoder…');
-		expect(body).not.toContain('No GPU encoder found.');
+		expect(body).not.toContain('no GPU encoder found.');
 		expect(body).not.toContain('found on this PC');
 	});
 
@@ -119,7 +119,7 @@ describe('settings_screen_words', () => {
 		expect(body).toContain(
 			'QSV found on this PC, but it failed 5 times in a row. videos are encoded in software until the app is started again.'
 		);
-		expect(body).not.toContain('No GPU encoder found.');
+		expect(body).not.toContain('no GPU encoder found.');
 	});
 
 	test('a GPU given up says no count the app does not have', () => {
@@ -450,7 +450,7 @@ describe('settings_screen_tools', () => {
 	test('a download again that failed, with the copies in place used', () => {
 		const body = page(withTools(fake(true).backend, { downloadFailed: true }));
 		expect(body).toContain('the download failed. the copies already here are still used.');
-		expect(page(withTools(fake(true).backend, {}))).not.toContain('The download failed.');
+		expect(page(withTools(fake(true).backend, {}))).not.toContain('the download failed.');
 	});
 
 	test('download again downloads', () => {
@@ -515,7 +515,7 @@ describe('settings_screen_tools', () => {
 
 	test('download again that fails unexpectedly says the download failed', async () => {
 		const app = withTools({ fetchTools: async () => 'failed' } as Backend, {});
-		expect(page(app)).not.toContain('The download failed.');
+		expect(page(app)).not.toContain('the download failed.');
 		await app.fetchTools();
 		expect(page(app)).toContain('the download failed. the copies already here are still used.');
 	});
@@ -529,7 +529,7 @@ describe('settings_screen_scratch', () => {
 		expect(body).not.toContain('id="scratch-message"');
 		expect(body).not.toContain('id="scratch-held"');
 		expect(body).not.toContain('clear cache');
-		expect(body).not.toContain('1.5 GB used');
+		expect(body).not.toContain('used by this app');
 		expect(body).not.toContain('free on this disk');
 		expect(body).not.toContain("use the app's own folder");
 	});

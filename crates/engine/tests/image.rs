@@ -661,7 +661,7 @@ async fn a_picture_over_its_megapixels_is_refused_before_it_is_decoded() {
     )
     .await;
     assert!(
-        !matches!(&outcome.result, Err(JobError::Unsupported(d)) if d.starts_with("The picture is too large")),
+        !matches!(&outcome.result, Err(JobError::Unsupported(d)) if d.starts_with("the picture is too large")),
         "{:?}",
         outcome.result.err()
     );
