@@ -647,7 +647,8 @@ impl App {
     /// `settings.json` (empty or `None` is the app's download), then the gate
     /// looks again at once: the engine is stopped and started again with the
     /// new tools, or not while they do not pass. The error is a word: `folder`
-    /// (not a whole path) or `settings` (it was not saved); either way nothing
+    /// (not a whole path), `job` (a job is in hand, or the check-in out
+    /// brought one) or `settings` (it was not saved); in each case nothing
     /// changed.
     pub async fn set_tools_dirs(
         &self,
@@ -858,7 +859,9 @@ impl App {
     /// `working` when the server took it (the work goes on and the view says
     /// so), `update_required` when it still refuses, `unreachable` when it
     /// cannot be reached or no engine runs, `unauthorized` when the key is
-    /// refused (the view then goes to Connect). It holds `lifecycle` while
+    /// refused (the view then goes to Connect), `tools_missing` or
+    /// `scratch_missing` when the tools or the scratch folder are gone
+    /// (nothing was sent). It holds `lifecycle` while
     /// its check-in is out, as `clear_cache` does, so no stop of the engine
     /// (a disconnect, tools gone, a key refused) overlaps it: a stop waits for
     /// its answer and then owns the handle alone. A quit does not wait: it

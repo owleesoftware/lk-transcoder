@@ -57,7 +57,6 @@ const LABELS = [
 	'stop using the GPU after this many failures in a row'
 ];
 
-/** Each number field of Limits, with its label and its line under it. */
 function limitFields(body: string) {
 	const inputs = [...body.matchAll(/<input[^>]*>/g)].map((m) => m[0]);
 	return inputs.filter((i) => /id="limit-/.test(i));

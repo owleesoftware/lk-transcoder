@@ -509,7 +509,7 @@ goes however the job ends. A job of a kind the app does not know is still
   2. the container, named first: "not an MP4 or MOV file (matroska,webm)"
      (after it, a side outside 2 to 65535, no duration, a rotation that is
      not a number, a video stream without a codec name or a pixel format,
-     and an audio stream without a codec name are "Not a video the app can
+     and an audio stream without a codec name are "not a video the app can
      read" too, each where its rule is read);
   3. "2 video streams";
   4. "video codec vp9";
@@ -746,7 +746,7 @@ goes however the job ends. A job of a kind the app does not know is still
   Five limits are settings of the device, in `settings.json` beside
   `forceSoftware`, each a whole number from 1 to 1,000,000 or absent for no
   limit, which is what a fresh install has: `maxMegapixels` (a picture of
-  more megapixels, as stored, is refused before it is decoded, "The picture
+  more megapixels, as stored, is refused before it is decoded, "the picture
   is too large (<width> by <height>)", `unsupported_input`: a 69-byte PNG can
   claim 65535 by 65535), `imageMinutes` (each run of an image tool, the
   header reads too: "the tool took too long", `encoder_error`),
@@ -1213,7 +1213,7 @@ root: this repository is public and its build must never read a workspace's
   `-f` can be forged by a file in libvips's own `.v` format: it keeps the
   fields of the picture it was saved from, so a `.v` saved from a JPEG
   answers `vips-loader` with `jpegload`. Such a file (it begins with the
-  bytes `b6 a6 f2 08`, or the same reversed) is refused as "Not an image the
+  bytes `b6 a6 f2 08`, or the same reversed) is refused as "not an image the
   app can read" before any tool runs. A field
   the file does not have makes `-f` exit 1 with the last line
   `vips_image_get: field "<name>" not found` (`orientation` on an AVIF,

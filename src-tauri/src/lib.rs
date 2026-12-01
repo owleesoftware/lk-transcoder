@@ -173,7 +173,8 @@ async fn clear_cache(app: State<'_, App>) -> Result<u64, ()> {
 }
 
 /// One check-in more after `update_required`: the word of what it found
-/// (`working`, `update_required`, `unreachable` or `unauthorized`).
+/// (`working`, `update_required`, `unreachable`, `unauthorized`,
+/// `tools_missing` or `scratch_missing`).
 #[tauri::command]
 async fn check_in_again(app: State<'_, App>) -> Result<String, ()> {
     Ok(app.check_in_again().await)
