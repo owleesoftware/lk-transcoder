@@ -279,7 +279,7 @@ fn side(value: Option<u64>) -> Result<u32, JobError> {
         .ok_or_else(unreadable)
 }
 
-/// Reads what ffprobe answered. Err(Unsupported("Not a video the app can
+/// Reads what ffprobe answered. Err(Unsupported("not a video the app can
 /// read")) when it is not that JSON; otherwise the refusal of the first rule
 /// the file breaks, naming what was found.
 pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {

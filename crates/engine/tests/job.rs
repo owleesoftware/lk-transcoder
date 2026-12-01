@@ -678,7 +678,8 @@ async fn an_unknown_metadata_setting_fails_the_job() {
     }
 }
 
-/// Fails each of the routes a few times with no answer (a 503, a timeout's 408, a 429).
+/// Fails the route once for each status, each one the job waits out (a 5xx, a
+/// timeout's 408, a 429).
 async fn away(w: &World, action: &str, statuses: &[u16]) {
     for status in statuses {
         Mock::given(method("POST"))

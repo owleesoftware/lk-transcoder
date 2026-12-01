@@ -131,8 +131,8 @@ Tests that run no encode take nothing.
   then says "the folder could not be opened." under the button.
 - `open_lightkeeper` (`src-tauri/src/lightkeeper.rs`) opens the person's default browser at
   `https://app.lkpr.site/queue?add=transcoder`, where the web client opens
-  its "Add transcoder" form: Connect's quieter button "Get a code in
-  Lightkeeper", under Connect. The address is the product's public site, a
+  its "add transcoder" form: Connect's quieter button "get a code in
+  lightkeeper", under Connect. The address is the product's public site, a
   constant in the Rust code, and the only one the app opens; the command
   takes no argument, so its permission `allow-open-lightkeeper` reaches
   nothing else. It goes through the same `Opener` seam as the licences: on
@@ -146,8 +146,8 @@ Tests that run no encode take nothing.
   extension (a worker of the async runtime has no apartment);
   `open` on a Mac and `xdg-open` elsewhere, for development. No opener
   plugin is used, so none of its permissions exists to grant. A browser that
-  cannot be opened is the error `browser`, and Connect then says "The
-  browser could not be opened. Go to app.lkpr.site and open Queue." under
+  cannot be opened is the error `browser`, and Connect then says "the
+  browser could not be opened. go to app.lkpr.site and open queue." under
   the button, in a live region that is always in the page. `scripts/smoke.ps1`
   presses it on the runner (below).
 - One copy of the app runs at a time: `tauri-plugin-single-instance` makes a
@@ -251,15 +251,15 @@ Tests that run no encode take nothing.
   holds the data folder) or `refused` (with `name`, the pin whose address
   the server refused). `removed` is a file of the download gone at the look
   right after a download that went well: "<file> was removed after the
-  download, perhaps by an antivirus program. Allow it there, or use a copy
+  download, perhaps by an antivirus program. allow it there, or use a copy
   of your own." (a start that finds a file gone says only that the download
   is not there). `refused` is "<name> could not be downloaded from its
-  maker's address. Use a copy of your own, or look for a newer version of
+  maker's address. use a copy of your own, or look for a newer version of
   this app." With both tools set to folders of one's own the Tools screen
-  says nothing of a download and has no Download button; while it is
+  says nothing of a download and has no download button; while it is
   `checking` with a folder of one's own set, the folder fields are shown
   (a change cancels the probe). A folder that is not a whole path is refused with the word
-  `folder`, which the page says as "Enter the whole path of a folder, or
+  `folder`, which the page says as "enter the whole path of a folder, or
   leave it empty." While a job is in hand, `fetch_tools` and
   `set_tools_dirs` answer `job` and change nothing, and Settings disables
   them. Neither stops the engine while a check-in is out: the engine's
@@ -296,20 +296,20 @@ Tests that run no encode take nothing.
   quit asks the loop to stop first, which ends the check-in. The key is kept, and the view stays
   on Work with that connection, which the page shows as Update required. A command of
   the page that fails as a command (a refused permission, a broken bridge)
-  is never swallowed: `fetch_tools` then shows "The
-  download failed. Check the connection and try again." on the Tools screen
+  is never swallowed: `fetch_tools` then shows "the
+  download failed. check the connection and try again." on the Tools screen
   and "the download failed. the copies already here are still used." in
-  Settings, and the folder picker "The setting could not be saved. Try
+  Settings, and the folder picker "the setting could not be saved. try
   again.". That failure of `fetch_tools` is cleared by a download that shows
   its progress and by a change of folders, and a file, tool or encoder
   missing is said over it. A `cancel_fetch_tools` that fails as a command
   says nothing: the download goes on and shows its progress (saying it
-  failed would be untrue), and Cancel can be pressed again.
+  failed would be untrue), and cancel can be pressed again.
   `downloadFailed` is cleared by any look that finds the tools passing
   (the fallback after a failed download sets it again) and by a change of
   folders.
 - Settings ends with the version and the app's notices: the copyright line
-  ("Copyright (C) 2026 Owlee Software Ltd"), that it is free software under
+  ("copyright (C) 2026 Owlee Software Ltd."), that it is free software under
   the GPL, version 3 or later, with no warranty, and where the licences are,
   with the button "show licences" (`show_licences`, above).
 - Vitest runs two projects (`vite.config.ts`): `node`, where the screens are
@@ -509,7 +509,7 @@ goes however the job ends. A job of a kind the app does not know is still
   2. the container, named first: "not an MP4 or MOV file (matroska,webm)"
      (after it, a side outside 2 to 65535, no duration, a rotation that is
      not a number, a video stream without a codec name or a pixel format,
-     and an audio stream without a codec name are "Not a video the app can
+     and an audio stream without a codec name are "not a video the app can
      read" too, each where its rule is read);
   3. "2 video streams";
   4. "video codec vp9";
@@ -649,7 +649,7 @@ goes however the job ends. A job of a kind the app does not know is still
   AMF, each with ten frames of FFmpeg's `testsrc2` at 256 by 256 in H.264
   thrown away (`find_gpu`), and takes the first whose run ends with 0 within
   20 seconds (`TRIAL_LIMIT`); a stop ends the search at once. The one found
-  is shown in Settings and said in each check-in. The switch "Always encode
+  is shown in Settings and said in each check-in. The switch "always encode
   in software" (`settings.json` in the data directory) is the app's, never
   the recipe's, and a job reads it once, as it starts. The trial's 20
   seconds are the only built-in limit on a run of a tool: the trial runs
@@ -671,10 +671,10 @@ goes however the job ends. A job of a kind the app does not know is still
   taken are not tried and have no reason. The status (and so the view)
   carries them as `gpuSkipped`, a list of `{ name, reason }` in the order
   tried (`name` is "NVENC", "Quick Sync" or "AMF"), empty when nothing failed
-  before the choice and while the search runs; the switch "Always encode in
+  before the choice and while the search runs; the switch "always encode in
   software" changes nothing of it (it is about the PC). Settings shows one
   line for each under the encoder line, "<name> is not used: <reason>", in
-  the muted style, wrapped; "No GPU encoder found. Videos are encoded in
+  the muted style, wrapped; "no GPU encoder found. videos are encoded in
   software." stays when none works, and the reasons follow it. The reason is
   the tool's own English, shown as it is.
 - **Found on real hardware** (2026-11-29, a PC with an NVIDIA RTX 4080 SUPER
@@ -732,7 +732,7 @@ goes however the job ends. A job of a kind the app does not know is still
   raised); a GPU encode that succeeds starts the count again. Without it the
   GPU is never given up. The status says so (`gpuGivenUp`, beside `gpu`),
   and Settings' encoder line becomes "<name> found on this PC, but it failed
-  <n> times in a row. Videos are encoded in software until the app is
+  <n> times in a row. videos are encoded in software until the app is
   started again." (only with the count there to say; without it the line
   stays "<name> found on this PC"); `gpuEncoder` in the check-in still
   names what was found.
@@ -746,7 +746,7 @@ goes however the job ends. A job of a kind the app does not know is still
   Five limits are settings of the device, in `settings.json` beside
   `forceSoftware`, each a whole number from 1 to 1,000,000 or absent for no
   limit, which is what a fresh install has: `maxMegapixels` (a picture of
-  more megapixels, as stored, is refused before it is decoded, "The picture
+  more megapixels, as stored, is refused before it is decoded, "the picture
   is too large (<width> by <height>)", `unsupported_input`: a 69-byte PNG can
   claim 65535 by 65535), `imageMinutes` (each run of an image tool, the
   header reads too: "the tool took too long", `encoder_error`),
@@ -832,7 +832,7 @@ goes however the job ends. A job of a kind the app does not know is still
   engine is not started (no check-in, no job), and the page shows the Tools
   screen (`src/lib/screens/Tools.svelte`), "two tools to download": what will
   be downloaded, from whom, under which licence, how large, and one button
-  (Download, Cancel, Try again), with "use my own copies" for folders of
+  (download, cancel, try again), with "use my own copies" for folders of
   one's own. A tool that vanishes later stops the asking for work before the
   next check-in and brings the screen back; the job in hand ends as it would
   have. A release build is always behind the gate (`ToolSource::Toolbox`,
@@ -933,7 +933,7 @@ goes however the job ends. A job of a kind the app does not know is still
 - At startup a release build asks
   `https://github.com/owleesoftware/lk-transcoder/releases/latest/download/latest.json`
   whether a newer version is out (`tauri-plugin-updater`, at most 10
-  seconds; any failure is no answer). The page shows only "Checking for
+  seconds; any failure is no answer). The page shows only "checking for
   updates…" meanwhile. A newer version shows only Update required, and the
   engine is never started, so an old version never checks in; nothing newer,
   or no answer, starts the app. That first answer is kept (`Latest` in
@@ -1036,12 +1036,12 @@ goes however the job ends. A job of a kind the app does not know is still
   two levels and fails when `LICENSE`, `LICENSE-EXCEPTION.md`,
   `THIRD-PARTY.md` or `THIRD-PARTY-NOTICES.txt` is missing there or a
   `tools` folder (or any of the four programs) is installed; starts the app
-  and waits up to 60 seconds for a window titled "Lightkeeper Transcoder",
+  and waits up to 60 seconds for a window titled "lightkeeper transcoder",
   12 more for the page, and saves a picture of the app's window (its
   rectangle on the screen, frame and title bar included) as
-  `screens/first-start.png` (a first start shows the Tools screen, "Two
+  `screens/first-start.png` (a first start shows the Tools screen, "two
   tools to download"; a picture of one colour fails, as a runner with no
-  desktop would give); presses Download through UI Automation
+  desktop would give); presses download through UI Automation
   (`System.Windows.Automation`: the window's element from its handle, the
   button found in the WebView2's accessibility tree by its name and control
   type, and invoked by its Invoke pattern, never at a place on the screen or
@@ -1049,9 +1049,9 @@ goes however the job ends. A job of a kind the app does not know is still
   "connect this transcoder", saves `screens/after-download.png`, and checks
   that the data folder holds `tools\<id>\ffmpeg\ffmpeg.exe` (so the
   `installer` job reaches the makers' addresses too; a button or heading
-  not found prints the accessibility tree); presses "Get a code in
-  Lightkeeper" the same way and, within 15 seconds, requires that the
-  window does not say "The browser could not be opened…" and that a browser
+  not found prints the accessibility tree); presses "get a code in
+  lightkeeper" the same way and, within 15 seconds, requires that the
+  window does not say "the browser could not be opened…" and that a browser
   process not running before the press has started (`msedge`, `chrome`,
   `firefox` and the like, or the program the handler of `https` names; it
   prints what started and that handler), then ends the processes the press
@@ -1067,7 +1067,7 @@ goes however the job ends. A job of a kind the app does not know is still
   answer is a 404, which is no answer, and the app goes on. Once a release
   exists with a higher version than the pull request's, the installed
   build stops at Update required instead: the smoke test then fails at
-  "Press Download" (there is no such button), its first picture showing
+  "Press download" (there is no such button), its first picture showing
   Update required, not the Tools screen. A pull request that
   should show the Tools screen then needs its version raised above the
   latest release's. `screens/` is uploaded as the artifact `screens`
@@ -1102,7 +1102,7 @@ goes however the job ends. A job of a kind the app does not know is still
   ("Run anyway").
 - The installer's metadata (`bundle` in `tauri.conf.json`): `publisher` "Owlee
   Software Ltd" (NSIS's manufacturer: the uninstall entry's publisher and the
-  registry key `Software\Owlee Software Ltd\Lightkeeper Transcoder`, which
+  registry key `Software\Owlee Software Ltd\lightkeeper transcoder`, which
   keeps the install folder for the next installer), `copyright` (the
   installer's branding text and its file's `LegalCopyright`) and `license`.
   There is no `licenseFile`, so the installer shows no licence page: that
@@ -1165,8 +1165,6 @@ root: this repository is public and its build must never read a workspace's
 - The front end follows the web client's major versions (SvelteKit 2,
   Svelte 5, TypeScript 6, Vite 8, Vitest 5), so that one moves with the
   other. Do not move one to SvelteKit 3 or TypeScript 7 alone.
-- The icons in `src-tauri/icons/` are placeholders (a flat colour); the real
-  icon is still to come.
 - libvips (8.18.7) reads options from square brackets at the end of a file
   name, and splits them off twice, so a file whose name ends in `]` cannot be
   named to `vips` or `vipsheader` at all (not even with `[]` added).
@@ -1213,7 +1211,7 @@ root: this repository is public and its build must never read a workspace's
   `-f` can be forged by a file in libvips's own `.v` format: it keeps the
   fields of the picture it was saved from, so a `.v` saved from a JPEG
   answers `vips-loader` with `jpegload`. Such a file (it begins with the
-  bytes `b6 a6 f2 08`, or the same reversed) is refused as "Not an image the
+  bytes `b6 a6 f2 08`, or the same reversed) is refused as "not an image the
   app can read" before any tool runs. A field
   the file does not have makes `-f` exit 1 with the last line
   `vips_image_get: field "<name>" not found` (`orientation` on an AVIF,
@@ -1227,4 +1225,4 @@ root: this repository is public and its build must never read a workspace's
 - Secrets live outside the repo. Reading `.env*` is denied.
 - A pull request is merged only with its checks green.
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01

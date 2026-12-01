@@ -1,5 +1,6 @@
 //! The app layer as plain Rust: a `Memory` store, a fake `Host` and `wiremock`
-//! in place of the server. The real credential store is never touched.
+//! in place of the server. The real credential store is touched only by the
+//! ignored `keyring_through_the_app`.
 
 #[path = "../../crates/engine/tests/support/mod.rs"]
 mod support;

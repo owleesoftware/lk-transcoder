@@ -139,7 +139,7 @@ describe('tools_screen', () => {
 		expect(body).toContain('folder with vips.exe and vipsheader.exe');
 		expect(body).toContain('value="C:\\Tools\\vips"');
 		expect(body).not.toMatch(/<button[^>]*>\s*download\s*<\/button>/);
-		expect(page({ state: 'checking' })).not.toContain('Folder with');
+		expect(page({ state: 'checking' })).not.toContain('folder with');
 	});
 
 	test('a file removed after the download, and an address refused, are named', () => {
