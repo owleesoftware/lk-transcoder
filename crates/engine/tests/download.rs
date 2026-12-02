@@ -370,7 +370,9 @@ async fn no_space_before_any_download() {
         panic!("expected NoSpace")
     };
     assert_eq!(detail, "needs 2000 bytes free, has 1999");
-    assert!(w.server.received_requests().await.unwrap().is_empty());
+    // The source is asked first (a local original needs no room); the
+    // bucket never.
+    assert_eq!(w.calls("/bucket/original").await, 0);
 
     // Exactly twice is enough.
     Mock::given(method("GET"))
@@ -710,4 +712,112 @@ async fn a_plain_http_address_is_never_requested() {
     assert_eq!(detail, "the storage's address is not secure");
     assert_eq!(w.calls("/source").await, 3);
     assert_eq!(w.parts_left(), 0);
+}
+
+impl World {
+    /// `source` answers an original kept in a local store at `path`.
+    async fn source_local(&self, file: &Path, size: u64) {
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/library/transcoder/jobs/{}/source",
+                Uuid::from_u128(100)
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "local": { "path": file.to_string_lossy() },
+                "objectId": Uuid::from_u128(300),
+                "size": size,
+            })))
+            .mount(&self.server)
+            .await;
+    }
+
+    fn cached(&self) -> usize {
+        std::fs::read_dir(self.data.join("originals"))
+            .unwrap()
+            .count()
+    }
+}
+
+#[tokio::test]
+async fn a_local_original_is_read_in_place() {
+    let w = world().await;
+    let store = tempfile::tempdir().unwrap();
+    let file = store.path().join(Uuid::from_u128(300).to_string());
+    std::fs::write(&file, body(1000)).unwrap();
+    w.source_local(&file, 1000).await;
+    let seen = Mutex::new(Vec::new());
+    let cancel = CancellationToken::new();
+    // No room is needed: nothing is copied.
+    let got = fetch_original_with(
+        &w.client,
+        &w.cache,
+        &FakeHost::with_free(0),
+        &job(1000),
+        &|f| seen.lock().unwrap().push(f),
+        &cancel,
+        &pacing(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(got, file);
+    assert_eq!(w.cached(), 0);
+    assert_eq!(*seen.lock().unwrap(), vec![1.0]);
+    assert_eq!(std::fs::read(&file).unwrap(), body(1000));
+}
+
+#[tokio::test]
+async fn a_local_original_of_another_size_fails_saying_so() {
+    let w = world().await;
+    let store = tempfile::tempdir().unwrap();
+    let file = store.path().join("blob");
+    std::fs::write(&file, body(999)).unwrap();
+    w.source_local(&file, 1000).await;
+    let err = w
+        .fetch(&FakeHost::with_free(1 << 30), 1000)
+        .await
+        .unwrap_err();
+    let JobError::Download(detail) = err else {
+        panic!("expected Download, got {err:?}")
+    };
+    assert_eq!(
+        detail,
+        "the original in the local store has 999 bytes, not 1000"
+    );
+    assert_eq!(w.calls("/source").await, 3);
+    assert!(file.exists(), "the local original must never be removed");
+    assert_eq!(w.cached(), 0);
+}
+
+#[tokio::test]
+async fn a_local_original_that_cannot_be_read_names_the_reason() {
+    let w = world().await;
+    let store = tempfile::tempdir().unwrap();
+    w.source_local(&store.path().join("missing"), 10).await;
+    let err = w
+        .fetch(&FakeHost::with_free(1 << 30), 10)
+        .await
+        .unwrap_err();
+    let JobError::Download(detail) = err else {
+        panic!("expected Download, got {err:?}")
+    };
+    assert!(
+        detail.starts_with("the original cannot be read in the local store: "),
+        "{detail}"
+    );
+}
+
+#[tokio::test]
+async fn a_local_source_that_is_a_folder_is_refused() {
+    let w = world().await;
+    let store = tempfile::tempdir().unwrap();
+    w.source_local(store.path(), 10).await;
+    let err = w
+        .fetch(&FakeHost::with_free(1 << 30), 10)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, JobError::Download(d) if d == "the original in the local store is not a file"),
+        "{err:?}"
+    );
+    assert!(store.path().exists());
 }

@@ -217,19 +217,31 @@ fn host_of(address: &str) -> String {
         .unwrap_or_else(|| "***".to_owned())
 }
 
-/// Where to fetch the original: `url` is signed.
+/// Where to fetch the original: `url` is signed; an original kept in a
+/// local store has `local` instead, its path on the home network, which the
+/// app reads in place.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
-    pub url: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub local: Option<LocalSource>,
     pub object_id: Uuid,
     pub size: u64,
+}
+
+/// An original in a local store: `\\host\share\folder\<object id>`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct LocalSource {
+    pub path: String,
 }
 
 impl fmt::Debug for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Source")
-            .field("host", &host_of(&self.url))
+            .field("host", &self.url.as_deref().map(host_of))
+            .field("local", &self.local.is_some())
             .field("object_id", &self.object_id)
             .field("size", &self.size)
             .finish()
