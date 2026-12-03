@@ -63,17 +63,18 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     println!("signed in");
 
     let location = server.location("Transcoder e2e", PREFIX).await;
-    let root = server.root("Transcoder e2e", &location).await;
+    let root = server.root("Transcoder e2e").await;
     let photo = pictures.photo(1600, 1200);
-    let asset = server.upload(&root, "p.jpg", "image/jpeg", &photo).await;
+    let asset = server
+        .upload(&root, &location, "p.jpg", "image/jpeg", &photo)
+        .await;
     let recipe = server
         .recipe(json!({
             "name": "WEB", "kind": "IMAGE", "private": false,
-            "locationId": location,
             "settings": { "maxWidth": 800, "maxHeight": 800, "maxBytes": 200_000, "format": "WEBP" },
         }))
         .await;
-    server.attach(&root, &recipe).await;
+    server.attach(&root, &recipe, &location).await;
     let (transcoder, token) = server.transcoder("Studio PC").await;
     println!("set up");
 
@@ -162,25 +163,30 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     }
 
     let clip = server
-        .upload(&root, "clip.mp4", "video/mp4", &clips.base())
+        .upload(&root, &location, "clip.mp4", "video/mp4", &clips.base())
         .await;
     let hdr = server
-        .upload(&root, "hdr.mp4", "video/mp4", &clips.pq())
+        .upload(&root, &location, "hdr.mp4", "video/mp4", &clips.pq())
         .await;
     let mkv = server
-        .upload(&root, "clip.mkv", "video/x-matroska", &clips.mkv())
+        .upload(
+            &root,
+            &location,
+            "clip.mkv",
+            "video/x-matroska",
+            &clips.mkv(),
+        )
         .await;
     let hd = server
         .recipe(json!({
             "name": "HD", "kind": "VIDEO", "private": false,
-            "locationId": location,
             "settings": {
                 "maxWidth": 320, "maxHeight": 320, "codec": "H264", "quality": 60,
                 "metadata": "STRIP",
             },
         }))
         .await;
-    server.attach(&root, &hd).await;
+    server.attach(&root, &hd, &location).await;
     assert_eq!(server.press(&root, &transcoder).await, 3);
     println!("pressed for the videos");
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -254,7 +260,7 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
 
     let words = pictures.file("notes.jpg", b"Only words, no picture.\n");
     let notes = server
-        .upload(&root, "notes.jpg", "image/jpeg", &words)
+        .upload(&root, &location, "notes.jpg", "image/jpeg", &words)
         .await;
     assert_eq!(server.press(&root, &transcoder).await, 1);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -280,19 +286,18 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
 
     // A large noise picture under a size it never fits keeps the encode
     // running.
-    let slow_root = server.root("Transcoder e2e slow", &location).await;
+    let slow_root = server.root("Transcoder e2e slow").await;
     let big = pictures.photo(6000, 4000);
     let big_asset = server
-        .upload(&slow_root, "big.jpg", "image/jpeg", &big)
+        .upload(&slow_root, &location, "big.jpg", "image/jpeg", &big)
         .await;
     let slow = server
         .recipe(json!({
             "name": "SLOW", "kind": "IMAGE", "private": false,
-            "locationId": location,
             "settings": { "maxWidth": 6000, "maxHeight": 4000, "maxBytes": 10_000, "format": "AVIF" },
         }))
         .await;
-    server.attach(&slow_root, &slow).await;
+    server.attach(&slow_root, &slow, &location).await;
     assert_eq!(server.press(&slow_root, &transcoder).await, 1);
     let mut status = engine.status();
     let in_hand = tokio::time::timeout(
