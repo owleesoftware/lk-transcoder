@@ -217,23 +217,24 @@ fn host_of(address: &str) -> String {
         .unwrap_or_else(|| "***".to_owned())
 }
 
-/// Where to fetch the original: `url` is signed; an original kept in a
-/// local store has `local` instead, its path on the home network, which the
-/// app reads in place.
+/// Where to fetch the original: `url` is signed; an original kept on a
+/// drive (local or network) has `drive` instead, its path, which the app
+/// reads in place.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
     #[serde(default)]
     pub url: Option<String>,
     #[serde(default)]
-    pub local: Option<LocalSource>,
+    pub drive: Option<DriveSource>,
     pub object_id: Uuid,
     pub size: u64,
 }
 
-/// An original in a local store: `\\host\share\folder\<object id>`.
+/// An original on a drive: `\\nas\share\folder\<object id>`,
+/// `D:\photos\<object id>` or `/Volumes/photos/<object id>`.
 #[derive(Clone, Debug, Deserialize)]
-pub struct LocalSource {
+pub struct DriveSource {
     pub path: String,
 }
 
@@ -241,7 +242,7 @@ impl fmt::Debug for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Source")
             .field("host", &self.url.as_deref().map(host_of))
-            .field("local", &self.local.is_some())
+            .field("drive", &self.drive.is_some())
             .field("object_id", &self.object_id)
             .field("size", &self.size)
             .finish()

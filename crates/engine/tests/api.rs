@@ -63,7 +63,7 @@ fn debug_hides_secrets() {
     assert!(text.contains("***"));
     let source = engine::api::Source {
         url: Some("https://bucket.example.org/o?X-Signature=sig123".into()),
-        local: None,
+        drive: None,
         object_id: Uuid::nil(),
         size: 1,
     };
@@ -214,7 +214,7 @@ async fn client_speaks_the_routes() {
         source.url.as_deref(),
         Some("https://bucket.example.org/o?sig=1")
     );
-    assert!(source.local.is_none());
+    assert!(source.drive.is_none());
     assert_eq!((source.size, source.object_id), (12, object));
 
     let plan = client

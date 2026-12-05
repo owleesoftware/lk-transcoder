@@ -224,10 +224,10 @@ async fn try_once(
     if source.size != size || source.object_id != object {
         return Err(failed("the server's answers about the original disagree"));
     }
-    // An original in a local store is read where it is: nothing is copied,
+    // An original on a drive is read where it is: nothing is copied,
     // so nothing goes into the cache, and no space is needed for it.
-    if let Some(local) = &source.local {
-        return in_place(&local.path, size, progress);
+    if let Some(drive) = &source.drive {
+        return in_place(&drive.path, size, progress);
     }
 
     // The download and the encode each need the original's size free.
@@ -319,33 +319,27 @@ async fn try_once(
     Ok(path)
 }
 
-/// The original at `path` in a local store, when it is there with the size
+/// The original at `path` on a drive, when it is there with the size
 /// the server knows. What Windows said goes into the detail: an unreadable
 /// share is most often a login the session does not have. The path is the
 /// store's, which the server gave.
 fn in_place(path: &str, size: u64, progress: &(dyn Fn(f32) + Sync)) -> Result<PathBuf, Failed> {
     let path = PathBuf::from(path);
-    let meta = std::fs::metadata(&path).map_err(|error| {
-        failed(format!(
-            "the original cannot be read in the local store: {error}"
-        ))
-    })?;
+    let meta = std::fs::metadata(&path)
+        .map_err(|error| failed(format!("the original cannot be read on the drive: {error}")))?;
     if !meta.is_file() {
-        return Err(failed("the original in the local store is not a file"));
+        return Err(failed("the original on the drive is not a file"));
     }
     if meta.len() != size {
         return Err(failed(format!(
-            "the original in the local store has {} bytes, not {size}",
+            "the original on the drive has {} bytes, not {size}",
             meta.len()
         )));
     }
     // Opened once, so that a share that lists the file but refuses to read
     // it fails here, not in the encoder.
-    std::fs::File::open(&path).map_err(|error| {
-        failed(format!(
-            "the original cannot be read in the local store: {error}"
-        ))
-    })?;
+    std::fs::File::open(&path)
+        .map_err(|error| failed(format!("the original cannot be read on the drive: {error}")))?;
     progress(1.0);
     Ok(path)
 }
