@@ -1178,6 +1178,17 @@ root: this repository is public and its build must never read a workspace's
   by `<scratch folder>` (`without_folders` in `job.rs`; a scratch root that
   is the data folder is `<data folder>`): a tool's line often quotes a
   file, and the path holds the name of the system's account.
+- An original kept on a drive, local or network, comes from `source` as
+  `drive.path` (`\\nas\share\folder\<object id>`, `D:\photos\<object id>`
+  or `/Volumes/photos/<object id>`) with no `url`: the app reads it in
+  place (`in_place` in `download.rs`), never copies it into the cache and
+  needs no room for it, and never deletes or writes it. It must be a file of the asset's size; otherwise, or when
+  Windows refuses it, the try fails with what Windows said, three tries,
+  then `download_failed`. A network drive's share is read with the login
+  of the desktop session the app runs in: a session that has not reached
+  the share (Explorer asks for a password once) fails "the user name or
+  password is incorrect". The server hands such a job's source only to
+  `0.3.0` or later; an older app is answered 426 for that job alone.
 - A signed address of the storage must be `https`; plain `http` to
   `localhost` or `127.0.0.1` is taken only when the paired server's own
   address is one of those two (`signed_address_allowed` in
@@ -1225,4 +1236,4 @@ root: this repository is public and its build must never read a workspace's
 - Secrets live outside the repo. Reading `.env*` is denied.
 - A pull request is merged only with its checks green.
 
-Last updated: 2026-12-01
+Last updated: 2026-12-02

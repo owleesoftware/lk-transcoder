@@ -139,15 +139,6 @@ async fn fetch(
         progress(1.0);
         return Ok(path);
     }
-    let needed = size.saturating_mul(2);
-    let free = host
-        .free_space(cache.dir())
-        .map_err(|_| JobError::NoSpace("the free space cannot be read".into()))?;
-    if free < needed {
-        return Err(JobError::NoSpace(format!(
-            "needs {needed} bytes free, has {free}"
-        )));
-    }
     let http =
         storage_client().ok_or_else(|| JobError::Download("the download cannot start".into()))?;
 
@@ -164,6 +155,7 @@ async fn fetch(
             &http,
             client,
             cache,
+            host,
             job,
             progress,
             cancel,
@@ -191,6 +183,7 @@ async fn try_once(
     http: &reqwest::Client,
     client: &Client,
     cache: &Cache,
+    host: &dyn Host,
     job: &Job,
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
@@ -231,11 +224,29 @@ async fn try_once(
     if source.size != size || source.object_id != object {
         return Err(failed("the server's answers about the original disagree"));
     }
+    // An original on a drive is read where it is: nothing is copied,
+    // so nothing goes into the cache, and no space is needed for it.
+    if let Some(drive) = &source.drive {
+        return in_place(&drive.path, size, progress);
+    }
+
+    // The download and the encode each need the original's size free.
+    let needed = size.saturating_mul(2);
+    let free = host
+        .free_space(cache.dir())
+        .map_err(|_| Failed::End(JobError::NoSpace("the free space cannot be read".into())))?;
+    if free < needed {
+        return Err(Failed::End(JobError::NoSpace(format!(
+            "needs {needed} bytes free, has {free}"
+        ))));
+    }
 
     // The address is signed and secret: it goes over https only (http for the
     // machine itself, when the server is on it too).
-    let address = url::Url::parse(&source.url)
-        .ok()
+    let address = source
+        .url
+        .as_deref()
+        .and_then(|u| url::Url::parse(u).ok())
         .filter(|a| crate::code::signed_address_allowed(a, client.server()));
     let Some(address) = address else {
         return Err(failed("the storage's address is not secure"));
@@ -304,6 +315,31 @@ async fn try_once(
     let path = cache
         .keep(object, size, SystemTime::now())
         .map_err(|_| failed("the file cannot be kept"))?;
+    progress(1.0);
+    Ok(path)
+}
+
+/// The original at `path` on a drive, when it is there with the size
+/// the server knows. What Windows said goes into the detail: an unreadable
+/// share is most often a login the session does not have. The path is the
+/// store's, which the server gave.
+fn in_place(path: &str, size: u64, progress: &(dyn Fn(f32) + Sync)) -> Result<PathBuf, Failed> {
+    let path = PathBuf::from(path);
+    let meta = std::fs::metadata(&path)
+        .map_err(|error| failed(format!("the original cannot be read on the drive: {error}")))?;
+    if !meta.is_file() {
+        return Err(failed("the original on the drive is not a file"));
+    }
+    if meta.len() != size {
+        return Err(failed(format!(
+            "the original on the drive has {} bytes, not {size}",
+            meta.len()
+        )));
+    }
+    // Opened once, so that a share that lists the file but refuses to read
+    // it fails here, not in the encoder.
+    std::fs::File::open(&path)
+        .map_err(|error| failed(format!("the original cannot be read on the drive: {error}")))?;
     progress(1.0);
     Ok(path)
 }
