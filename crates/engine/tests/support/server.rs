@@ -198,26 +198,28 @@ impl Server {
         Self::id_of(&answer, "location")
     }
 
-    /// A root directory at `location`; its id.
-    pub async fn root(&self, name: &str, location: &str) -> String {
-        let body = json!({ "name": name, "locationId": location });
+    /// A root directory; its id.
+    pub async fn root(&self, name: &str) -> String {
+        let body = json!({ "name": name });
         let answer = self
             .ok(201, Method::POST, "/library/directories", Some(body))
             .await;
         Self::id_of(&answer, "directory")
     }
 
-    /// Uploads `file` as an asset of `directory`; the asset's id.
+    /// Uploads `file` as an asset of `directory`, stored at `location`; the
+    /// asset's id.
     pub async fn upload(
         &self,
         directory: &str,
+        location: &str,
         name: &str,
         content_type: &str,
         file: &Path,
     ) -> String {
         let bytes = std::fs::read(file).expect("the file to upload");
         let body = json!({
-            "directoryId": directory, "name": name,
+            "directoryId": directory, "locationId": location, "name": name,
             "size": bytes.len(), "contentType": content_type,
         });
         let answer = self
@@ -251,12 +253,13 @@ impl Server {
         Self::id_of(&answer, "recipe")
     }
 
-    pub async fn attach(&self, directory: &str, recipe: &str) {
+    /// Attaches `recipe` to `directory`, its renditions stored at `location`.
+    pub async fn attach(&self, directory: &str, recipe: &str, location: &str) {
         self.ok(
             200,
             Method::PUT,
             &format!("/library/directories/{directory}/recipes/{recipe}"),
-            None,
+            Some(json!({ "locationId": location })),
         )
         .await;
     }
