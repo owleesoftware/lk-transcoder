@@ -165,7 +165,10 @@ pub struct JobInHand {
 }
 
 /// The server's `gpuEncoder` and `job` are fields without a default: they are
-/// sent as `null` when there is none.
+/// sent as `null` when there is none. `drives` is sent by the engine from
+/// 0.4.0 on, always, empty when no drive is found: the server takes it as the
+/// whole set found now. `None` leaves it out, as an app before 0.4.0 did,
+/// and the server then keeps what it had.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckIn {
@@ -173,6 +176,29 @@ pub struct CheckIn {
     pub gpu_encoder: Option<String>,
     pub paused: bool,
     pub job: Option<JobInHand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drives: Option<Vec<FoundDrive>>,
+}
+
+/// A drive this app found, re-read just before the check-in: its folder's
+/// marker is there and names the store. `proof` is the marker's secret, which
+/// the server checks; `Debug` hides it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundDrive {
+    pub location_id: Uuid,
+    pub path: String,
+    pub proof: String,
+}
+
+impl fmt::Debug for FoundDrive {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FoundDrive")
+            .field("location_id", &self.location_id)
+            .field("path", &self.path)
+            .field("proof", &"***")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -181,6 +207,26 @@ pub struct CheckInAnswer {
     pub name: String,
     pub cancelled: bool,
     pub job: Option<Job>,
+    /// The drives of the library that have been claimed, for the app to look
+    /// for. A server before 0.4.0's answers has none, and `null` is none.
+    #[serde(default, deserialize_with = "null_is_empty")]
+    pub drives: Vec<WantedDrive>,
+}
+
+/// A drive the server wants found: the store's location and its name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WantedDrive {
+    pub location_id: Uuid,
+    pub name: String,
+}
+
+fn null_is_empty<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// What `pair` answers; the key is a secret, so `Debug` hides it.

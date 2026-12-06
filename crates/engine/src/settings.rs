@@ -5,14 +5,19 @@
 //! folders of one's own copy of the tools (`ffmpegDir`, `vipsDir`: each an
 //! absolute path, or absent for the app's own download), and the folder of
 //! the scratch disk (`scratchDir`: an absolute path, or absent for the data
-//! folder itself). Nothing secret is ever kept there: the key is in the
-//! system's credential store.
+//! folder itself), and the drives this app has found (`drives`: each store's
+//! location id to the folder found, an absolute path). Nothing secret is ever
+//! kept there: the key is in the system's credential store, and a drive's
+//! proof is read from its marker each time it is sent.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 const FILE: &str = "settings.json";
 /// Written whole first, then renamed over `FILE`.
@@ -41,6 +46,11 @@ pub struct Settings {
     /// itself. The app works in a folder of its own inside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scratch_dir: Option<PathBuf>,
+    /// The folder of each drive this app found, by the store's location id:
+    /// found by the search or chosen in the picker, and kept while the drive
+    /// is away, so that it is read again when it comes back.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub drives: BTreeMap<Uuid, PathBuf>,
 }
 
 /// The limits of this device, as the person set them: each a whole number
@@ -156,7 +166,24 @@ pub fn load(data_dir: &Path) -> Settings {
         ffmpeg_dir: folder(&kept, "ffmpegDir"),
         vips_dir: folder(&kept, "vipsDir"),
         scratch_dir: folder(&kept, "scratchDir"),
+        drives: drives(&kept),
     }
+}
+
+/// The drives kept: each entry whose key is a location id and whose value is
+/// an absolute path; any other entry is left out.
+fn drives(kept: &Map<String, Value>) -> BTreeMap<Uuid, PathBuf> {
+    let Some(Value::Object(drives)) = kept.get("drives") else {
+        return BTreeMap::new();
+    };
+    drives
+        .iter()
+        .filter_map(|(id, path)| {
+            let id = Uuid::parse_str(id).ok()?;
+            let path = PathBuf::from(path.as_str()?);
+            path.is_absolute().then_some((id, path))
+        })
+        .collect()
 }
 
 /// The folder kept under `key`: an absolute path, else none (a relative one
@@ -174,6 +201,20 @@ fn limit(kept: &Map<String, Value>, key: &str) -> Option<u32> {
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .filter(|n| (1..=MAX_LIMIT).contains(n))
+}
+
+/// Held by each `update`: the app's commands and the engine's finder change
+/// the same file from different tasks, and neither may lose the other's change.
+static CHANGES: Mutex<()> = Mutex::new(());
+
+/// Loads the settings, changes them and saves them, one change at a time in
+/// this process; answers what was saved. Nothing is changed when the save fails.
+pub fn update(data_dir: &Path, change: impl FnOnce(&mut Settings)) -> std::io::Result<Settings> {
+    let _turn = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kept = load(data_dir);
+    change(&mut kept);
+    save(data_dir, &kept)?;
+    Ok(kept)
 }
 
 /// Keeps `settings` in `data_dir`, made if missing: written to a file of its

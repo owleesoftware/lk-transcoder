@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may ask of the back end: the app's eighteen commands (`check_in_again` checks in once more after the server's `update_required`; `choose_folder` opens the system's folder picker from Rust: none of the dialog plugin's own commands is granted; `open_lightkeeper` opens the browser at a constant address), the two of the update check, and listening to the events `view` and `close-asked`. The close of the window is handled in Rust and needs nothing here.",
+  "description": "What the main window may ask of the back end: the app's twenty commands (`check_in_again` checks in once more after the server's `update_required`; `choose_folder` opens the system's folder picker from Rust: none of the dialog plugin's own commands is granted; `search_drives` and `set_drive_folder` look for the drives the server wants, or keep one chosen in the picker; `open_lightkeeper` opens the browser at a constant address), the two of the update check, and listening to the events `view` and `close-asked`. The close of the window is handled in Rust and needs nothing here.",
   "windows": ["main"],
   "permissions": [
     "allow-view",
@@ -15,6 +15,8 @@
     "allow-set-scratch-dir",
     "allow-retry-scratch",
     "allow-choose-folder",
+    "allow-search-drives",
+    "allow-set-drive-folder",
     "allow-show-licences",
     "allow-open-lightkeeper",
     "allow-clear-cache",

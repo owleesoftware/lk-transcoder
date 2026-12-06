@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use engine::api::{
-    ApiError, CheckIn, Client, Credentials, ImageSettings, JobInHand, Kind, Metadata, Output,
-    PairedTranscoder, Reason, SentPart, VideoSettings, pair,
+    ApiError, CheckIn, CheckInAnswer, Client, Credentials, FoundDrive, ImageSettings, JobInHand,
+    Kind, Metadata, Output, PairedTranscoder, Reason, SentPart, VideoSettings, WantedDrive, pair,
 };
 use engine::code::{CodeError, PairingCode, parse_code};
 use serde_json::json;
@@ -196,6 +196,7 @@ async fn client_speaks_the_routes() {
                 id: job,
                 progress: 40,
             }),
+            drives: None,
         })
         .await
         .unwrap();
@@ -306,6 +307,7 @@ async fn check_in_without_a_job_or_with_a_cancel() {
             gpu_encoder: Some("nvenc".into()),
             paused: true,
             job: None,
+            drives: None,
         })
         .await
         .unwrap();
@@ -315,6 +317,67 @@ async fn check_in_without_a_job_or_with_a_cancel() {
         body_of(&seen[0]),
         json!({"appVersion": "0.2.0", "gpuEncoder": "nvenc", "paused": true, "job": null})
     );
+}
+
+/// From 0.4.0 the check-in says the drives found, with each marker's proof,
+/// and the answer names the drives wanted.
+#[tokio::test]
+async fn check_in_says_the_drives_found_and_hears_those_wanted() {
+    let server = MockServer::start().await;
+    let (found, wanted) = (Uuid::from_u128(21), Uuid::from_u128(22));
+    Mock::given(method("POST"))
+        .and(path("/library/transcoder/check-in"))
+        .respond_with(json_answer(
+            200,
+            json!({"name": "Desk", "cancelled": false, "job": null,
+                   "drives": [{"locationId": wanted, "name": "photos"}]}),
+        ))
+        .mount(&server)
+        .await;
+    let drive = FoundDrive {
+        location_id: found,
+        path: r"\\nas\photos".into(),
+        proof: "the-proof".into(),
+    };
+    let answer = client(&server)
+        .check_in(&CheckIn {
+            drives: Some(vec![drive.clone()]),
+            ..check()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        answer.drives,
+        [WantedDrive {
+            location_id: wanted,
+            name: "photos".into()
+        }]
+    );
+    let seen = server.received_requests().await.unwrap();
+    assert_eq!(
+        body_of(&seen[0])["drives"],
+        json!([{"locationId": found, "path": r"\\nas\photos", "proof": "the-proof"}])
+    );
+    assert!(!format!("{drive:?}").contains("the-proof"));
+    // None found is an empty list, never left out.
+    let none = serde_json::to_value(CheckIn {
+        drives: Some(Vec::new()),
+        ..check()
+    })
+    .unwrap();
+    assert_eq!(none["drives"], json!([]));
+}
+
+/// A server before 0.4.0 answers no `drives`; `null` is none too.
+#[test]
+fn an_answer_without_drives_wants_none() {
+    for answer in [
+        json!({"name": "Desk", "cancelled": false, "job": null}),
+        json!({"name": "Desk", "cancelled": false, "job": null, "drives": null}),
+    ] {
+        let read: CheckInAnswer = serde_json::from_value(answer).unwrap();
+        assert!(read.drives.is_empty());
+    }
 }
 
 #[tokio::test]
@@ -359,6 +422,7 @@ async fn client_maps_refusals() {
         gpu_encoder: None,
         paused: false,
         job: None,
+        drives: None,
     };
     assert!(matches!(
         client.check_in(&check).await,
@@ -427,6 +491,7 @@ fn check() -> CheckIn {
         gpu_encoder: None,
         paused: false,
         job: None,
+        drives: None,
     }
 }
 

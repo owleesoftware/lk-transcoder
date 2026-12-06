@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::api::{ApiError, CheckIn, CheckInAnswer, Client, Credentials, Job, JobInHand, Kind};
 use crate::cache::Cache;
+use crate::drives::{Finder, Reads, Searched};
 use crate::host::Host;
 use crate::job::{
     Encoders, JobContext, LOST_JOB, Outcome, Progress, SERVER_WAIT_CAP, Stage, Waits, report_lost,
@@ -37,6 +38,8 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 /// How many finished jobs the status keeps.
 const RECENT: usize = 20;
+/// How often the drives still missing are looked for again.
+const SEARCH_EVERY: Duration = Duration::from_secs(10 * 60);
 
 /// The time of `Finished::at` and of the sweeps: the one place the clock is read.
 fn now() -> SystemTime {
@@ -157,6 +160,21 @@ pub struct Status {
     /// bytes of their originals and of their variants, kept in the data
     /// folder's `stats.json`.
     pub stats: Stats,
+    /// The drives the server wants found, in the order of its last answer.
+    pub drives: Vec<DriveStatus>,
+    /// The drives missing are being looked for.
+    pub searching_drives: bool,
+}
+
+/// A drive the server wants found, and where this app found it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveStatus {
+    pub location_id: Uuid,
+    pub name: String,
+    /// The folder, when its marker was read at the last look; none while it
+    /// is missing.
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -507,6 +525,8 @@ impl Engine {
             tools_missing: false,
             scratch_missing: false,
             stats: stats::load(&config.data_dir),
+            drives: Vec::new(),
+            searching_drives: false,
         };
         let (status_tx, status_rx) = watch::channel(status);
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
@@ -537,6 +557,7 @@ impl Engine {
             gpu_search: tuning.gpu,
             every: config.check_in_every,
             tools_present: config.tools_present,
+            finder: Finder::new(kept.drives),
             app_version: config.app_version,
             status: status_tx,
             paused: false,
@@ -565,6 +586,10 @@ enum Command {
     StopIfIdle(oneshot::Sender<bool>),
     /// One check-in now, after `update_required`; at work, nothing is sent.
     CheckInAgain(oneshot::Sender<CheckedAgain>),
+    /// Look for the drives missing now ("search again").
+    SearchDrives,
+    /// A folder chosen in the picker, its marker checked, and kept.
+    DriveChosen(Uuid, PathBuf),
 }
 
 /// What a check-in asked again (`Handle::check_in_again`) found.
@@ -659,6 +684,19 @@ impl Handle {
         answer.await.unwrap_or(CheckedAgain::Unreachable)
     }
 
+    /// Looks for the drives missing at once, or once more as soon as the
+    /// search under way ends. Nothing while the work is stopped.
+    pub fn search_drives(&self) {
+        let _ = self.commands.send(Command::SearchDrives);
+    }
+
+    /// The folder of `location`, chosen in the picker and kept
+    /// (`drives::choose`): shown found, and read again and sent from the next
+    /// check-in on.
+    pub fn drive_chosen(&self, location: Uuid, path: PathBuf) {
+        let _ = self.commands.send(Command::DriveChosen(location, path));
+    }
+
     /// What `stop` does first, without waiting: the job in hand is cancelled
     /// and the loop ends, and a `stop_if_idle` waiting answers. A quit asks
     /// it before it waits for anything.
@@ -717,16 +755,33 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
-/// A check-in sent and not yet answered, with the job it named.
+/// A check-in answered (or not), with the kept drives read again for it.
+struct Answered {
+    reads: Reads,
+    answer: Result<CheckInAnswer, ApiError>,
+}
+
+/// A check-in sent and not yet answered, with the job it named. The kept
+/// drives are read again first, on threads that may wait, so a drive that
+/// does not answer never holds the loop.
 struct InFlight {
     named: Option<Uuid>,
-    answer: CheckInFuture<'static>,
+    answer: Pin<Box<dyn Future<Output = Answered> + Send>>,
 }
 
 /// The answer to the check-in out, or never when none is out.
-async fn answer_of(in_flight: &mut Option<InFlight>) -> Result<CheckInAnswer, ApiError> {
+async fn answer_of(in_flight: &mut Option<InFlight>) -> Answered {
     match in_flight {
         Some(f) => f.answer.as_mut().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// What the search under way found, or never when none is under way.
+async fn search_end(searching: &mut Option<JoinHandle<Searched>>) -> Searched {
+    match searching {
+        // A search that panicked found nothing.
+        Some(task) => task.await.unwrap_or_default(),
         None => std::future::pending().await,
     }
 }
@@ -775,6 +830,8 @@ struct Loop {
     gpu_search: GpuSearch,
     every: Duration,
     tools_present: ToolsPresent,
+    /// The drives wanted, kept and found.
+    finder: Finder,
     app_version: String,
     status: watch::Sender<Status>,
     paused: bool,
@@ -847,8 +904,19 @@ impl Loop {
             sweeps.set_missed_tick_behavior(MissedTickBehavior::Delay);
             let mut refresh = interval(PROGRESS_EVERY);
             refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            // The search for the drives missing: when the next is due, the one
+            // under way, and whether one more was asked for meanwhile.
+            let mut next_search: Option<Instant> = None;
+            let mut searching: Option<JoinHandle<Searched>> = None;
+            let mut search_again = false;
             if let Some(answer) = resumed.take() {
                 next_at = Instant::now() + self.every;
+                self.schedule_search(
+                    &answer,
+                    &mut next_search,
+                    searching.is_some(),
+                    &mut search_again,
+                );
                 self.answered(answer, None, &mut in_hand);
             }
             // The loop ends only with the connection it leaves: a key refused, or
@@ -869,6 +937,8 @@ impl Loop {
                             let _ = reply.send(true);
                             return;
                         }
+                        Command::SearchDrives if searching.is_some() => search_again = true,
+                        Command::SearchDrives => next_search = Some(Instant::now()),
                         command => self.command(command, in_hand.as_ref()),
                     },
                     outcome = job_end(&mut in_hand) => {
@@ -898,11 +968,13 @@ impl Loop {
                             next_at = at;
                         }
                     }
-                    answer = answer_of(&mut in_flight) => {
+                    answered = answer_of(&mut in_flight) => {
                         let named = in_flight.take().expect("the check-in answered is out").named;
-                        match answer {
+                        self.read_again(answered.reads);
+                        match answered.answer {
                             Ok(answer) => {
                                 failures = 0;
+                                self.schedule_search(&answer, &mut next_search, searching.is_some(), &mut search_again);
                                 next_at = after_end.unwrap_or_else(|| Instant::now() + self.every);
                                 // A job offered again after it ended unreported
                                 // is started, but the check-in after its next end
@@ -977,8 +1049,27 @@ impl Loop {
                     }
                     _ = refresh.tick(), if in_hand.is_some() => self.copy_progress(&mut in_hand),
                     _ = sweeps.tick() => self.sweep(in_hand.as_ref().map(|h| h.job.asset.object_id)),
+                    () = sleep_until(next_search.unwrap_or(next_at)), if next_search.is_some() && searching.is_none() => {
+                        next_search = None;
+                        searching = Some(self.start_search());
+                    }
+                    found = search_end(&mut searching) => {
+                        searching = None;
+                        self.searched(found);
+                        next_search = if std::mem::take(&mut search_again) {
+                            Some(Instant::now())
+                        } else if self.finder.missing().is_empty() {
+                            None
+                        } else {
+                            Some(Instant::now() + SEARCH_EVERY)
+                        };
+                    }
                 }
             };
+            // A search under way is left to end on its own: what it finds is
+            // not kept, and the next work looks again.
+            drop(searching);
+            self.publish(|s| s.searching_drives = false);
             // A key refused, or `update_required`: the work ends and no request
             // is sent again. The job in hand is cancelled and reports nothing
             // (on `update_required` the server has put it back already). The
@@ -1026,12 +1117,13 @@ impl Loop {
                                 continue;
                             }
                             let call = self.send_check_in(None);
-                            let answer = tokio::select! {
+                            let answered = tokio::select! {
                                 biased;
                                 () = shutdown.cancelled() => return,
-                                answer = call.answer => answer,
+                                answered = call.answer => answered,
                             };
-                            match answer {
+                            self.read_again(answered.reads);
+                            match answered.answer {
                                 Ok(answer) => {
                                     let _ = reply.send(CheckedAgain::Working);
                                     resumed = Some(answer);
@@ -1069,8 +1161,9 @@ impl Loop {
         });
     }
 
-    fn send_check_in(&self, in_hand: Option<&InHand>) -> InFlight {
-        let body = CheckIn {
+    fn send_check_in(&mut self, in_hand: Option<&InHand>) -> InFlight {
+        let reads = self.finder.read_again();
+        let mut body = CheckIn {
             app_version: self.app_version.clone(),
             gpu_encoder: self
                 .ctx
@@ -1083,13 +1176,77 @@ impl Loop {
                 id: h.job.id,
                 progress: h.progress.percent(),
             }),
+            drives: None,
         };
         let named = body.job.as_ref().map(|j| j.id);
         let call = self.check_in.clone();
         InFlight {
             named,
-            answer: Box::pin(async move { call.check_in(&body).await }),
+            answer: Box::pin(async move {
+                let reads = reads.finish().await;
+                body.drives = Some(reads.found());
+                let answer = call.check_in(&body).await;
+                Answered { reads, answer }
+            }),
         }
+    }
+
+    /// Takes in what the kept drives' reads for a check-in found.
+    fn read_again(&mut self, reads: Reads) {
+        self.finder.read(reads);
+        self.publish_drives();
+    }
+
+    /// Takes the drives wanted from an answer, and when the next search is
+    /// due: at once for a drive newly wanted and not found (once the search
+    /// under way ends, when one is); none while every drive is found; else,
+    /// when none is due or under way, in ten minutes.
+    fn schedule_search(
+        &mut self,
+        answer: &CheckInAnswer,
+        next_search: &mut Option<Instant>,
+        searching: bool,
+        search_again: &mut bool,
+    ) {
+        let gained = self.finder.want(answer.drives.clone());
+        if gained && searching {
+            *search_again = true;
+        } else if gained {
+            *next_search = Some(Instant::now());
+        } else if self.finder.missing().is_empty() {
+            *next_search = None;
+        } else if next_search.is_none() && !searching {
+            *next_search = Some(Instant::now() + SEARCH_EVERY);
+        }
+        self.publish_drives();
+    }
+
+    /// Looks for the drives missing from the system's roots, on a thread
+    /// that may wait: a share that does not answer holds nothing else.
+    fn start_search(&self) -> JoinHandle<Searched> {
+        let (host, missing) = (self.ctx.host.clone(), self.finder.missing());
+        self.publish(|s| s.searching_drives = true);
+        tokio::task::spawn_blocking(move || crate::drives::search(&host.drive_roots(), &missing))
+    }
+
+    /// Keeps and shows what a search found. A save that fails is not shown:
+    /// the drive is used meanwhile, and found again at the next start.
+    fn searched(&mut self, found: Searched) {
+        if !found.is_empty() {
+            let _ = settings::update(&self.ctx.data_dir, |kept| {
+                for (id, drive) in &found {
+                    kept.drives.insert(*id, drive.path.clone());
+                }
+            });
+        }
+        self.finder.found(found);
+        self.publish(|s| s.searching_drives = false);
+        self.publish_drives();
+    }
+
+    fn publish_drives(&self) {
+        let drives = self.finder.status();
+        self.publish(|s| s.drives = drives);
     }
 
     /// `named` is the job the answered check-in named: its `cancelled` is about
@@ -1283,6 +1440,12 @@ impl Loop {
             // At work (or still looking for the GPU): nothing to ask again.
             Command::CheckInAgain(reply) => {
                 let _ = reply.send(CheckedAgain::Working);
+            }
+            // Only the work's loop searches.
+            Command::SearchDrives => {}
+            Command::DriveChosen(location, path) => {
+                self.finder.chosen(location, path);
+                self.publish_drives();
             }
             Command::ClearCache(reply) => {
                 // The original of the job in hand stays, and its download's part

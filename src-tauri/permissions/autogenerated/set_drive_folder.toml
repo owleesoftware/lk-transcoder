@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-drive-folder"
+description = "Enables the set_drive_folder command without any pre-configured scope."
+commands.allow = ["set_drive_folder"]
+
+[[permission]]
+identifier = "deny-set-drive-folder"
+description = "Denies the set_drive_folder command without any pre-configured scope."
+commands.deny = ["set_drive_folder"]

@@ -6,6 +6,7 @@ pub mod app;
 pub mod host;
 pub mod licences;
 pub mod lightkeeper;
+pub mod roots;
 pub mod store;
 pub mod update;
 
@@ -150,7 +151,7 @@ async fn retry_scratch(app: State<'_, App>) -> Result<(), String> {
 
 /// The system's folder picker, over the window: the folder chosen, or
 /// `null`. The page gives no path; it saves the answer through
-/// `set_tools_dirs` or `set_scratch_dir`.
+/// `set_tools_dirs`, `set_scratch_dir` or `set_drive_folder`.
 #[tauri::command]
 async fn choose_folder(handle: AppHandle) -> Result<Option<String>, ()> {
     let (chosen, answer) = tokio::sync::oneshot::channel();
@@ -165,6 +166,28 @@ async fn choose_folder(handle: AppHandle) -> Result<Option<String>, ()> {
     Ok(folder
         .and_then(|folder| folder.into_path().ok())
         .map(|path| path.to_string_lossy().into_owned()))
+}
+
+/// Looks for the drives the server wants and this app has not found, at once.
+#[tauri::command]
+fn search_drives(app: State<'_, App>) {
+    app.search_drives();
+}
+
+/// Keeps a folder chosen in the picker (`choose_folder`) as the drive of the
+/// store `location_id`, when its marker names that store; the error is the
+/// word `other`, `folder` or `settings`. The marker is read on a thread that
+/// may wait: the folder may be on a share that is slow to answer.
+#[tauri::command]
+async fn set_drive_folder(
+    app: State<'_, App>,
+    location_id: uuid::Uuid,
+    folder: String,
+) -> Result<(), String> {
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || app.set_drive_folder(location_id, folder))
+        .await
+        .map_err(|_| "settings".to_owned())?
 }
 
 #[tauri::command]
@@ -396,6 +419,8 @@ fn run_with(store: Arc<dyn CredentialStore>) {
             set_scratch_dir,
             retry_scratch,
             choose_folder,
+            search_drives,
+            set_drive_folder,
             show_licences,
             open_lightkeeper,
             clear_cache,
