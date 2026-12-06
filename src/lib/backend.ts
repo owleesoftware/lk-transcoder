@@ -111,6 +111,24 @@ export const backend: Backend = {
 			return word === 'unusable' ? word : 'settings';
 		}
 	},
+	searchDrives: async () => {
+		try {
+			await invoke('search_drives');
+			return true;
+		} catch {
+			return false;
+		}
+	},
+	// The folder comes from the system's picker (`chooseFolder`).
+	setDriveFolder: async (locationId, folder) => {
+		try {
+			await invoke('set_drive_folder', { locationId, folder });
+			return null;
+		} catch (word) {
+			// A refused permission or a broken bridge is said as not saved.
+			return word === 'other' || word === 'folder' ? word : 'settings';
+		}
+	},
 	onView: (handler) => listen<View>('view', (event) => handler(event.payload)),
 	onCloseAsked: (handler) => listen('close-asked', () => handler())
 };

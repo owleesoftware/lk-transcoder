@@ -65,6 +65,13 @@ export interface GpuSkipped {
 	reason: string;
 }
 
+/** A drive the server wants found: `path` is where this app found it, `null` while it is not found. */
+export interface DriveStatus {
+	locationId: string;
+	name: string;
+	path: string | null;
+}
+
 /** The engine's status, as it sends it. */
 export interface Status {
 	name: string | null;
@@ -96,6 +103,10 @@ export interface Status {
 	toolsMissing: boolean;
 	/** What this PC has processed, kept in the data folder's `stats.json`. */
 	stats: Stats;
+	/** The drives the server wants found, in its order. */
+	drives: DriveStatus[];
+	/** The drives not found are being looked for. */
+	searchingDrives: boolean;
 }
 
 /** The jobs of one kind that ended done: how many, and the bytes of their originals and of their variants. */
@@ -242,6 +253,10 @@ export interface Backend {
 	setScratchDir(dir: string | null): Promise<string | null>;
 	/** Tries the scratch folder kept again; `null` once the engine runs there, else `unusable` (or `settings` for a failed command). */
 	retryScratch(): Promise<string | null>;
+	/** Looks for the drives not found, at once; whether it reached the back end. */
+	searchDrives(): Promise<boolean>;
+	/** Keeps a folder chosen in the picker as a drive's; `null` once kept, else `other` (not that drive), `folder` or `settings`. */
+	setDriveFolder(locationId: string, folder: string): Promise<string | null>;
 	onView(handler: (view: View) => void): Promise<() => void>;
 	onCloseAsked(handler: () => void): Promise<() => void>;
 }
@@ -316,6 +331,11 @@ export class AppState {
 	scratchError = $state<string | null>(null);
 	/** A change or a try of the scratch folder has not answered yet. */
 	#scratchPending = $state(false);
+
+	/** The word the last folder chosen for a drive answered, by the drive's location id. */
+	#driveErrors = $state<Record<string, string>>({});
+	/** The drive whose folder chosen is being kept. */
+	#drivePending = $state<string | null>(null);
 
 	#backend: Backend;
 	#heard = false;
@@ -683,6 +703,44 @@ export class AppState {
 	get scratchMessage(): string {
 		if (!this.scratchError) return '';
 		return text.scratch.errors[this.scratchError] ?? text.settings.softwareFailed;
+	}
+
+	/** The system's folder picker for `drive`; the folder chosen is kept when its marker is that drive's. */
+	async chooseDriveFolder(drive: DriveStatus) {
+		if (this.#drivePending) return;
+		let chosen: string | null;
+		try {
+			chosen = await this.#backend.chooseFolder();
+		} catch {
+			this.#driveErrors = { ...this.#driveErrors, [drive.locationId]: 'settings' };
+			return;
+		}
+		if (!chosen) return;
+		this.#drivePending = drive.locationId;
+		try {
+			const word = await this.#backend.setDriveFolder(drive.locationId, chosen);
+			const { [drive.locationId]: _, ...others } = this.#driveErrors;
+			this.#driveErrors = word ? { ...others, [drive.locationId]: word } : others;
+		} finally {
+			this.#drivePending = null;
+		}
+	}
+
+	/** A folder chosen for a drive is being kept: the buttons wait. */
+	get driveBusy(): boolean {
+		return this.#drivePending !== null;
+	}
+
+	/** The sentence under a drive not found, after a folder chosen for it was refused. */
+	driveMessage(drive: DriveStatus): string {
+		const word = drive.path ? undefined : this.#driveErrors[drive.locationId];
+		if (!word) return '';
+		return word === 'other' ? text.drives.notThat(drive.name) : text.settings.softwareFailed;
+	}
+
+	/** "search again". */
+	async searchDrives() {
+		await this.#backend.searchDrives();
 	}
 
 	get screen(): View['screen'] | null {

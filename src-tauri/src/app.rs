@@ -33,6 +33,7 @@ use std::time::Duration;
 use engine::api::{ApiError, Credentials, pair};
 use engine::cache::Cache;
 use engine::code::{CodeError, parse_code};
+use engine::drives::{self, ChooseError};
 use engine::engine::{
     CheckedAgain, Config, Connection, Engine, GpuSearch, Handle, StartError, Status, ToolsPresent,
     Tuning, lock_data_dir, prove_writable,
@@ -45,6 +46,7 @@ use serde::Serialize;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use crate::store::CredentialStore;
 
@@ -677,10 +679,10 @@ impl App {
             // Held while saving, as the other settings are, so that a change
             // of one of them meanwhile is not lost.
             let _running = self.inner.running();
-            let mut kept = settings::load(&self.inner.data_dir);
-            kept.ffmpeg_dir = ffmpeg_dir;
-            kept.vips_dir = vips_dir;
-            settings::save(&self.inner.data_dir, &kept).map(|()| kept)
+            settings::update(&self.inner.data_dir, |kept| {
+                kept.ffmpeg_dir = ffmpeg_dir;
+                kept.vips_dir = vips_dir;
+            })
         };
         let Ok(kept) = saved else {
             // The engine stopped and a look cancelled above answered nothing:
@@ -828,9 +830,8 @@ impl App {
     pub fn set_force_software(&self, on: bool) -> Result<(), String> {
         // Held while saving, so that two quick changes are kept in order.
         let running = self.inner.running();
-        let mut kept = settings::load(&self.inner.data_dir);
-        kept.force_software = on;
-        settings::save(&self.inner.data_dir, &kept).map_err(|_| "settings".to_owned())?;
+        settings::update(&self.inner.data_dir, |kept| kept.force_software = on)
+            .map_err(|_| "settings".to_owned())?;
         if let Some(running) = running.as_ref() {
             running.handle.set_force_software(on);
         }
@@ -846,11 +847,40 @@ impl App {
             return Err("limits".to_owned());
         }
         let running = self.inner.running();
-        let mut kept = settings::load(&self.inner.data_dir);
-        kept.limits = limits;
-        settings::save(&self.inner.data_dir, &kept).map_err(|_| "settings".to_owned())?;
+        settings::update(&self.inner.data_dir, |kept| kept.limits = limits)
+            .map_err(|_| "settings".to_owned())?;
         if let Some(running) = running.as_ref() {
             running.handle.set_limits(limits);
+        }
+        Ok(())
+    }
+
+    /// Looks for the drives the server wants and this app has not found, at
+    /// once ("search again"). Nothing while no engine runs.
+    pub fn search_drives(&self) {
+        if let Some(running) = self.inner.running().as_ref() {
+            running.handle.search_drives();
+        }
+    }
+
+    /// Keeps `folder`, chosen in the system's picker, as the drive of the
+    /// store `location`, when its marker names that store, and gives it to
+    /// the engine. The error is a word: `other` (its marker is missing or
+    /// names another store), `folder` (not a whole path) or `settings` (it
+    /// was not saved); in each case nothing changed. The marker is read
+    /// before any lock is taken: the folder may be on a share that is slow
+    /// to answer.
+    pub fn set_drive_folder(&self, location: Uuid, folder: String) -> Result<(), String> {
+        let folder = self::folder(Some(folder))?.ok_or_else(|| "folder".to_owned())?;
+        let kept = drives::choose(&self.inner.data_dir, location, &folder).map_err(|e| {
+            match e {
+                ChooseError::NotThatStore => "other",
+                ChooseError::Settings(_) => "settings",
+            }
+            .to_owned()
+        })?;
+        if let Some(running) = self.inner.running().as_ref() {
+            running.handle.drive_chosen(location, kept);
         }
         Ok(())
     }
@@ -1365,9 +1395,11 @@ impl Inner {
     fn save_scratch(&self, chosen: Option<PathBuf>) -> std::io::Result<Option<PathBuf>> {
         let saved = {
             let _running = self.running();
-            let mut kept = settings::load(&self.data_dir);
-            let before = std::mem::replace(&mut kept.scratch_dir, chosen);
-            settings::save(&self.data_dir, &kept).map(|()| (before, kept))
+            let mut before = None;
+            settings::update(&self.data_dir, |kept| {
+                before = std::mem::replace(&mut kept.scratch_dir, chosen);
+            })
+            .map(|kept| (before, kept))
         };
         let (before, kept) = saved?;
         self.publish(|view| {

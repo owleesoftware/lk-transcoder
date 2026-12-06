@@ -33,13 +33,22 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync", "rt", "time", "macros"] }
 tokio-util = "0.7.20"
 url = "2.5.9"
+uuid = { version = "1.29.3", features = ["serde"] }
 
 # `ShellExecuteW`, which opens Lightkeeper's address in the default browser
-# (`open_lightkeeper`), with COM initialised on its thread; the app already
-# links this crate through Tauri.
+# (`open_lightkeeper`), with COM initialised on its thread; and the places a
+# drive is looked for from (`roots.rs`): the drive letters, the network's
+# connections and each host's shares. The app already links this crate
+# through Tauri. `mdns-sd` hears the hosts that announce SMB on the local
+# network; without its default features it takes no async runtime and logs
+# nothing.
 [target.'cfg(windows)'.dependencies]
+mdns-sd = { version = "0.22.1", default-features = false }
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
+  "Win32_NetworkManagement_NetManagement",
+  "Win32_NetworkManagement_WNet",
+  "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
@@ -48,5 +57,4 @@ windows-sys = { version = "0.61.2", features = [
 [dev-dependencies]
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net"] }
-uuid = "1.29.3"
 wiremock = "0.6.5"

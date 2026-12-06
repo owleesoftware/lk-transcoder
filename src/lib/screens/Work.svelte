@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { AppState, Finished, Status } from '$lib/app.svelte';
 	import Button from '$lib/components/Button.svelte';
+	import Drives from '$lib/components/Drives.svelte';
 	import Icon from '$lib/components/Icon.svelte';
 	import ScratchDisk from '$lib/components/ScratchDisk.svelte';
 	import Toggle from '$lib/components/Toggle.svelte';
@@ -134,6 +135,8 @@
 	{/if}
 
 	<ScratchDisk {app} {status} />
+
+	<Drives {app} {status} />
 
 	<section class="flex flex-col gap-2" aria-label={text.update.check}>
 		<p class="font-bold">{text.settings.version(app.view?.version ?? '')}</p>

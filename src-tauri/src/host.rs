@@ -1,7 +1,8 @@
-//! The real `Host`: free space through `fs4`, and a `keepawake` guard that
-//! keeps the system from idle sleep while a job runs. The display is left alone.
+//! The real `Host`: free space through `fs4`, a `keepawake` guard that
+//! keeps the system from idle sleep while a job runs (the display is left
+//! alone), and the places a drive is looked for from (`roots.rs`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc::{Sender, channel};
 
@@ -76,6 +77,10 @@ impl Host for SystemHost {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .send(on);
+    }
+
+    fn drive_roots(&self) -> Vec<PathBuf> {
+        crate::roots::system_roots()
     }
 }
 

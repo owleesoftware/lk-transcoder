@@ -21,6 +21,8 @@ fn main() {
         "set_scratch_dir",
         "retry_scratch",
         "choose_folder",
+        "search_drives",
+        "set_drive_folder",
         "show_licences",
         "open_lightkeeper",
         "clear_cache",

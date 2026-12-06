@@ -21,6 +21,8 @@ const status: Status = {
 	forceSoftware: false,
 	limits: {},
 	toolsMissing: false,
+	drives: [],
+	searchingDrives: false,
 	stats: {
 		images: { count: 0, originalBytes: 0, variantBytes: 0 },
 		videos: { count: 0, originalBytes: 0, variantBytes: 0 }
@@ -40,7 +42,8 @@ function fake(
 	chosen: string | null = null,
 	fetchAnswer: string | null = null,
 	fetchEnds: Promise<void> = Promise.resolve(),
-	checkedAgain: string[] = []
+	checkedAgain: string[] = [],
+	driveAnswer: string | null = null
 ) {
 	const calls: string[] = [];
 	/** The `again` of each update check, in order. */
@@ -126,6 +129,14 @@ function fake(
 		retryScratch: async () => {
 			calls.push('retryScratch');
 			return dirsAnswer;
+		},
+		searchDrives: async () => {
+			calls.push('searchDrives');
+			return true;
+		},
+		setDriveFolder: async (locationId, folder) => {
+			calls.push(`setDriveFolder ${locationId} ${folder}`);
+			return driveAnswer;
 		},
 		onView: async (handler) => {
 			sendView = handler;
@@ -642,6 +653,64 @@ describe('tools_held_and_busy', () => {
 		expect(app.dirsMessage).toBe('');
 		f.sendView({ ...workView, tools: { ...READY, pins: PINS } });
 		expect(app.toolsHeld).toBe(false);
+	});
+});
+
+describe('drives', () => {
+	const PHOTOS = { locationId: 'a1', name: 'photos', path: null };
+	const withDrives = (drives: Status['drives']): View => ({ ...workView, status: { ...status, drives } });
+	const pick = (chosen: string | null, answer: string | null) =>
+		fake(withDrives([PHOTOS]), null, async () => null, null, chosen, null, Promise.resolve(), [], answer);
+
+	test('a folder chosen for a drive is given with its id', async () => {
+		const f = pick('E:\\photos', null);
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.chooseDriveFolder(PHOTOS);
+		expect(f.calls).toEqual(['view', 'chooseFolder', 'setDriveFolder a1 E:\\photos']);
+		expect(app.driveMessage(PHOTOS)).toBe('');
+	});
+
+	test('a folder of another store is said to be not that drive, until it is found', async () => {
+		const f = pick('E:\\theirs', 'other');
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.chooseDriveFolder(PHOTOS);
+		expect(app.driveMessage(PHOTOS)).toBe('that folder is not photos.');
+		expect(app.driveMessage({ ...PHOTOS, locationId: 'b2', name: 'videos' })).toBe('');
+		expect(app.driveMessage({ ...PHOTOS, path: 'E:\\photos' })).toBe('');
+	});
+
+	test('a folder not saved, or a picker that failed, is said', async () => {
+		const f = pick('E:\\photos', 'settings');
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.chooseDriveFolder(PHOTOS);
+		expect(app.driveMessage(PHOTOS)).toBe('the setting could not be saved. try again.');
+		const broken = fake(withDrives([PHOTOS]));
+		broken.backend.chooseFolder = async () => {
+			throw new Error('no picker');
+		};
+		const again = new AppState(broken.backend);
+		await again.init();
+		await again.chooseDriveFolder(PHOTOS);
+		expect(again.driveMessage(PHOTOS)).toBe('the setting could not be saved. try again.');
+	});
+
+	test('a picker closed without a folder changes nothing', async () => {
+		const f = pick(null, null);
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.chooseDriveFolder(PHOTOS);
+		expect(f.calls).toEqual(['view', 'chooseFolder']);
+	});
+
+	test('search again asks the back end', async () => {
+		const f = pick(null, null);
+		const app = new AppState(f.backend);
+		await app.init();
+		await app.searchDrives();
+		expect(f.calls).toEqual(['view', 'searchDrives']);
 	});
 });
 

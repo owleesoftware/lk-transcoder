@@ -427,7 +427,7 @@ async fn check_in_says_what_the_app_is_doing() {
     let bodies = w.check_in_bodies().await;
     assert_eq!(
         bodies[0],
-        json!({ "appVersion": engine::VERSION, "gpuEncoder": null, "paused": false, "job": null })
+        json!({ "appVersion": engine::VERSION, "gpuEncoder": null, "paused": false, "job": null, "drives": [] })
     );
     let with_job: Vec<&Value> = bodies.iter().filter(|b| !b["job"].is_null()).collect();
     assert!(!with_job.is_empty());
@@ -697,6 +697,7 @@ impl CheckInCall for AwayThenBack {
                     name: NAME.into(),
                     cancelled: false,
                     job: None,
+                    drives: Vec::new(),
                 }),
             }
         });
@@ -1341,6 +1342,7 @@ impl CheckInCall for LateCancel {
                 name: NAME.into(),
                 cancelled,
                 job,
+                drives: Vec::new(),
             };
             if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
                 let mut first: Job = job(1);
@@ -1460,6 +1462,7 @@ async fn the_hourly_sweep_keeps_the_original_in_use() {
             name: NAME.into(),
             cancelled: false,
             job: (n == 0).then(|| video.clone()),
+            drives: Vec::new(),
         }),
     });
     let h = Engine::start_with(
@@ -1521,6 +1524,7 @@ impl CheckInCall for Offers {
                 name: NAME.into(),
                 cancelled: false,
                 job,
+                drives: Vec::new(),
             })
         })
     }
@@ -2227,6 +2231,7 @@ fn nothing() -> Reply {
         name: NAME.into(),
         cancelled: false,
         job: None,
+        drives: Vec::new(),
     })
 }
 
@@ -2282,6 +2287,7 @@ async fn stop_if_idle_with_a_job_arriving_leaves_the_job_running() {
         name: NAME.into(),
         cancelled: false,
         job: Some(a_job(1)),
+        drives: Vec::new(),
     });
     let (h, stopped) = stop_with_a_check_in_out(job).await;
     assert!(!stopped, "a job came: the loop goes on");

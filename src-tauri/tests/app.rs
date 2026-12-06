@@ -831,6 +831,99 @@ async fn the_software_switch_is_kept() {
     again.quit().await;
 }
 
+/// A drive the server wants is in the view, not found until a folder is
+/// chosen for it; a folder whose marker names another store is refused with
+/// `other`, and one whose marker names it is kept, shown and sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drive_is_kept_from_the_folder_chosen_for_it() {
+    let w = world().await;
+    let photos = Uuid::from_u128(0x5106);
+    w.pairs().await;
+    w.check_ins(move |_| {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "name": NAME, "cancelled": false, "job": null,
+            "drives": [{ "locationId": photos, "name": "photos" }],
+        }))
+    })
+    .await;
+    let app = w.app();
+    app.start().await;
+    assert_eq!(app.connect(&w.code()).await, Ok(()));
+    let drives =
+        |v: &View| serde_json::from_str::<Value>(&json(v)).unwrap()["status"]["drives"].clone();
+    let view = until(&app, "the drive wanted", |v| {
+        drives(v).as_array().is_some_and(|d| !d.is_empty())
+    })
+    .await;
+    assert_eq!(
+        drives(&view),
+        json!([{ "locationId": photos, "name": "photos", "path": null }])
+    );
+
+    let disk = tempfile::tempdir().unwrap();
+    let marker = |dir: &Path, store: Uuid| {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join(".lightkeeper-store"),
+            json!({ "store": store, "proof": "the-proof", "claimedAt": "2026-12-06T10:00:00Z" })
+                .to_string(),
+        )
+        .unwrap();
+    };
+    let theirs = disk.path().join("theirs");
+    marker(&theirs, Uuid::from_u128(0x0123));
+    let ours = disk.path().join("ours");
+    marker(&ours, photos);
+    let shown = |p: &Path| p.to_str().unwrap().to_owned();
+    assert_eq!(
+        app.set_drive_folder(photos, shown(&theirs)),
+        Err("other".to_owned())
+    );
+    assert_eq!(
+        app.set_drive_folder(photos, "relative".into()),
+        Err("folder".to_owned())
+    );
+    let kept: Value = serde_json::from_slice(
+        &std::fs::read(w.dir.path().join("settings.json")).unwrap_or_default(),
+    )
+    .unwrap_or(Value::Null);
+    assert!(kept.get("drives").is_none(), "{kept}");
+
+    assert_eq!(app.set_drive_folder(photos, shown(&ours)), Ok(()));
+    until(&app, "the drive found", |v| {
+        drives(v)[0]["path"] == json!(shown(&ours))
+    })
+    .await;
+    let kept: Value =
+        serde_json::from_slice(&std::fs::read(w.dir.path().join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(kept["drives"], json!({ photos.to_string(): shown(&ours) }));
+    // The next check-in reports it, with the marker's proof.
+    let started = std::time::Instant::now();
+    loop {
+        let sent = w
+            .server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == CHECK_IN)
+            .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["drives"].clone())
+            .any(|d| {
+                d == json!([{ "locationId": photos, "path": shown(&ours), "proof": "the-proof" }])
+            });
+        if sent {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the drive was not sent"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    app.quit().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_view_carries_the_counters_of_what_was_processed() {
     let w = world().await;
