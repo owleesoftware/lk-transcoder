@@ -38,6 +38,8 @@ const status: Status = {
 	forceSoftware: false,
 	limits: {},
 	toolsMissing: false,
+	drives: [],
+	searchingDrives: false,
 	stats: {
 		images: { count: 0, originalBytes: 0, variantBytes: 0 },
 		videos: { count: 0, originalBytes: 0, variantBytes: 0 }
@@ -401,5 +403,41 @@ describe('work_screen_order', () => {
 		expect(body).not.toContain('last results');
 		expect(body.indexOf('>processed<')).toBeLessThan(body.indexOf('>scratch disk<'));
 		expect(body.indexOf('>scratch disk<')).toBeLessThan(body.indexOf('version 0.1.0'));
+	});
+});
+
+describe('work_screen_drives', () => {
+	const PHOTOS = { locationId: 'a1', name: 'photos', path: '\\\\nas\\photos' };
+	const VIDEOS = { locationId: 'b2', name: 'videos', path: null };
+
+	function part(drives: Status['drives'], searchingDrives = false): string | undefined {
+		const body = page({ ...status, drives, searchingDrives });
+		return /<section[^>]*aria-labelledby="drives-heading"[^>]*>([\s\S]*?)<\/section>/.exec(body)?.[1];
+	}
+
+	function buttons(body: string): string[] {
+		return [...body.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((b) => b[1].trim());
+	}
+
+	test('nothing is shown while no drive is wanted', () => {
+		expect(part([])).toBeUndefined();
+	});
+
+	test('each drive wanted, found or not, after the scratch disk', () => {
+		const body = part([PHOTOS, VIDEOS])!;
+		expect(body).toMatch(/<h2[^>]*id="drives-heading"[^>]*>drives<\/h2>/);
+		expect(body).toContain('photos · found · \\\\nas\\photos');
+		expect(body).toContain('videos · not found');
+		expect(buttons(body)).toEqual(['choose folder', 'search again']);
+		const whole = page({ ...status, drives: [PHOTOS] });
+		expect(whole.indexOf('drives-heading')).toBeGreaterThan(whole.indexOf('scratch-heading'));
+	});
+
+	test('all found: no button', () => {
+		expect(buttons(part([PHOTOS])!)).toEqual([]);
+	});
+
+	test('search again is busy while the search runs', () => {
+		expect(buttons(part([VIDEOS], true)!)).toEqual(['choose folder', 'searching…']);
 	});
 });

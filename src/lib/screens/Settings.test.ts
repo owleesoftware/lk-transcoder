@@ -26,6 +26,8 @@ const status: Status = {
 	forceSoftware: false,
 	limits: {},
 	toolsMissing: false,
+	drives: [],
+	searchingDrives: false,
 	stats: {
 		images: { count: 0, originalBytes: 0, variantBytes: 0 },
 		videos: { count: 0, originalBytes: 0, variantBytes: 0 }

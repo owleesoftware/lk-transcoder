@@ -75,6 +75,16 @@ describe('text_table', () => {
 		expect(reasonText('something_new')).toBe('something_new');
 	});
 
+	test('the drives are said by name, found or not', () => {
+		expect(text.drives.heading).toBe('drives');
+		expect(text.drives.found('photos', '\\\\nas\\photos')).toBe('photos · found · \\\\nas\\photos');
+		expect(text.drives.notFound('photos')).toBe('photos · not found');
+		expect(text.drives.choose).toBe('choose folder');
+		expect(text.drives.searchAgain).toBe('search again');
+		expect(text.drives.searching).toBe('searching…');
+		expect(text.drives.notThat('photos')).toBe('that folder is not photos.');
+	});
+
 	test('each stage has its word', () => {
 		expect(STAGES.map(stageText)).toEqual(['downloading', 'encoding', 'uploading']);
 	});

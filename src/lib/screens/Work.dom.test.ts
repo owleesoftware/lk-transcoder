@@ -25,6 +25,8 @@ const status: Status = {
 	forceSoftware: false,
 	limits: {},
 	toolsMissing: false,
+	drives: [],
+	searchingDrives: false,
 	stats: {
 		images: { count: 0, originalBytes: 0, variantBytes: 0 },
 		videos: { count: 0, originalBytes: 0, variantBytes: 0 }
@@ -135,5 +137,53 @@ describe('work_scratch_changed', () => {
 			'that folder cannot be used: it cannot be made or written to, or another copy of the app is using it.'
 		);
 		expect(document.getElementById('scratch-root')!.textContent!.trim()).toBe('C:\\data');
+	});
+});
+
+describe('work_drives_pressed', () => {
+	const VIDEOS = { locationId: 'b2', name: 'videos', path: null };
+
+	/** Work with one drive not found, a picker answering `chosen` and a back end that records what is asked and answers `word`. */
+	function openDrives(chosen: string | null, word: string | null = null) {
+		const asked: string[] = [];
+		const backend = {
+			chooseFolder: async () => chosen,
+			setDriveFolder: async (locationId: string, folder: string) => {
+				asked.push(`${locationId} ${folder}`);
+				return word;
+			},
+			searchDrives: async () => {
+				asked.push('search');
+				return true;
+			}
+		} as Backend;
+		const app = new AppState(backend);
+		const withDrive = { ...status, drives: [VIDEOS] };
+		app.view = { screen: 'work', status: withDrive, version: '0.1.0', notice: null, tools: READY, scratch: { dir: null, root: 'C:\\data', unusable: false } };
+		shown = mount(Work, { target: document.body, props: { app, status: withDrive } });
+		flushSync();
+		return { asked };
+	}
+
+	test('choose folder: the folder chosen is given for that drive', async () => {
+		const { asked } = openDrives('E:\\videos');
+		button('choose folder').click();
+		await settled();
+		expect(asked).toEqual(['b2 E:\\videos']);
+		expect(document.getElementById('drive-message-b2')!.textContent!.trim()).toBe('');
+	});
+
+	test('a folder of another store: said under the drive', async () => {
+		openDrives('E:\\photos', 'other');
+		button('choose folder').click();
+		await settled();
+		expect(document.getElementById('drive-message-b2')!.textContent!.trim()).toBe('that folder is not videos.');
+	});
+
+	test('search again asks for a search', async () => {
+		const { asked } = openDrives(null);
+		button('search again').click();
+		await settled();
+		expect(asked).toEqual(['search']);
 	});
 });

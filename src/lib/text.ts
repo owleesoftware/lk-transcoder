@@ -131,6 +131,15 @@ export const text = {
 		disconnecting: 'disconnecting…',
 		disconnectHint: "forgets this PC's key. to use it again, get a new code under queue."
 	},
+	drives: {
+		heading: 'drives',
+		found: (name: string, path: string) => `${name} · found · ${path}`,
+		notFound: (name: string) => `${name} · not found`,
+		choose: 'choose folder',
+		searchAgain: 'search again',
+		searching: 'searching…',
+		notThat: (name: string) => `that folder is not ${name}.`
+	},
 	scratch: {
 		heading: 'the scratch folder cannot be used',
 		body: (dir: string) =>
