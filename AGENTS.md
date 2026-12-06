@@ -102,17 +102,18 @@ Tests that run no encode take nothing.
 - `src-tauri/src/app.rs` (`App`) does everything the commands do and has no
   Tauri type in it, so `src-tauri/tests/app.rs` tests it as plain Rust with
   the `Memory` store, a fake `Host` and `wiremock`. `src-tauri/src/lib.rs` is
-  the thin layer: eighteen commands (`view`, `connect`, `set_paused`,
+  the thin layer: twenty commands (`view`, `connect`, `set_paused`,
   `set_force_software`, `set_limits`, `fetch_tools`, `cancel_fetch_tools`,
   `set_tools_dirs`, `set_scratch_dir`, `retry_scratch` (see "The scratch
   disk"), `choose_folder` (the system's folder picker, through
-  `tauri-plugin-dialog` from Rust; the page gives no path), `show_licences`,
+  `tauri-plugin-dialog` from Rust; the page gives no path),
+  `search_drives` and `set_drive_folder` (see "Drives"), `show_licences`,
   `open_lightkeeper`, `clear_cache`, `check_in_again` (one check-in more
   after `update_required`),
   `disconnect`, `quit`, `keep_working`), the update's two
   (`update_check`, which takes `again`, and `update_install`, from
   `src-tauri/src/update.rs`),
-  twenty in all, the events `view` and `close-asked`, and the window's close.
+  twenty-two in all, the events `view` and `close-asked`, and the window's close.
   Each command has its own permission (`src-tauri/build.rs`);
   `capabilities/default.json` grants those and the listening to events,
   nothing else (none of the updater plugin's own commands: the update is
@@ -454,6 +455,69 @@ Tests that run no encode take nothing.
   The card still has a sentence for each of `folder` ("that is not the
   whole path of a folder.", which a picker never gives), `unusable`, `job`
   and `settings` (the `job` sentence goes when the job in hand ends).
+
+## Drives
+
+- A store kept on a drive (a folder on this PC, a disk plugged in, or a
+  network share) has no path on the server: nobody types one (Seb,
+  2026-12-06). The web client claims the folder and writes its marker,
+  `.lightkeeper-store`, `{"store": "<location id>", "proof": "<secret>",
+  "claimedAt": "<time>"}`; each transcoder finds the folder itself and tells
+  the server where, so a job's `source` carries this PC's own path (see
+  "Local gotchas"). The finder is `crates/engine/src/drives.rs`; the places
+  it looks from are the system's (`Host::drive_roots`, `src-tauri/src/roots.rs`).
+- The check-in's answer names the drives wanted (`drives`: `locationId` and
+  `name`, the library's claimed drives; an answer without it, or `null`, wants
+  none). The folders found are kept in `settings.json` as `drives`, the
+  location id to the path, and are read again before every check-in: only a
+  folder whose marker is there and names its store is sent, with the
+  marker's proof, as `drives` (`locationId`, `path`, `proof`), always, an
+  empty list when none is found (the server then keeps exactly those); a path
+  the server would refuse (not 3 to 260 characters, a control character, or
+  not `\\host...`, `X:\...` or `/...`) is never sent, since the server
+  refuses the whole check-in for it. The reads run on threads that may wait
+  (`spawn_blocking`): the check-in waits only for the drives found at the
+  last look (at the start, every drive kept); a drive missing then is read on
+  a thread no check-in waits for, and its answer counts at the next check-in
+  after it comes, so a share whose computer is off (the system's timeout is
+  tens of seconds) never holds the work.
+- The search, for the drives wanted and not found: at the first answer that
+  names one, at once when an answer names one not named before, on "search
+  again" (`search_drives`; once more after the search under way, when one
+  is), and otherwise every 10 minutes while one is missing; none while every
+  drive is found. It runs on a thread of its own, beside any job. From each
+  root: the marker at the root, then one and two levels down, the shallower
+  first; names that start with `.` or `$`, `System Volume Information`,
+  `Windows`, `Program Files`, `Program Files (x86)`, `ProgramData`,
+  `AppData` and `node_modules` (in any case) are not entered, nor is any
+  store's folder; a folder that cannot be listed is passed over; the first
+  folder found for a store is its own. A marker is read only as a JSON object
+  (at most 64 KB) with a UUID `store` and a `proof` of 1 to 128 characters;
+  any other is no marker. Paths are kept and sent without the `\\?\` prefix
+  (`dunce`). What a search finds is kept and sent from the next check-in on.
+- The roots, asked at each search: on Windows the drive letters there are
+  (`GetLogicalDrives`, mapped network drives among them), the disk shares
+  Windows is connected to and remembers (`WNetOpenEnumW` with
+  `RESOURCE_CONNECTED` and `RESOURCE_REMEMBERED`), and every disk share
+  (`NetShareEnum`, level 1, names ending `$` left out) of the hosts of those
+  and of the hosts that announce `_smb._tcp.local` within 3 seconds (`mdns-sd`,
+  without its default features: no async runtime, no logging; the host's
+  name as announced, `nas.local`), each as `\\host\share`, each once whatever
+  its case; on a Mac each folder in `/Volumes` but those starting with `.`.
+  The Windows half is proven only on Windows (the `check` workflow builds
+  and lints it; no test lists a real share).
+- Work's "drives" (`src/lib/components/Drives.svelte`, after "scratch disk",
+  only while a drive is wanted): one line for each, "<name> · found ·
+  <path>" or "<name> · not found" with "choose folder" (the system's picker,
+  then `set_drive_folder`), and "search again" under them while one is not
+  found ("searching…" while a search runs, the status's `searchingDrives`).
+  A folder whose marker is missing or names another store is refused with
+  the word `other`, said under the drive as "that folder is not <name>."; a
+  folder kept is given to the engine at once (`Handle::drive_chosen`).
+  Nothing is explained there.
+- `settings.json` is changed by the app's commands and by the engine's
+  finder from different tasks, so every change goes through
+  `settings::update` (load, change, save, one at a time in the process).
 
 ## What was processed
 
@@ -1187,8 +1251,12 @@ root: this repository is public and its build must never read a workspace's
   then `download_failed`. A network drive's share is read with the login
   of the desktop session the app runs in: a session that has not reached
   the share (Explorer asks for a password once) fails "the user name or
-  password is incorrect". The server hands such a job's source only to
-  `0.3.0` or later; an older app is answered 426 for that job alone.
+  password is incorrect". The path is the one this app found for the
+  drive (see "Drives"). The server hands such a job's source only to
+  `0.4.0` or later; an older app is answered 426 for that job alone, and
+  an app that has not found the drive is answered `drive_not_found` (the
+  job then fails as a download that was refused, with that code as its
+  detail, as `update_required` does).
 - A signed address of the storage must be `https`; plain `http` to
   `localhost` or `127.0.0.1` is taken only when the paired server's own
   address is one of those two (`signed_address_allowed` in
@@ -1236,4 +1304,4 @@ root: this repository is public and its build must never read a workspace's
 - Secrets live outside the repo. Reading `.env*` is denied.
 - A pull request is merged only with its checks green.
 
-Last updated: 2026-12-02
+Last updated: 2026-12-06
