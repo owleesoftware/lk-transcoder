@@ -89,9 +89,11 @@ test file is a binary of its own, and `cargo test` runs one binary after
 another, so no lock is needed across them. `tests/video_probe.rs` makes
 clips in one test (`refusals_name_what_was_found`), which asserts no time;
 `tests/e2e.rs` is one ignored test that `scripts/e2e.sh` runs by itself;
-`tests/api.rs`, `cache.rs`, `download.rs`, `picture.rs` and `upload.rs`
-encode nothing.
-Tests that run no encode take nothing.
+`tests/api.rs`, `cache.rs`, `download.rs`, `picture.rs`, `ranged.rs` and
+`upload.rs` encode nothing.
+Tests that run no encode take nothing, but for
+`a_cancel_during_a_ranged_read_stops_it` in `tests/ranged.rs`, whose bound
+is one second: it takes `alone`.
 
 ## The key and the app layer
 
@@ -862,6 +864,25 @@ its first character, `.nef`, has none) is one of the 22 RAW extensions of
 `IMAGE`, told apart only by its `ftyp` brands (`is_hevc_heif`, on the file's
 first 64 bytes: the major brand or a compatible one is `heic`, `heix`,
 `heim`, `heis`, `hevc` or `hevx`).
+
+A picture job reads only the bytes it needs of its original, through
+`Reader` (`crates/engine/src/ranged.rs`): `read(offset, len)` gives those
+bytes, and a read past the size the server knows is `unsupported_input`
+"the file ends before what it points to" (`PAST_END`). An original on a
+drive is read in place (`Reader::file`: a seek and a read on a thread that
+may wait, nothing kept). One on R2 is read by `Range` requests on its
+signed address (`Reader::address`), through the storage's plain client as
+a download is: a read of at most 64 KiB (`BLOCK`) comes from the one or two
+64 KiB blocks it covers, each fetched once and kept for the job (the last
+cut at the file's end), and a larger read is one request of exactly its
+range. Only a 206 of exactly the bytes asked is taken; each request is tried
+three times, waits as a download waits and stops at a cancel, and its
+details are the download's sentences, never the address. A storage that
+answers a range with a 200 (every byte) fails the job at once as a download,
+"the storage does not answer ranges", rather than download the whole
+original. Nothing a `Reader` reads goes into the download cache; the
+tests' stand-in bucket that answers ranges is `Ranges`
+(`crates/engine/tests/support/ranges.rs`).
 
 ## The tools
 

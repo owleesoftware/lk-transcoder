@@ -382,12 +382,12 @@ fn in_place(path: &str, size: u64, progress: &(dyn Fn(f32) + Sync)) -> Result<Pa
     Ok(path)
 }
 
-fn idle_detail() -> String {
+pub(crate) fn idle_detail() -> String {
     "the storage sent no byte for too long".into()
 }
 
 /// What a failure to send says, with no address, no host and no cause's text.
-fn transport(error: reqwest::Error) -> String {
+pub(crate) fn transport(error: reqwest::Error) -> String {
     let error = error.without_url();
     if error.is_connect() {
         "the storage could not be reached"
