@@ -11,8 +11,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::{ApiError, Client, ImageSettings, Job, Kind, Reason, VideoSettings};
 use crate::cache::Cache;
-use crate::download::{Pacing, fetch_original_patiently};
+use crate::download::{Hash, Pacing, fetch_original_patiently};
 use crate::error::JobError;
+use crate::hash::hash_file;
 use crate::host::Host;
 use crate::image::{Made, make_image};
 use crate::settings::JobLimits;
@@ -351,7 +352,7 @@ async fn produce(
     // applies from the next job.
     let gpu = ctx.encoders.for_a_job();
     let limits = *ctx.limits.lock().unwrap_or_else(|e| e.into_inner());
-    let source = fetch_original_patiently(
+    let fetched = fetch_original_patiently(
         &ctx.client,
         &ctx.cache,
         ctx.host.as_ref(),
@@ -362,30 +363,37 @@ async fn produce(
         waits.server_unit,
     )
     .await?;
+    let source = fetched.path;
     let encoding = |f| progress.report(Stage::Encoding, f);
-    let made: Made = match &recipe {
-        Recipe::Image(settings) => {
-            make_image(
-                &ctx.tools, &source, settings, work, &encoding, cancel, &limits,
-            )
-            .await?
-        }
-        Recipe::Video(settings) => {
-            room_to_encode(ctx.host.as_ref(), work, job.asset.size)?;
-            make_video(
-                &ctx.tools,
-                &source,
-                settings,
-                gpu,
-                work,
-                &encoding,
-                cancel,
-                &limits,
-                &|made_it| ctx.encoders.gpu_ended(made_it),
-            )
-            .await?
+    let make = async {
+        match &recipe {
+            Recipe::Image(settings) => {
+                make_image(
+                    &ctx.tools, &source, settings, work, &encoding, cancel, &limits,
+                )
+                .await
+            }
+            Recipe::Video(settings) => {
+                room_to_encode(ctx.host.as_ref(), work, job.asset.size)?;
+                make_video(
+                    &ctx.tools,
+                    &source,
+                    settings,
+                    gpu,
+                    work,
+                    &encoding,
+                    cancel,
+                    &limits,
+                    &|made_it| ctx.encoders.gpu_ended(made_it),
+                )
+                .await
+            }
         }
     };
+    // The hash goes beside the encode, and is sent before `done` or `fail`:
+    // after them the job is no longer this app's, and the route answers 404.
+    let (made, ()) = tokio::join!(make, send_hash(ctx, job, &source, fetched.hash, cancel));
+    let made: Made = made?;
     send_result_with(
         &ctx.client,
         job.id,
@@ -404,6 +412,33 @@ async fn produce(
 struct Sent {
     encoder: Option<Encoder>,
     bytes: u64,
+}
+
+/// Sends the original's content hash when the server wants it: the one made
+/// as it was downloaded, or, for an original on a drive, one made by reading
+/// the file once. Sent once, and never a reason for the job to fail or wait
+/// on the server: a refusal, a 404 (from a server without the route too) or
+/// no answer is let go, as is a file that cannot be read.
+async fn send_hash(
+    ctx: &JobContext,
+    job: &Job,
+    source: &Path,
+    hash: Hash,
+    cancel: &CancellationToken,
+) {
+    let hash = match hash {
+        Hash::NotWanted => return,
+        Hash::Made(hash) => hash,
+        Hash::ToRead => match hash_file(source, cancel).await {
+            Some(hash) => hash,
+            None => return,
+        },
+    };
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => {}
+        _ = ctx.client.source_hash(job.id, &hash) => {}
+    }
 }
 
 /// A video's encode needs at least its original's size free on the volume of

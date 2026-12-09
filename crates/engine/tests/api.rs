@@ -66,6 +66,7 @@ fn debug_hides_secrets() {
         drive: None,
         object_id: Uuid::nil(),
         size: 1,
+        hash_wanted: false,
     };
     assert!(!format!("{source:?}").contains("sig123"));
     let plan = engine::api::UploadPlan {
@@ -378,6 +379,52 @@ fn an_answer_without_drives_wants_none() {
         let read: CheckInAnswer = serde_json::from_value(answer).unwrap();
         assert!(read.drives.is_empty());
     }
+}
+
+/// `hashWanted` says the asset has no content hash yet; a server before it
+/// leaves it out, which is not wanted.
+#[test]
+fn the_source_says_whether_a_hash_is_wanted() {
+    let source = |extra: serde_json::Value| {
+        let mut answer =
+            json!({"url": "https://bucket.example.org/o", "objectId": Uuid::nil(), "size": 1});
+        answer
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value::<engine::api::Source>(answer).unwrap()
+    };
+    assert!(source(json!({"hashWanted": true})).hash_wanted);
+    assert!(!source(json!({"hashWanted": false})).hash_wanted);
+    assert!(!source(json!({})).hash_wanted);
+}
+
+/// The hash goes alone in its body (device routes refuse unknown fields);
+/// the server answers 204, and 404 when the job is no longer the app's.
+#[tokio::test]
+async fn source_hash_sends_the_hash_alone() {
+    let server = MockServer::start().await;
+    let (job, gone) = (Uuid::from_u128(5), Uuid::from_u128(6));
+    let hash = engine::hash::content_hash(b"hello world");
+    Mock::given(method("POST"))
+        .and(path(format!("/library/transcoder/jobs/{job}/source-hash")))
+        .and(header("authorization", format!("Bearer {KEY}").as_str()))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/library/transcoder/jobs/{gone}/source-hash")))
+        .respond_with(json_answer(404, json!({"error": "not_found"})))
+        .mount(&server)
+        .await;
+    let client = client(&server);
+    client.source_hash(job, &hash).await.unwrap();
+    assert!(matches!(
+        client.source_hash(gone, &hash).await,
+        Err(ApiError::Gone)
+    ));
+    let seen = server.received_requests().await.unwrap();
+    assert_eq!(body_of(&seen[0]), json!({ "hash": hash }));
 }
 
 #[tokio::test]

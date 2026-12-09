@@ -1257,6 +1257,20 @@ root: this repository is public and its build must never read a workspace's
   an app that has not found the drive is answered `drive_not_found` (the
   job then fails as a download that was refused, with that code as its
   detail, as `update_required` does).
+- When `source` answers `hashWanted: true` (the asset has no content hash
+  yet; a server before it leaves the field out, which is false), the app
+  sends the original's content hash to `jobs/<id>/source-hash` as
+  `{"hash": "<64 hex>"}`. The hash is the browser's (`hash.rs`, Dropbox's
+  kind): SHA-256 of each 4 MiB block, then SHA-256 of those digests, in
+  lowercase hex. A downloaded original is hashed as its bytes are written
+  (each try writes the part from its first byte, so each starts a hash; no
+  download is resumed); one on a drive is read once more for it, a
+  mebibyte at a time. An original from the cache is used without asking
+  `source`, so it is never hashed: the job that downloaded it sent it. The
+  hash is sent once, beside the encode and before `done` or `fail` (after
+  them the route answers 404), and a cancel stops it. No answer, a refusal
+  or a 404 (a server without the route) is let go: it never fails or holds
+  the job.
 - A signed address of the storage must be `https`; plain `http` to
   `localhost` or `127.0.0.1` is taken only when the paired server's own
   address is one of those two (`signed_address_allowed` in
@@ -1304,4 +1318,4 @@ root: this repository is public and its build must never read a workspace's
 - Secrets live outside the repo. Reading `.env*` is denied.
 - A pull request is merged only with its checks green.
 
-Last updated: 2026-12-06
+Last updated: 2026-12-09
