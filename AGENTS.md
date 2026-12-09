@@ -89,7 +89,8 @@ test file is a binary of its own, and `cargo test` runs one binary after
 another, so no lock is needed across them. `tests/video_probe.rs` makes
 clips in one test (`refusals_name_what_was_found`), which asserts no time;
 `tests/e2e.rs` is one ignored test that `scripts/e2e.sh` runs by itself;
-`tests/api.rs`, `cache.rs`, `download.rs` and `upload.rs` encode nothing.
+`tests/api.rs`, `cache.rs`, `download.rs`, `picture.rs` and `upload.rs`
+encode nothing.
 Tests that run no encode take nothing.
 
 ## The key and the app layer
@@ -844,6 +845,23 @@ goes however the job ends. A job of a kind the app does not know is still
   the reasons run a stand-in FFmpeg of their own (`stand_in_answering` in
   `crates/engine/tests/support/mod.rs`, built with `rustc`), which answers
   each trial by its encoder.
+
+## Picture jobs
+
+A picture job (`THUMB`, `PREVIEW` or `SCRUB`, the system's recipes
+`SYSTEM000006` to `SYSTEM000008`) is an `IMAGE` job whose settings carry
+`sources`: they read as `PictureSettings` (`api.rs`), an image's settings
+with `sources` (`IMAGE`, `RAW`, `VIDEO`), `frame` (`MIDDLE`) or `frames` (at
+least 1), and a user's recipe cannot send `sources`, so its presence is what
+tells one apart. The original's kind comes from `source_of`
+(`crates/engine/src/picture.rs`), which follows the contract's rule: a name
+whose extension (after its last `.`, in any case; a name whose only `.` is
+its first character, `.nef`, has none) is one of the 22 RAW extensions of
+`RAW_EXTENSIONS` is `RAW` whatever its type, else a `video/` type is
+`VIDEO`, an `image/` type `IMAGE`, and anything else no kind. A HEIC is an
+`IMAGE`, told apart only by its `ftyp` brands (`is_hevc_heif`, on the file's
+first 64 bytes: the major brand or a compatible one is `heic`, `heix`,
+`heim`, `heis`, `hevc` or `hevx`).
 
 ## The tools
 

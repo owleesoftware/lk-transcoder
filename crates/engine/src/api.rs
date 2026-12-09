@@ -117,6 +117,52 @@ pub struct ImageSettings {
     pub metadata: Metadata,
 }
 
+/// What kind of original a picture recipe applies to (`picture::source_of`).
+/// A HEIC is an `Image`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SourceKind {
+    #[serde(rename = "IMAGE")]
+    Image,
+    #[serde(rename = "RAW")]
+    Raw,
+    #[serde(rename = "VIDEO")]
+    Video,
+}
+
+/// Which frame of a video a picture is made from: `Middle` is at half its length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Frame {
+    #[serde(rename = "MIDDLE")]
+    Middle,
+}
+
+/// The settings of a picture recipe (`THUMB`, `PREVIEW`, `SCRUB`): an image's
+/// settings with the kinds of original it applies to, and for a video the
+/// frame (`frame`) or the number of frames joined in one row (`frames`). Only
+/// the system's recipes carry `sources`, so it is what tells a picture job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PictureSettings {
+    #[serde(flatten)]
+    pub image: ImageSettings,
+    pub sources: Vec<SourceKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Frame>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<std::num::NonZeroU32>,
+}
+
+impl PictureSettings {
+    /// The frames a video's picture is made of: `frames`, else one.
+    pub fn frame_count(&self) -> u32 {
+        self.frames.map_or(1, std::num::NonZeroU32::get)
+    }
+
+    pub fn applies_to(&self, kind: SourceKind) -> bool {
+        self.sources.contains(&kind)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Codec {
     #[serde(rename = "H264")]

@@ -12,6 +12,7 @@ pub mod hash;
 pub mod host;
 pub mod image;
 pub mod job;
+pub mod picture;
 pub mod settings;
 pub mod size;
 pub mod stats;
