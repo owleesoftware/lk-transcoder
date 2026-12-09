@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use crate::api::{ApiError, Client, Job};
 use crate::cache::Cache;
 use crate::error::JobError;
+use crate::hash::ContentHash;
 use crate::host::Host;
 use crate::job::{Stopped, patiently};
 
@@ -49,6 +50,23 @@ fn failed(detail: impl Into<String>) -> Failed {
     Failed::Try(detail.into())
 }
 
+/// The original fetched, and what is known of its content hash.
+pub(crate) struct Fetched {
+    pub path: PathBuf,
+    pub hash: Hash,
+}
+
+/// The content hash the server wants of the original (`hashWanted`).
+pub(crate) enum Hash {
+    /// Not wanted, or not asked: an original from the cache is used without
+    /// asking `source`.
+    NotWanted,
+    /// Made from the bytes as they were downloaded.
+    Made(String),
+    /// Wanted of an original on a drive, which the job reads for it.
+    ToRead,
+}
+
 pub async fn fetch_original(
     client: &Client,
     cache: &Cache,
@@ -78,7 +96,9 @@ pub async fn fetch_original_with(
     cancel: &CancellationToken,
     pacing: &Pacing,
 ) -> Result<PathBuf, JobError> {
-    fetch(client, cache, host, job, progress, cancel, pacing, None).await
+    fetch(client, cache, host, job, progress, cancel, pacing, None)
+        .await
+        .map(|fetched| fetched.path)
 }
 
 /// `fetch_original_with` for a job: a `source` the server does not answer is
@@ -94,7 +114,7 @@ pub(crate) async fn fetch_original_patiently(
     cancel: &CancellationToken,
     pacing: &Pacing,
     server_unit: Duration,
-) -> Result<PathBuf, JobError> {
+) -> Result<Fetched, JobError> {
     fetch(
         client,
         cache,
@@ -129,7 +149,7 @@ async fn fetch(
     cancel: &CancellationToken,
     pacing: &Pacing,
     server_unit: Option<Duration>,
-) -> Result<PathBuf, JobError> {
+) -> Result<Fetched, JobError> {
     if cancel.is_cancelled() {
         return Err(JobError::Cancelled);
     }
@@ -137,7 +157,10 @@ async fn fetch(
     let size = job.asset.size;
     if let Some(path) = cache.get(object, size, SystemTime::now()) {
         progress(1.0);
-        return Ok(path);
+        return Ok(Fetched {
+            path,
+            hash: Hash::NotWanted,
+        });
     }
     let http =
         storage_client().ok_or_else(|| JobError::Download("the download cannot start".into()))?;
@@ -164,7 +187,7 @@ async fn fetch(
         )
         .await
         {
-            Ok(path) => return Ok(path),
+            Ok(fetched) => return Ok(fetched),
             Err(Failed::End(error)) => {
                 let _ = std::fs::remove_file(cache.part_path(object));
                 return Err(error);
@@ -189,7 +212,7 @@ async fn try_once(
     cancel: &CancellationToken,
     pacing: &Pacing,
     server_unit: Option<Duration>,
-) -> Result<PathBuf, Failed> {
+) -> Result<Fetched, Failed> {
     let object = job.asset.object_id;
     let size = job.asset.size;
     let cancelled = || Failed::End(JobError::Cancelled);
@@ -227,7 +250,13 @@ async fn try_once(
     // An original on a drive is read where it is: nothing is copied,
     // so nothing goes into the cache, and no space is needed for it.
     if let Some(drive) = &source.drive {
-        return in_place(&drive.path, size, progress);
+        let path = in_place(&drive.path, size, progress)?;
+        let hash = if source.hash_wanted {
+            Hash::ToRead
+        } else {
+            Hash::NotWanted
+        };
+        return Ok(Fetched { path, hash });
     }
 
     // The download and the encode each need the original's size free.
@@ -274,6 +303,8 @@ async fn try_once(
         .await
         .map_err(|_| failed("the file cannot be written"))?;
     let mut received: u64 = 0;
+    // Each try writes the part from its first byte, so each starts a hash.
+    let mut hash = source.hash_wanted.then(ContentHash::new);
     loop {
         let chunk = tokio::select! {
             () = cancel.cancelled() => return Err(cancelled()),
@@ -295,6 +326,9 @@ async fn try_once(
                 file.write_all(&chunk)
                     .await
                     .map_err(|_| failed("the file cannot be written"))?;
+                if let Some(hash) = &mut hash {
+                    hash.update(&chunk);
+                }
                 progress(received as f32 / size.max(1) as f32);
             }
         }
@@ -316,7 +350,11 @@ async fn try_once(
         .keep(object, size, SystemTime::now())
         .map_err(|_| failed("the file cannot be kept"))?;
     progress(1.0);
-    Ok(path)
+    let hash = match hash {
+        Some(hash) => Hash::Made(hash.finish()),
+        None => Hash::NotWanted,
+    };
+    Ok(Fetched { path, hash })
 }
 
 /// The original at `path` on a drive, when it is there with the size

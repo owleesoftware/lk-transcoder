@@ -265,7 +265,8 @@ fn host_of(address: &str) -> String {
 
 /// Where to fetch the original: `url` is signed; an original kept on a
 /// drive (local or network) has `drive` instead, its path, which the app
-/// reads in place.
+/// reads in place. `hash_wanted`: the asset has no content hash yet, and the
+/// app sends it with `source_hash` (a server before it leaves it out: false).
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
@@ -275,6 +276,8 @@ pub struct Source {
     pub drive: Option<DriveSource>,
     pub object_id: Uuid,
     pub size: u64,
+    #[serde(default)]
+    pub hash_wanted: bool,
 }
 
 /// An original on a drive: `\\nas\share\folder\<object id>`,
@@ -291,6 +294,7 @@ impl fmt::Debug for Source {
             .field("drive", &self.drive.is_some())
             .field("object_id", &self.object_id)
             .field("size", &self.size)
+            .field("hash_wanted", &self.hash_wanted)
             .finish()
     }
 }
@@ -556,6 +560,14 @@ impl Client {
 
     pub async fn source(&self, job: Uuid) -> Result<Source, ApiError> {
         decode(self.job_call(job, "source", &serde_json::json!({})).await?).await
+    }
+
+    /// The original's content hash (see `hash`), which the server keeps
+    /// only when the asset has none. Answered 204; 404 when the job is no
+    /// longer this app's, and from a server without the route.
+    pub async fn source_hash(&self, job: Uuid, hash: &str) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "hash": hash });
+        self.job_call(job, "source-hash", &body).await.map(drop)
     }
 
     pub async fn output(&self, job: Uuid, out: &Output) -> Result<UploadPlan, ApiError> {

@@ -141,17 +141,22 @@ impl World {
 
     /// The source is served by the bucket; answers the job for it.
     async fn original(&self, file: &Path, settings: Value) -> Job {
+        self.original_with(file, settings, json!({})).await
+    }
+
+    /// `original`, with `extra` in the answer of `source`.
+    async fn original_with(&self, file: &Path, settings: Value, extra: Value) -> Job {
         let bytes = std::fs::read(file).unwrap();
-        self.answer(
-            "source",
-            200,
-            json!({
-                "url": format!("{}/bucket/original?sig=SECRET_SIG", self.server.uri()),
-                "objectId": Uuid::from_u128(300),
-                "size": bytes.len(),
-            }),
-        )
-        .await;
+        let mut answer = json!({
+            "url": format!("{}/bucket/original?sig=SECRET_SIG", self.server.uri()),
+            "objectId": Uuid::from_u128(300),
+            "size": bytes.len(),
+        });
+        answer
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        self.answer("source", 200, answer).await;
         Mock::given(method("GET"))
             .and(path("/bucket/original"))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
@@ -272,6 +277,8 @@ async fn image_job_from_source_to_done() {
     );
     assert_eq!(w.requests("POST", &route("done")).await.len(), 1);
     assert!(w.requests("POST", &route("fail")).await.is_empty());
+    // A source without `hashWanted` wants none.
+    assert!(w.requests("POST", &route("source-hash")).await.is_empty());
 
     let seen = seen.lock().unwrap();
     assert!(
@@ -281,6 +288,95 @@ async fn image_job_from_source_to_done() {
     assert!(seen.iter().all(|p| *p <= 100));
     assert_eq!(progress.percent(), 100);
     assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+/// The position of the first request to `route` among all the server got.
+async fn order_of(w: &World, route: &str) -> usize {
+    let seen = w.server.received_requests().await.unwrap();
+    seen.iter()
+        .position(|r| r.url.path() == route)
+        .unwrap_or_else(|| panic!("no request to {route}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hash_of_a_downloaded_original_is_sent_when_wanted() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let photo = w.pics.photo(400, 300);
+    let the_job = w
+        .original_with(&photo, webp(1_000_000), json!({ "hashWanted": true }))
+        .await;
+    w.single_plan().await;
+    w.answer("source-hash", 204, json!({})).await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    let outcome = w.run(&the_job).await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    let sent = w.requests("POST", &route("source-hash")).await;
+    assert_eq!(sent.len(), 1);
+    let bytes = std::fs::read(&photo).unwrap();
+    assert_eq!(
+        body_of(&sent[0]),
+        json!({ "hash": engine::hash::content_hash(&bytes) })
+    );
+    // Before `done`, after which the job is no longer the app's.
+    assert!(order_of(&w, &route("source-hash")).await < order_of(&w, &route("done")).await);
+    assert_eq!(w.requests("GET", "/bucket/original").await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_hash_is_sent_when_none_is_wanted() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let photo = w.pics.photo(400, 300);
+    let the_job = w
+        .original_with(&photo, webp(1_000_000), json!({ "hashWanted": false }))
+        .await;
+    w.single_plan().await;
+    w.answer("source-hash", 204, json!({})).await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    let outcome = w.run(&the_job).await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    assert!(w.requests("POST", &route("source-hash")).await.is_empty());
+}
+
+/// An original on a drive is read once more for its hash. A server without
+/// the route answers 404 (or 405): the job goes on to `done` all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hash_of_an_original_on_a_drive_is_read_and_a_refusal_is_let_go() {
+    let _encodes = support::heavy().await;
+    for status in [404, 405, 500] {
+        let w = world().await;
+        let photo = w.pics.photo(400, 300);
+        let size = std::fs::metadata(&photo).unwrap().len();
+        w.answer(
+            "source",
+            200,
+            json!({
+                "drive": { "path": photo.to_string_lossy() },
+                "objectId": Uuid::from_u128(300),
+                "size": size,
+                "hashWanted": true,
+            }),
+        )
+        .await;
+        w.single_plan().await;
+        w.answer("source-hash", status, json!({ "error": "not_found" }))
+            .await;
+        w.answer("done", 200, json!({ "variant": {} })).await;
+        let outcome = w.run(&job(Kind::Image, size, webp(1_000_000))).await;
+        assert!(
+            matches!(outcome, Outcome::Done { .. }),
+            "{status}: {outcome:?}"
+        );
+        let sent = w.requests("POST", &route("source-hash")).await;
+        assert_eq!(sent.len(), 1, "sent once, never again: {status}");
+        let bytes = std::fs::read(&photo).unwrap();
+        assert_eq!(
+            body_of(&sent[0]),
+            json!({ "hash": engine::hash::content_hash(&bytes) })
+        );
+        assert!(w.requests("POST", &route("fail")).await.is_empty());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -29,6 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::download::Pacing;
 use crate::error::JobError;
+use crate::hash::hex;
 use crate::host::Host;
 use crate::tools::{self, Tools};
 
@@ -117,10 +118,6 @@ pub fn pins() -> Vec<Pin> {
 /// in: the name of the tools' folder, so that new pins are a new folder.
 pub fn lock_id() -> String {
     hex(&Sha256::digest(LOCK.as_bytes()))[..12].to_owned()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The folders of one's own copy of the tools; `None` is the app's download.
