@@ -911,7 +911,8 @@ are `0x0201`/`0x0202`, the single strip of a `Compression` 6 or 7 IFD and
 RW2's `0x002E`. A candidate is a JPEG (SOI first, inside the file) whose
 first SOF, within 64 markers, is SOF0, SOF1 or SOF2: the largest baseline
 JPEG wins, by width by height, then by length; a lossless JPEG (SOF3, a
-CR2's or DNG's raw data) never counts. None is `unsupported_input` "the RAW
+CR2's or DNG's raw data) never counts. A damaged candidate (a segment that runs
+past its end or the file's) is passed over, never fails the job. None is `unsupported_input` "the RAW
 file holds no picture of its own" (`NO_PREVIEW`), and one under 160 px on
 its long side (`SMALLEST_SIDE`) "the RAW file's own picture is too small
 (<width> by <height>)". The orientation is the container's, IFD0's

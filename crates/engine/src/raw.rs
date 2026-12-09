@@ -347,8 +347,12 @@ async fn largest(
         if !seen.insert((offset, length)) {
             continue;
         }
-        let Some(frame) = frame_of(reader, offset, length).await? else {
-            continue;
+        // A damaged candidate is passed over, never fails the search; a
+        // failed read or a cancel still ends it.
+        let frame = match frame_of(reader, offset, length).await {
+            Ok(Some(frame)) => frame,
+            Ok(None) | Err(JobError::Unsupported(_)) => continue,
+            Err(error) => return Err(error),
         };
         let area = |f: &Frame| f.width as u64 * f.height as u64;
         let better = match &best {
@@ -373,8 +377,13 @@ async fn frame_of(reader: &Reader, offset: u64, length: u64) -> Result<Option<Fr
         return Ok(None);
     }
     let window = reader.read(offset, length.min(WINDOW)).await?;
+    // Nothing at or past the candidate's end: a segment that says it runs
+    // on beyond it ends the walk.
     let get = async |at: u64, n: u64| -> Result<Vec<u8>, JobError> {
         let n = n.min(end.saturating_sub(at));
+        if n == 0 {
+            return Ok(Vec::new());
+        }
         let from = at - offset;
         if from + n <= window.len() as u64 {
             Ok(window[from as usize..(from + n) as usize].to_vec())

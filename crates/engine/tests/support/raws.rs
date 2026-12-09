@@ -518,3 +518,78 @@ pub fn many_subifds(jpeg: &[u8]) -> Vec<u8> {
     }
     out
 }
+
+/// An IFD whose 0x0201/0x0202 are `jpeg`, written after it.
+fn jpeg_ifd(t: &mut Tiff, jpeg: &[u8]) -> Written {
+    let w = t.ifd(vec![
+        (JPEG_OFFSET, LONG, 1, Val::Later),
+        (JPEG_LENGTH, LONG, 1, Val::N(jpeg.len() as u32)),
+    ]);
+    let at = t.blob(jpeg);
+    t.set(w.value[0], at);
+    w
+}
+
+/// A TIFF of two candidates: `good`, and a JPEG whose APP0 says it runs on
+/// past the end of the file, its last bytes. IFD0 names the damaged one
+/// when `damaged_first`, else IFD1 does.
+pub fn damaged_beside(good: &[u8], damaged_first: bool) -> Vec<u8> {
+    let damaged = [
+        0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xFF, b'J', b'F', b'I', b'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0,
+    ];
+    let mut t = Tiff::new(b"II*\0\x08\0\0\0", false);
+    let ifd0 = t.ifd(vec![
+        (JPEG_OFFSET, LONG, 1, Val::Later),
+        (JPEG_LENGTH, LONG, 1, Val::Later),
+    ]);
+    let ifd1 = t.ifd(vec![
+        (JPEG_OFFSET, LONG, 1, Val::Later),
+        (JPEG_LENGTH, LONG, 1, Val::Later),
+    ]);
+    t.set(ifd0.next, ifd1.at);
+    let good_at = t.blob(good);
+    let damaged_at = t.blob(&damaged);
+    let (d, g) = if damaged_first {
+        (&ifd0, &ifd1)
+    } else {
+        (&ifd1, &ifd0)
+    };
+    let (dv, gv) = (d.value.clone(), g.value.clone());
+    t.set(dv[0], damaged_at);
+    t.set(dv[1], damaged.len() as u32);
+    t.set(gv[0], good_at);
+    t.set(gv[1], good.len() as u32);
+    assert_eq!(t.out.len(), damaged_at as usize + damaged.len());
+    t.out
+}
+
+/// IFD0 names 64 SubIFDs, then an Exif IFD, then IFD1: 66 children where
+/// 63 fit, so SubIFD 63, the Exif IFD and IFD1 (5000 by 4000, 4000 by 3000
+/// and 3000 by 2000) are never queued. SubIFD 0's own SubIFD (6000 by 4000)
+/// finds no room left either; SubIFDs 1 to 61 are empty, and SubIFD 62, the
+/// 64th IFD walked, holds the 1000 by 800 JPEG the walk gives.
+pub fn capped() -> Vec<u8> {
+    let mut t = Tiff::new(b"II*\0\x08\0\0\0", false);
+    let ifd0 = t.ifd(vec![
+        (SUB_IFDS, LONG, 64, Val::Data(vec![0; 256])),
+        (EXIF_IFD, LONG, 1, Val::Later),
+    ]);
+    let mut subs = Vec::new();
+    let sub0 = t.ifd(vec![(SUB_IFDS, LONG, 1, Val::Later)]);
+    let deep = jpeg_ifd(&mut t, &jpeg_stub(6000, 4000));
+    t.set(sub0.value[0], deep.at);
+    subs.push(sub0.at);
+    for _ in 1..62 {
+        subs.push(t.ifd(vec![]).at);
+    }
+    subs.push(jpeg_ifd(&mut t, &jpeg_stub(1000, 800)).at);
+    subs.push(jpeg_ifd(&mut t, &jpeg_stub(3000, 2000)).at);
+    for (k, at) in subs.iter().enumerate() {
+        t.set(ifd0.value[0] + 4 * k, *at);
+    }
+    let exif = jpeg_ifd(&mut t, &jpeg_stub(4000, 3000));
+    t.set(ifd0.value[1], exif.at);
+    let ifd1 = jpeg_ifd(&mut t, &jpeg_stub(5000, 4000));
+    t.set(ifd0.next, ifd1.at);
+    t.out
+}

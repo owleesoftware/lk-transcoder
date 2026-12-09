@@ -113,6 +113,27 @@ async fn sixty_four_ifds_of_many_subifds_take_a_bounded_number_of_reads() {
 }
 
 #[tokio::test]
+async fn a_damaged_jpeg_beside_a_good_one_is_passed_over() {
+    let good = raws::jpeg_stub(6000, 4000);
+    for damaged_first in [true, false] {
+        let p = embedded_jpeg(&reader(&raws::damaged_beside(&good, damaged_first)))
+            .await
+            .unwrap_or_else(|e| panic!("damaged first {damaged_first}: {e:?}"));
+        assert_eq!(
+            (p.width, p.height),
+            (6000, 4000),
+            "damaged first {damaged_first}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_cap_keeps_the_first_children_that_fit() {
+    let p = embedded_jpeg(&reader(&raws::capped())).await.unwrap();
+    assert_eq!((p.width, p.height), (1000, 800));
+}
+
+#[tokio::test]
 async fn a_tie_goes_to_the_longer_jpeg_and_sof1_and_sof2_count() {
     let short = raws::jpeg_with(0xC0, 3000, 2000, 0);
     let long = raws::jpeg_with(0xC2, 3000, 2000, 500);
