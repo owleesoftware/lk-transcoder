@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use reqwest::StatusCode;
 use reqwest::header::RANGE;
@@ -32,6 +33,8 @@ const TRIES: u32 = 3;
 pub struct Reader {
     size: u64,
     from: Origin,
+    /// The calls of `read`, for a test to bound a walk's work.
+    reads: AtomicU64,
 }
 
 enum Origin {
@@ -62,6 +65,7 @@ impl Reader {
         Reader {
             size,
             from: Origin::File(path),
+            reads: AtomicU64::new(0),
         }
     }
 
@@ -83,6 +87,7 @@ impl Reader {
                 cancel,
                 blocks: tokio::sync::Mutex::new(HashMap::new()),
             })),
+            reads: AtomicU64::new(0),
         })
     }
 
@@ -90,8 +95,14 @@ impl Reader {
         self.size
     }
 
+    /// How many times `read` was called.
+    pub fn reads(&self) -> u64 {
+        self.reads.load(Ordering::Relaxed)
+    }
+
     /// The `len` bytes at `offset`.
     pub async fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, JobError> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
         let end = offset
             .checked_add(len)
             .filter(|end| *end <= self.size)

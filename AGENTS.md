@@ -89,11 +89,16 @@ test file is a binary of its own, and `cargo test` runs one binary after
 another, so no lock is needed across them. `tests/video_probe.rs` makes
 clips in one test (`refusals_name_what_was_found`), which asserts no time;
 `tests/e2e.rs` is one ignored test that `scripts/e2e.sh` runs by itself;
-`tests/api.rs`, `cache.rs`, `download.rs`, `picture.rs`, `ranged.rs` and
-`upload.rs` encode nothing.
+`tests/api.rs`, `cache.rs`, `download.rs`, `picture.rs`, `ranged.rs`,
+`raw.rs` and `upload.rs` encode nothing.
 Tests that run no encode take nothing, but for
-`a_cancel_during_a_ranged_read_stops_it` in `tests/ranged.rs`, whose bound
-is one second: it takes `alone`.
+`a_cancel_during_a_ranged_read_stops_it` in `tests/ranged.rs` and
+`a_loop_or_an_offset_past_the_end_ends_the_walk` in `tests/raw.rs`, whose
+bound is one second: they take `alone`. `tests/raw.rs` builds its RAW
+containers in memory (`crates/engine/tests/support/raws.rs`: a RAF, the
+eight TIFF families laid out as their makers do, with stub JPEGs that
+parse and are never decoded, a 160 by 120 thumb and an 8000 by 5000
+lossless decoy) and keeps no RAW file.
 
 ## The key and the app layer
 
@@ -882,7 +887,39 @@ answers a range with a 200 (every byte) fails the job at once as a download,
 "the storage does not answer ranges", rather than download the whole
 original. Nothing a `Reader` reads goes into the download cache; the
 tests' stand-in bucket that answers ranges is `Ranges`
-(`crates/engine/tests/support/ranges.rs`).
+(`crates/engine/tests/support/ranges.rs`). `Reader::reads` counts the
+calls of `read`, so a test can bound a walk's work.
+
+RAW. For a RAW original the picture is the JPEG the camera embedded,
+found by `embedded_jpeg` (`crates/engine/src/raw.rs`) through the `Reader`,
+which reads only what leads to it, and taken by `extract`; no RAW data is
+ever decoded. The container is told by its first bytes, never by its name:
+`FUJIFILMCCD-RAW ` is a RAF, whose JPEG starts at the big-endian u32 at byte
+84, its length at 88; `II*\0`, `MM\0*`, `IIRO`, `IIRS`, `MMOR` (ORF) and
+`IIU\0` (RW2) are the TIFF family; anything else (a CR3 too, for now) is
+`unsupported_input` "not a RAW file the app can read" (`NOT_RAW`). The TIFF
+walk goes depth first from IFD0, each IFD once, and its work is bounded:
+every IFD whose entry count is read counts toward 64 (one of more than
+1000 entries, passed over, too; one past the end is passed over unread),
+each pointer tag is acted on once per IFD, its first entry, and no IFD is
+queued once those read and those queued make 64. Within each
+IFD its SubIFDs (`0x014A`), then the Exif IFD (`0x8769`), then the maker
+note (`0x927C`) of two makes only, ORF's (`OLYMPUS\0`, offsets from the
+note's start, `0x2020` then `0x0101`/`0x0102`) and PEF's (`AOC\0`,
+`0x0004`/`0x0003`), then the next IFD of the chain. A main IFD's candidates
+are `0x0201`/`0x0202`, the single strip of a `Compression` 6 or 7 IFD and
+RW2's `0x002E`. A candidate is a JPEG (SOI first, inside the file) whose
+first SOF, within 64 markers, is SOF0, SOF1 or SOF2: the largest baseline
+JPEG wins, by width by height, then by length; a lossless JPEG (SOF3, a
+CR2's or DNG's raw data) never counts. None is `unsupported_input` "the RAW
+file holds no picture of its own" (`NO_PREVIEW`), and one under 160 px on
+its long side (`SMALLEST_SIDE`) "the RAW file's own picture is too small
+(<width> by <height>)". The orientation is the container's, IFD0's
+`0x0112` (1 to 8): `extract` writes it into the JPEG (`with_orientation`:
+its own EXIF APP1s dropped, one APP1 with only the orientation right after
+SOI); a RAF, or a TIFF whose IFD0 states none, leaves the JPEG's own EXIF
+as it is. `lk-web`'s `embedded-jpeg.ts` follows the same rules, so both
+pick the same picture.
 
 ## The tools
 

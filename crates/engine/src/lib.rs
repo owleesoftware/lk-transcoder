@@ -14,6 +14,7 @@ pub mod image;
 pub mod job;
 pub mod picture;
 pub mod ranged;
+pub mod raw;
 pub mod settings;
 pub mod size;
 pub mod stats;
