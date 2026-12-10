@@ -8,7 +8,7 @@ The smoke test of the installed app, run by the `installer` job of
 2. checks the installed folder: the licences folder holds the app's own files
    and no tools folder is installed;
 3. starts the app and waits up to 60 seconds for a top-level window titled
-   "lightkeeper transcoder", then a few seconds more for the page to draw;
+   "lkpr transcoder", then a few seconds more for the page to draw;
 4. takes a picture of the app's window (its rectangle on the screen),
    screens/first-start.png (a first start shows the Tools screen);
 5. presses "Download" through UI Automation (the button found by its name in
@@ -44,7 +44,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$Product = 'lightkeeper transcoder'
+$Product = 'lkpr transcoder'
 $Identifier = 'software.owlee.lightkeeper.transcoder'
 $WindowWait = 60
 $DrawWait = 12

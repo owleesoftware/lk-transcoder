@@ -36,7 +36,7 @@ impl SystemHost {
                         .idle(true)
                         .display(false)
                         .reason("a job is running")
-                        .app_name("lightkeeper transcoder")
+                        .app_name("lkpr transcoder")
                         .app_reverse_domain("software.owlee.lightkeeper.transcoder")
                         .create()
                     {

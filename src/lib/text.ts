@@ -33,7 +33,7 @@ export const text = {
 		heading: 'two tools to download',
 		/** With `null` (both are folders of one's own), nothing is said of a download. */
 		body: (megabytes: number | null) =>
-			'lightkeeper transcoder converts pictures with libvips and videos with FFmpeg. they are free software made by others.' +
+			'lkpr transcoder converts pictures with libvips and videos with FFmpeg. they are free software made by others.' +
 			(megabytes === null ? '' : ` this app downloads them from their makers, once: ${megabytes} MB.`),
 		/** The name a tool is shown by, for the name of its pin. */
 		names: { ffmpeg: 'FFmpeg', libvips: 'libvips' } as Record<string, string>,

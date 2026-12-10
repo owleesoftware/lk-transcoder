@@ -380,6 +380,7 @@ const WRITE_PROOF: &str = ".write-proof";
 pub fn prove_writable(root: &Path) -> std::io::Result<()> {
     prove_with(
         root,
+        // Stays the old name on purpose: the proof's bytes are data, not a name shown.
         |file| std::fs::write(file, b"lightkeeper transcoder"),
         |dir| {
             let _ = std::fs::remove_dir(dir);
@@ -451,6 +452,7 @@ fn scratch_there(root: &Path) -> std::io::Result<()> {
 fn scratch_usable(root: &Path) -> std::io::Result<()> {
     scratch_there(root)?;
     let proof = root.join("work").join(WRITE_PROOF);
+    // Stays the old name on purpose: the proof's bytes are data, not a name shown.
     std::fs::write(&proof, b"lightkeeper transcoder")?;
     std::fs::remove_file(&proof)
 }

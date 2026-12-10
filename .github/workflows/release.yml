@@ -88,8 +88,8 @@ jobs:
           # After `--`, for cargo: build from Cargo.lock as committed.
           args: -- --locked
           tagName: ${{ github.ref_name }}
-          releaseName: lightkeeper transcoder ${{ github.ref_name }}
-          releaseBody: the Windows installer of lightkeeper transcoder ${{ github.ref_name }}. installed apps update to it at startup. on first start the app downloads FFmpeg and libvips from their makers (about 130 MB).
+          releaseName: lkpr transcoder ${{ github.ref_name }}
+          releaseBody: the Windows installer of lkpr transcoder ${{ github.ref_name }}. installed apps update to it at startup. on first start the app downloads FFmpeg and libvips from their makers (about 130 MB).
           releaseDraft: true
           prerelease: false
           updaterJsonPreferNsis: true

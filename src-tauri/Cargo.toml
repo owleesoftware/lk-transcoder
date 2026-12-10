@@ -1,6 +1,6 @@
 [package]
 name = "lk-transcoder"
-description = "Lightkeeper Transcoder, a Windows app that makes variants of a library's files"
+description = "lkpr transcoder, a Windows app that makes variants of a library's files"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

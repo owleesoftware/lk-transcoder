@@ -1,6 +1,6 @@
 [package]
 name = "lk-transcoder-engine"
-description = "The transcoding engine of Lightkeeper Transcoder: no window, no Windows-only code"
+description = "The transcoding engine of lkpr transcoder: no window, no Windows-only code"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

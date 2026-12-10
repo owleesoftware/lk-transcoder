@@ -1,4 +1,4 @@
-//! The engine of Lightkeeper Transcoder. It never depends on Tauri or on
+//! The engine of lkpr transcoder. It never depends on Tauri or on
 //! anything of Windows alone.
 
 pub mod api;

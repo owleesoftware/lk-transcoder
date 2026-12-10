@@ -1,12 +1,12 @@
-# Lightkeeper Transcoder
+# lkpr transcoder
 
-Lightkeeper Transcoder is a Windows app that makes the smaller copies of a
+lkpr transcoder is a Windows app that makes the smaller copies of a
 Lightkeeper library's pictures and videos that the library shows and shares. It takes work from the Lightkeeper server, does it on this PC, and
 sends the result back.
 
 Copyright (C) 2026 Owlee Software Ltd
 
-Lightkeeper Transcoder is free software: you can redistribute it and/or modify
+lkpr transcoder is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by the Free
 Software Foundation, either version 3 of the License, or (at your option) any
 later version. It is distributed in the hope that it will be useful, but
