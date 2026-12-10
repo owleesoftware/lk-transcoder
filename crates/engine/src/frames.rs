@@ -95,23 +95,56 @@ pub const STORE_UNREADABLE: &str = "the video could not be read from its store";
 const INVALID_DATA: &str = "Invalid data found when processing input";
 
 /// How a failed run of FFmpeg or ffprobe ends the job. Of a file, always
-/// `bad`: the file itself is at fault. At an address the run fails alike
-/// for a storage that cannot be reached and for bytes that are no video,
-/// so only FFmpeg's own "Invalid data found when processing input" is
-/// `bad`; anything else is a `Download` failure, which "make missing" puts
-/// back. A storage that answers a 4xx to the first request is
-/// `STORE_REFUSED`; any other failure `STORE_UNREADABLE`, a refusal in the
-/// middle of a frame's read too (FFmpeg then says only "partial file").
-/// The error output is only read to tell them apart: the detail is a fixed
-/// sentence and never quotes it, since it holds the address.
+/// `bad`: the file itself is at fault (a drive that dropped is told apart
+/// by `make_picture`). At an address the run fails alike for a storage that
+/// cannot be reached and for bytes that are no video. A storage that
+/// answered an error (FFmpeg's "Server returned") is a `Download` failure,
+/// which "make missing" puts back, whatever FFmpeg said after it: a probe
+/// whose request for the index at the end is refused also ends with
+/// "Invalid data found". A 4xx is `STORE_REFUSED`, another
+/// `STORE_UNREADABLE`. Else only FFmpeg's own "Invalid data found when
+/// processing input" is `bad`, and anything else `STORE_UNREADABLE`, a
+/// refusal in the middle of a frame's read too (FFmpeg then says only
+/// "partial file"). The error output is only read to tell them apart: the
+/// detail is a fixed sentence and never quotes it, since it holds the
+/// address.
 fn failed_run(input: &Input, stderr: &str, bad: JobError) -> JobError {
     match input {
         Input::File(_) => bad,
-        Input::Address(_) if last_line(stderr).ends_with(INVALID_DATA) => bad,
-        Input::Address(_) if stderr.contains("Server returned 4") => {
-            JobError::Download(STORE_REFUSED.to_owned())
+        Input::Address(_) => store_failure(stderr).unwrap_or_else(|| {
+            if last_line(stderr).ends_with(INVALID_DATA) {
+                bad
+            } else {
+                JobError::Download(STORE_UNREADABLE.to_owned())
+            }
+        }),
+    }
+}
+
+/// The `Download` failure of a storage that answered an error, from
+/// FFmpeg's "Server returned" line.
+fn store_failure(stderr: &str) -> Option<JobError> {
+    if stderr.contains("Server returned 4") {
+        Some(JobError::Download(STORE_REFUSED.to_owned()))
+    } else if stderr.contains("Server returned") {
+        Some(JobError::Download(STORE_UNREADABLE.to_owned()))
+    } else {
+        None
+    }
+}
+
+/// What a frame's runs that ended well but wrote no file end the job with:
+/// `no frame at <t> s`, unless the input is an address and the run said an
+/// error (at `-v error`, any line): FFmpeg turns a demuxer's I/O error into
+/// the end of the file and exits 0, so a connection lost late takes the
+/// shape of a seek past the end, which says nothing. That is a `Download`
+/// failure, as `failed_run` words it.
+fn no_frame(input: &Input, stderr: &str, t: f64) -> JobError {
+    match input {
+        Input::Address(_) if !stderr.trim().is_empty() => {
+            store_failure(stderr).unwrap_or_else(|| JobError::Download(STORE_UNREADABLE.to_owned()))
         }
-        Input::Address(_) => JobError::Download(STORE_UNREADABLE.to_owned()),
+        _ => JobError::Unsupported(format!("no frame at {t:.2} s")),
     }
 }
 
@@ -264,7 +297,7 @@ async fn probe(
 /// held long, a Matroska whose audio outlasts its picture), it is run once
 /// more with `-noaccurate_seek`, which writes the key frame at or before
 /// `t`. A run that fails is `failed_run`'s; one that still writes no file is
-/// `no frame at <t> s`; never FFmpeg's own words.
+/// `no_frame`'s; never FFmpeg's own words.
 #[allow(clippy::too_many_arguments)]
 async fn take_frame(
     tools: &Tools,
@@ -277,20 +310,22 @@ async fn take_frame(
     limits: &JobLimits,
     idle: Duration,
 ) -> Result<(), JobError> {
-    let no_frame = || JobError::Unsupported(format!("no frame at {t:.2} s"));
+    let mut said = String::new();
     for accurate in [true, false] {
         let args = frame_args(input, facts, t, accurate, filter, out, idle);
         // `-y` writes over it, but a run that writes nothing must not find one.
         let _ = std::fs::remove_file(out);
         let ran = run(&tools.ffmpeg, &args, cancel, limits.video_encode).await?;
         if !ran.ok {
-            return Err(failed_run(input, &ran.stderr, no_frame()));
+            let none = JobError::Unsupported(format!("no frame at {t:.2} s"));
+            return Err(failed_run(input, &ran.stderr, none));
         }
         if std::fs::metadata(out).is_ok_and(|m| m.is_file() && m.len() > 0) {
             return Ok(());
         }
+        said.push_str(&ran.stderr);
     }
-    Err(no_frame())
+    Err(no_frame(input, &said, t))
 }
 
 /// The arguments of one frame's run; `accurate` false adds `-noaccurate_seek`.
@@ -503,4 +538,87 @@ fn vips_ran(ok: bool, stderr: &str) -> Result<(), JobError> {
     } else {
         line
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn address() -> Input {
+        Input::Address(Url::parse("https://bucket.example/o?sig=SECRET").unwrap())
+    }
+
+    fn bad() -> JobError {
+        JobError::Unsupported(NOT_VIDEO.to_owned())
+    }
+
+    /// `JobError` has no `PartialEq`: its kind and detail as printed.
+    fn said(error: JobError) -> String {
+        format!("{error:?}")
+    }
+
+    #[test]
+    fn a_refusal_before_invalid_data_is_a_download_failure() {
+        // A probe whose request for the index at the end is refused ends
+        // with FFmpeg's "Invalid data" line: the refusal decides.
+        let stderr = "[https @ 0x1] HTTP error 403 Forbidden\n\
+            [mov,mp4 @ 0x2] Server returned 403 Forbidden (access denied)\n\
+            [mov,mp4 @ 0x2] moov atom not found\n\
+            https://bucket.example/o?sig=SECRET: Invalid data found when processing input";
+        assert_eq!(
+            said(failed_run(&address(), stderr, bad())),
+            said(JobError::Download(STORE_REFUSED.to_owned()))
+        );
+        let stderr = "Server returned 5XX Server Error reply\n\
+            https://bucket.example/o?sig=SECRET: Invalid data found when processing input";
+        assert_eq!(
+            said(failed_run(&address(), stderr, bad())),
+            said(JobError::Download(STORE_UNREADABLE.to_owned()))
+        );
+        // Bytes that are no video stay unsupported.
+        let stderr =
+            "https://bucket.example/o?sig=SECRET: Invalid data found when processing input";
+        assert_eq!(said(failed_run(&address(), stderr, bad())), said(bad()));
+        assert_eq!(
+            said(failed_run(&address(), "Connection refused", bad())),
+            said(JobError::Download(STORE_UNREADABLE.to_owned()))
+        );
+        assert_eq!(
+            said(failed_run(
+                &Input::File("v.mp4".into()),
+                "Server returned 403",
+                bad()
+            )),
+            said(bad())
+        );
+    }
+
+    #[test]
+    fn no_frame_at_an_address_that_said_an_error_is_a_download_failure() {
+        let none = || JobError::Unsupported("no frame at 1.00 s".to_owned());
+        // FFmpeg turns an I/O error into the end of the file and exits 0.
+        assert_eq!(
+            said(no_frame(
+                &address(),
+                "[https @ 0x1] Connection reset by peer\n",
+                1.0
+            )),
+            said(JobError::Download(STORE_UNREADABLE.to_owned()))
+        );
+        assert_eq!(
+            said(no_frame(
+                &address(),
+                "Server returned 403 Forbidden (access denied)",
+                1.0
+            )),
+            said(JobError::Download(STORE_REFUSED.to_owned()))
+        );
+        // A seek past the end says nothing at `-v error`.
+        assert_eq!(said(no_frame(&address(), "", 1.0)), said(none()));
+        assert_eq!(said(no_frame(&address(), " \n", 1.0)), said(none()));
+        assert_eq!(
+            said(no_frame(&Input::File("v.mp4".into()), "an error", 1.0)),
+            said(none())
+        );
+    }
 }

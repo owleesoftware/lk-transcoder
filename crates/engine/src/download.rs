@@ -574,23 +574,30 @@ where
 /// store's, which the server gave.
 fn in_place(path: &str, size: u64, progress: &(dyn Fn(f32) + Sync)) -> Result<PathBuf, Failed> {
     let path = PathBuf::from(path);
-    let meta = std::fs::metadata(&path)
-        .map_err(|error| failed(format!("the original cannot be read on the drive: {error}")))?;
+    still_in_place(&path, size).map_err(failed)?;
+    progress(1.0);
+    Ok(path)
+}
+
+/// Whether the original at `path` on a drive is there with `size` bytes and
+/// can be opened, else what is wrong, in `in_place`'s words.
+pub(crate) fn still_in_place(path: &Path, size: u64) -> Result<(), String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|error| format!("the original cannot be read on the drive: {error}"))?;
     if !meta.is_file() {
-        return Err(failed("the original on the drive is not a file"));
+        return Err("the original on the drive is not a file".into());
     }
     if meta.len() != size {
-        return Err(failed(format!(
+        return Err(format!(
             "the original on the drive has {} bytes, not {size}",
             meta.len()
-        )));
+        ));
     }
     // Opened once, so that a share that lists the file but refuses to read
     // it fails here, not in the encoder.
-    std::fs::File::open(&path)
-        .map_err(|error| failed(format!("the original cannot be read on the drive: {error}")))?;
-    progress(1.0);
-    Ok(path)
+    std::fs::File::open(path)
+        .map_err(|error| format!("the original cannot be read on the drive: {error}"))?;
+    Ok(())
 }
 
 pub(crate) fn idle_detail() -> String {

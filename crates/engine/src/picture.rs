@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::api::{Job, PictureSettings, SourceKind};
-use crate::download::{Hash, Located, ask_source, download_into, locate_original};
+use crate::download::{Hash, Located, ask_source, download_into, locate_original, still_in_place};
 use crate::error::JobError;
 use crate::frames::{Input, NOT_VIDEO, make_video_picture};
 use crate::image::{Made, make_image};
@@ -278,96 +278,122 @@ pub(crate) async fn make_picture(
         }
     };
 
-    match kind {
-        SourceKind::Raw => {
-            let reader = match located {
-                Located::Cached(path) | Located::Drive(path) => Reader::file(path, size),
-                Located::Address { url, .. } => {
-                    Reader::address(url, size, waits.transfer, cancel.clone())?
-                }
-            };
-            // A read in place waits on the system, not on the cancel. The
-            // JPEG is written as it is read, a chunk at a time, into room
-            // checked for its length.
-            let file = work.join(PREVIEW_FILE);
-            or_cancel(cancel, async {
-                let preview = embedded_jpeg(&reader).await?;
-                room_to_encode(ctx.host.as_ref(), work, preview.length)?;
-                extract_to(&reader, &preview, &file).await
-            })
-            .await?;
-            downloading(1.0);
-            let made = make_image(
-                &ctx.tools,
-                &file,
-                &settings.image,
-                work,
-                &encoding,
-                cancel,
-                &limits,
-            )
-            .await?;
-            Ok((made, Hash::NotWanted))
-        }
-        SourceKind::Video => {
-            let (input, hash) = match located {
-                Located::Cached(path) | Located::Drive(path) => {
-                    (Input::File(path), Hash::NotWanted)
-                }
-                // An empty object is no video: no storage is asked for it.
-                Located::Address { .. } if size == 0 => {
-                    return Err(JobError::Unsupported(NOT_VIDEO.to_owned()));
-                }
-                Located::Address { url, hash_wanted } => {
-                    if reads_https(&ctx.tools, cancel).await {
-                        // One byte through the app's own client first: a
-                        // storage that fails is then `download_failed`, said
-                        // as a download says it.
-                        let reader =
-                            Reader::address(url.clone(), size, waits.transfer, cancel.clone())?;
-                        reader.read(0, 1).await?;
-                        (Input::Address(url), Hash::NotWanted)
-                    } else {
-                        if cancel.is_cancelled() {
-                            return Err(JobError::Cancelled);
-                        }
-                        let (file, hash) = download(url, hash_wanted).await?;
-                        (Input::File(file), hash)
+    // An original on a drive that fails as unsupported is looked at again
+    // (`lost_on_the_drive`).
+    let drive = match &located {
+        Located::Drive(path) => Some(path.clone()),
+        Located::Cached(_) | Located::Address { .. } => None,
+    };
+    let made: Result<(Made, Hash), JobError> = async {
+        match kind {
+            SourceKind::Raw => {
+                let reader = match located {
+                    Located::Cached(path) | Located::Drive(path) => Reader::file(path, size),
+                    Located::Address { url, .. } => {
+                        Reader::address(url, size, waits.transfer, cancel.clone())?
                     }
-                }
-            };
-            downloading(1.0);
-            let made = make_video_picture(
-                &ctx.tools,
-                &input,
-                settings,
-                work,
-                &encoding,
-                cancel,
-                &limits,
-                waits.transfer.idle_limit,
-            )
-            .await?;
-            Ok((made, hash))
+                };
+                // A read in place waits on the system, not on the cancel. The
+                // JPEG is written as it is read, a chunk at a time, into room
+                // checked for its length.
+                let file = work.join(PREVIEW_FILE);
+                or_cancel(cancel, async {
+                    let preview = embedded_jpeg(&reader).await?;
+                    room_to_encode(ctx.host.as_ref(), work, preview.length)?;
+                    extract_to(&reader, &preview, &file).await
+                })
+                .await?;
+                downloading(1.0);
+                let made = make_image(
+                    &ctx.tools,
+                    &file,
+                    &settings.image,
+                    work,
+                    &encoding,
+                    cancel,
+                    &limits,
+                )
+                .await?;
+                Ok((made, Hash::NotWanted))
+            }
+            SourceKind::Video => {
+                let (input, hash) = match located {
+                    Located::Cached(path) | Located::Drive(path) => {
+                        (Input::File(path), Hash::NotWanted)
+                    }
+                    // An empty object is no video: no storage is asked for it.
+                    Located::Address { .. } if size == 0 => {
+                        return Err(JobError::Unsupported(NOT_VIDEO.to_owned()));
+                    }
+                    Located::Address { url, hash_wanted } => {
+                        if reads_https(&ctx.tools, cancel).await {
+                            // One byte through the app's own client first: a
+                            // storage that fails is then `download_failed`, said
+                            // as a download says it.
+                            let reader =
+                                Reader::address(url.clone(), size, waits.transfer, cancel.clone())?;
+                            reader.read(0, 1).await?;
+                            (Input::Address(url), Hash::NotWanted)
+                        } else {
+                            if cancel.is_cancelled() {
+                                return Err(JobError::Cancelled);
+                            }
+                            let (file, hash) = download(url, hash_wanted).await?;
+                            (Input::File(file), hash)
+                        }
+                    }
+                };
+                downloading(1.0);
+                let made = make_video_picture(
+                    &ctx.tools,
+                    &input,
+                    settings,
+                    work,
+                    &encoding,
+                    cancel,
+                    &limits,
+                    waits.transfer.idle_limit,
+                )
+                .await?;
+                Ok((made, hash))
+            }
+            SourceKind::Image => {
+                let (file, hash) = match located {
+                    Located::Cached(path) | Located::Drive(path) => (path, Hash::NotWanted),
+                    Located::Address { url, hash_wanted } => download(url, hash_wanted).await?,
+                };
+                downloading(1.0);
+                let made = make_image(
+                    &ctx.tools,
+                    &file,
+                    &settings.image,
+                    work,
+                    &encoding,
+                    cancel,
+                    &limits,
+                )
+                .await?;
+                Ok((made, hash))
+            }
         }
-        SourceKind::Image => {
-            let (file, hash) = match located {
-                Located::Cached(path) | Located::Drive(path) => (path, Hash::NotWanted),
-                Located::Address { url, hash_wanted } => download(url, hash_wanted).await?,
-            };
-            downloading(1.0);
-            let made = make_image(
-                &ctx.tools,
-                &file,
-                &settings.image,
-                work,
-                &encoding,
-                cancel,
-                &limits,
-            )
-            .await?;
-            Ok((made, hash))
-        }
+    }
+    .await;
+    made.map_err(|error| lost_on_the_drive(error, drive.as_deref(), size))
+}
+
+/// An `Unsupported` failure of an original read in place on a drive is a
+/// `Download` failure when the file is no longer there with its size (or
+/// cannot be opened): a share that drops in the middle of FFmpeg's read
+/// makes it fail as bytes that are no HEIC or no video would, and
+/// `unsupported_input` is never put back (contract settlement 6). Anything
+/// else is as it was.
+fn lost_on_the_drive(error: JobError, drive: Option<&Path>, size: u64) -> JobError {
+    match (error, drive) {
+        (JobError::Unsupported(detail), Some(path)) => match still_in_place(path, size) {
+            Ok(()) => JobError::Unsupported(detail),
+            Err(lost) => JobError::Download(lost),
+        },
+        (error, _) => error,
     }
 }
 
@@ -381,5 +407,50 @@ async fn or_cancel<T>(
         biased;
         () = cancel.cancelled() => Err(JobError::Cancelled),
         done = work => done,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(error: JobError) -> String {
+        format!("{error:?}")
+    }
+
+    #[test]
+    fn an_unsupported_original_gone_from_its_drive_is_a_download_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("IMG_1.HEIC");
+        std::fs::write(&file, b"twelve bytes").unwrap();
+        let not_heic = || JobError::Unsupported(NOT_HEIC.to_owned());
+        // There with its size: the file itself is at fault.
+        assert_eq!(
+            said(lost_on_the_drive(not_heic(), Some(&file), 12)),
+            said(not_heic())
+        );
+        // Another size, or gone: the drive dropped while it was read.
+        assert!(matches!(
+            lost_on_the_drive(not_heic(), Some(&file), 13),
+            JobError::Download(_)
+        ));
+        let gone = dir.path().join("gone.mov");
+        assert!(matches!(
+            lost_on_the_drive(
+                JobError::Unsupported(crate::frames::NOT_VIDEO.to_owned()),
+                Some(&gone),
+                12
+            ),
+            JobError::Download(_)
+        ));
+        // Not on a drive, or not unsupported: as it was.
+        assert_eq!(
+            said(lost_on_the_drive(not_heic(), None, 13)),
+            said(not_heic())
+        );
+        assert_eq!(
+            said(lost_on_the_drive(JobError::Cancelled, Some(&gone), 12)),
+            said(JobError::Cancelled)
+        );
     }
 }

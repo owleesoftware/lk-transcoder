@@ -1012,7 +1012,11 @@ chosen. The colour profile goes into the PNG (an iPhone's Display P3); the
 EXIF does not, so a recipe that keeps metadata keeps none of a HEIC's. A run
 that fails or writes no file is `unsupported_input` "not a HEIC image the app
 can read" (`NOT_HEIC`); a cancel or the time limit ends the job as they end
-any. A GIF is accepted by every image job (`gifload`), as its first frame:
+any. In a picture job, any `unsupported_input` of an original read in place
+on a drive (a HEIC, a video, a RAW) is `download_failed` instead when the
+file is no longer there with its size or cannot be opened
+(`lost_on_the_drive`, `still_in_place`): a share that drops mid-read fails
+FFmpeg as a bad file would, and settlement 6 never puts that back. A GIF is accepted by every image job (`gifload`), as its first frame:
 `vips thumbnail` reads page 0. Any other loader is refused as "not a JPEG,
 PNG, WebP, TIFF, GIF or AVIF image (<loader>)". Real photos are checked by the
 ignored test `real_iphone_photos_are_decoded_whole` in `tests/picture.rs`:
@@ -1054,7 +1058,11 @@ shorter than 20 frames' worth, a one-frame video, a last frame held long, a
 Matroska whose audio outlasts its picture) is run once more with
 `-noaccurate_seek`, which writes the key frame at or before the time. A run of
 a file that fails, or a second run that still writes nothing, is
-`unsupported_input` "no frame at <t, 2 decimals> s". One frame goes to
+`unsupported_input` "no frame at <t, 2 decimals> s", but at an address a
+second run that writes nothing and said an error line (FFmpeg turns a
+demuxer's I/O error into the end of the file and exits 0; a seek past the
+end says nothing at `-v error`) is `download_failed`, as `failed_run`
+words it (`no_frame`). One frame goes to
 `make_image` with the recipe's image settings. A strip is joined by libvips,
 `vips arrayjoin "frame-00.png … frame-19.png" strip.png --across 20`, run in
 the work directory (`tools::run_in`: libvips splits the list at spaces, so it
@@ -1076,11 +1084,13 @@ the header is read; with them `-reconnect 1 -reconnect_on_network_error 1
 ask again for a lost connection or a 5xx. At an address FFmpeg fails alike for
 a storage it cannot reach and for bytes that are no video, and a failure there
 must not be `unsupported_input`, which "make missing" never puts back: a run
-(the probe's or a frame's) whose last line ends in FFmpeg's "Invalid data
-found when processing input" is the file's fault as above, and any other is
-`download_failed`, "the store refused the video's address" when the first
-answer was a 4xx (`Server returned 4…`), else "the video could not be read
-from its store" (`failed_run`; a refusal in the middle of a frame's read is
+(the probe's or a frame's) in which a storage answered an error (`Server
+returned`) is `download_failed` whatever came after it, "the store refused
+the video's address" for a 4xx, else "the video could not be read from its
+store" (a probe whose request for the index at the end is refused also ends
+in "Invalid data"); otherwise one whose last line ends in FFmpeg's "Invalid
+data found when processing input" is the file's fault as above, and any other
+is "the video could not be read from its store" (`failed_run`; a refusal in the middle of a frame's read is
 the second: FFmpeg then says only "partial file"). The error output is read
 only to tell them apart, never quoted, since it holds the address
 (`a_store_that_fails_is_a_download_failure`). A strip's progress only rises,
