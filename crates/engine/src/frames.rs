@@ -65,9 +65,55 @@ impl Input {
 /// is `bytes=<n>-`, and FFmpeg hangs up when it seeks, after the storage
 /// has sent all the connection would take: with the 21 runs of a strip,
 /// more than the whole file (tried: 110 % of a 105 MB clip). Bounded, a
-/// run costs at most a request more than it reads.
-pub const ADDRESS_REQUESTS: [&str; 4] =
-    ["-request_size", "262144", "-initial_request_size", "16384"];
+/// run costs at most a request more than it reads. A connection lost, or a
+/// 5xx, is asked again up to 3 times, waiting at most 4 seconds.
+pub const ADDRESS_REQUESTS: [&str; 14] = [
+    "-request_size",
+    "262144",
+    "-initial_request_size",
+    "16384",
+    "-reconnect",
+    "1",
+    "-reconnect_on_network_error",
+    "1",
+    "-reconnect_on_http_error",
+    "5xx",
+    "-reconnect_max_retries",
+    "3",
+    "-reconnect_delay_max",
+    "4",
+];
+
+/// What a storage that refuses the address (a 4xx: an expired signature,
+/// an object gone) fails a job with.
+pub const STORE_REFUSED: &str = "the store refused the video's address";
+/// What a storage that cannot be read (a 5xx, a timeout, a lost or refused
+/// connection) fails a job with.
+pub const STORE_UNREADABLE: &str = "the video could not be read from its store";
+
+/// FFmpeg's last line, after the address, when what it read is not a video.
+const INVALID_DATA: &str = "Invalid data found when processing input";
+
+/// How a failed run of FFmpeg or ffprobe ends the job. Of a file, always
+/// `bad`: the file itself is at fault. At an address the run fails alike
+/// for a storage that cannot be reached and for bytes that are no video,
+/// so only FFmpeg's own "Invalid data found when processing input" is
+/// `bad`; anything else is a `Download` failure, which "make missing" puts
+/// back. A storage that answers a 4xx to the first request is
+/// `STORE_REFUSED`; any other failure `STORE_UNREADABLE`, a refusal in the
+/// middle of a frame's read too (FFmpeg then says only "partial file").
+/// The error output is only read to tell them apart: the detail is a fixed
+/// sentence and never quotes it, since it holds the address.
+fn failed_run(input: &Input, stderr: &str, bad: JobError) -> JobError {
+    match input {
+        Input::File(_) => bad,
+        Input::Address(_) if last_line(stderr).ends_with(INVALID_DATA) => bad,
+        Input::Address(_) if stderr.contains("Server returned 4") => {
+            JobError::Download(STORE_REFUSED.to_owned())
+        }
+        Input::Address(_) => JobError::Download(STORE_UNREADABLE.to_owned()),
+    }
+}
 
 /// What the frames need of a video: its length in seconds, more than 0,
 /// its transfer and range when it is HDR, and whether it is an MP4 or MOV.
@@ -207,14 +253,18 @@ async fn probe(
     args.push(input.arg());
     let ran = run(&tools.ffprobe, &args, cancel, limits.video_probe).await?;
     if !ran.ok {
-        return Err(not_video());
+        return Err(failed_run(input, &ran.stderr, not_video()));
     }
     read_frame_probe(&ran.stdout)
 }
 
 /// The frame at `t` seconds into `out`, a PNG, under `limits.video_encode`.
-/// A run that fails or writes no file is `no frame at <t> s`, never
-/// FFmpeg's own words.
+/// When the run ends well but writes nothing (`t` is after the last frame:
+/// a clip shorter than 20 frames' worth, a one-frame video, a last frame
+/// held long, a Matroska whose audio outlasts its picture), it is run once
+/// more with `-noaccurate_seek`, which writes the key frame at or before
+/// `t`. A run that fails is `failed_run`'s; one that still writes no file is
+/// `no frame at <t> s`; never FFmpeg's own words.
 #[allow(clippy::too_many_arguments)]
 async fn take_frame(
     tools: &Tools,
@@ -227,14 +277,41 @@ async fn take_frame(
     limits: &JobLimits,
     idle: Duration,
 ) -> Result<(), JobError> {
-    // `-y` writes over it, but a run that writes nothing must not find one.
-    let _ = std::fs::remove_file(out);
+    let no_frame = || JobError::Unsupported(format!("no frame at {t:.2} s"));
+    for accurate in [true, false] {
+        let args = frame_args(input, facts, t, accurate, filter, out, idle);
+        // `-y` writes over it, but a run that writes nothing must not find one.
+        let _ = std::fs::remove_file(out);
+        let ran = run(&tools.ffmpeg, &args, cancel, limits.video_encode).await?;
+        if !ran.ok {
+            return Err(failed_run(input, &ran.stderr, no_frame()));
+        }
+        if std::fs::metadata(out).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return Ok(());
+        }
+    }
+    Err(no_frame())
+}
+
+/// The arguments of one frame's run; `accurate` false adds `-noaccurate_seek`.
+fn frame_args(
+    input: &Input,
+    facts: &FrameFacts,
+    t: f64,
+    accurate: bool,
+    filter: &str,
+    out: &Path,
+    idle: Duration,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-v", "error"]
         .map(OsString::from)
         .to_vec();
     args.extend(input.address_args(idle));
     if facts.mp4_or_mov {
         args.push(OsString::from("-nofind_stream_info"));
+    }
+    if !accurate {
+        args.push(OsString::from("-noaccurate_seek"));
     }
     args.extend([OsString::from("-ss"), OsString::from(format!("{t:.3}"))]);
     args.push(OsString::from("-i"));
@@ -244,13 +321,7 @@ async fn take_frame(
     args.extend(["-c:v", "png", "-f", "image2", "-update", "1", "-y"].map(OsString::from));
     // With `-update 1` the name is a name, never a pattern of `%d`.
     args.push(input_arg(out));
-    let ran = run(&tools.ffmpeg, &args, cancel, limits.video_encode).await?;
-    let written = std::fs::metadata(out).is_ok_and(|m| m.is_file() && m.len() > 0);
-    if ran.ok && written {
-        Ok(())
-    } else {
-        Err(JobError::Unsupported(format!("no frame at {t:.2} s")))
-    }
+    args
 }
 
 /// A video's picture: one frame at the middle (`frame_count() == 1`), made
@@ -309,7 +380,17 @@ pub async fn make_video_picture(
         max_pixels: None,
         ..*limits
     };
-    let encoding = |p: f32| progress(0.8 + 0.2 * p);
+    // Each encode of the strip's shrink starts its own count again: what is
+    // reported only ever rises.
+    let reported = std::sync::Mutex::new(0.8f32);
+    let encoding = |p: f32| {
+        let now = 0.8 + 0.2 * p;
+        let mut high = reported.lock().unwrap_or_else(|e| e.into_inner());
+        if now > *high {
+            *high = now;
+            progress(now);
+        }
+    };
 
     if n == 1 {
         let frame = work.join(&frames[0]);

@@ -202,6 +202,16 @@ impl Clips {
         out
     }
 
+    /// One frame of grey, 640 by 360 at 25 frames a second (0.04 s), H.264.
+    pub fn one_frame(&self) -> PathBuf {
+        let mut args = lavfi("color=c=gray:size=640x360:rate=25:duration=0.04");
+        args.extend(words(&X264));
+        let out = self.make("mp4", args);
+        let frames = streams(&probe(&out), "video")[0]["nb_frames"].clone();
+        assert_eq!(frames, "1", "{out:?}");
+        out
+    }
+
     /// A long clip and a large file, standing in for a phone's video on R2:
     /// 160 by 90 of `testsrc2`, 25 frames a second, a key frame every
     /// second, H.264 at a constant 1.6 Mb/s (x264's `nal-hrd=cbr` pads each

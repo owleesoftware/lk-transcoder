@@ -12,8 +12,8 @@ use clips::Clips;
 use engine::api::PictureSettings;
 use engine::error::JobError;
 use engine::frames::{
-    FrameFacts, Input, NO_LENGTH, NOT_VIDEO, frame_filter, frame_times, make_video_picture,
-    read_frame_probe,
+    ADDRESS_REQUESTS, FrameFacts, Input, NO_LENGTH, NOT_VIDEO, STORE_REFUSED, STORE_UNREADABLE,
+    frame_filter, frame_times, make_video_picture, read_frame_probe,
 };
 use engine::image::Made;
 use engine::settings::JobLimits;
@@ -23,7 +23,7 @@ use ranges::{Counted, Ranges, asked};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::method;
-use wiremock::{Mock, MockServer};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 /// Thirty seconds without a byte: a loaded machine never trips it.
 const IDLE: Duration = Duration::from_secs(30);
@@ -244,7 +244,24 @@ async fn a_strip_over_its_byte_limit_keeps_twenty_equal_frames() {
     let work = tempdir();
     let mut tight = scrub();
     tight.image.max_bytes = 20_000;
-    let made = make(file(clip), &tight, work.path()).await.unwrap();
+    let seen = Mutex::new(Vec::new());
+    let made = make_video_picture(
+        &clips::tools(),
+        &Input::File(clip),
+        &tight,
+        work.path(),
+        &|p| seen.lock().unwrap().push(p),
+        &CancellationToken::new(),
+        &JobLimits::NONE,
+        IDLE,
+    )
+    .await
+    .unwrap();
+    // Each encode of the shrink starts its own count: the progress still
+    // only rises.
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
+    assert_eq!(seen.last(), Some(&1.0));
     assert!(made.size <= 20_000, "{} bytes", made.size);
     assert!(made.width < 10_240, "{} by {}", made.width, made.height);
     assert_eq!(made.width % 20, 0, "{} by {}", made.width, made.height);
@@ -422,6 +439,15 @@ async fn the_ffmpeg_in_use_reads_https() {
     assert!(reads_https(&clips::tools(), &CancellationToken::new()).await);
 }
 
+/// The lines of `ffmpeg -h protocol=http` that name the address's options.
+fn http_help() -> String {
+    ADDRESS_REQUESTS
+        .iter()
+        .filter(|word| word.starts_with('-'))
+        .map(|option| format!("  {option:<22} <int64>      .D......... what it does\n"))
+        .collect()
+}
+
 #[test]
 fn https_is_looked_for_among_the_inputs_and_bounded_requests_in_its_help() {
     let listing = "Supported file protocols:\nInput:\n  file\n  http\n  https\nOutput:\n  file\n";
@@ -432,8 +458,11 @@ fn https_is_looked_for_among_the_inputs_and_bounded_requests_in_its_help() {
     assert!(!lists_input_protocol("", "https"));
     assert!(!lists_input_protocol("Input:\n  httpsx\n", "https"));
 
-    let help = "http AVOptions:\n  -seekable          <boolean>    .D......... control seekability\n  -request_size      <int64>      .D......... size (in bytes) of requests\n  -initial_request_size <int64>      .D......... size of initial requests\n";
-    assert!(takes_bounded_requests(help));
+    let help = format!(
+        "http AVOptions:\n  -seekable          <boolean>    .D......... control seekability\n{}",
+        http_help()
+    );
+    assert!(takes_bounded_requests(&help));
     assert!(!takes_bounded_requests(
         "  -request_size      <int64>      .D......... size (in bytes) of requests\n"
     ));
@@ -449,8 +478,8 @@ async fn the_check_of_https_is_made_once_for_each_ffmpeg() {
         .join(format!("reads{}", std::env::consts::EXE_SUFFIX));
     // A stand-in answers every question the same: the protocols and the
     // help of `http` in one.
-    let both =
-        "Input:\n  https\nOutput:\n  -request_size <int64>\n  -initial_request_size <int64>\n";
+    let both = format!("Input:\n  https\nOutput:\n{}", http_help());
+    let both = both.as_str();
     support::stand_in_at(&tools.ffmpeg, both, "", 0);
     let cancel = CancellationToken::new();
     assert!(reads_https(&tools, &cancel).await);
@@ -476,4 +505,108 @@ async fn the_check_of_https_is_made_once_for_each_ffmpeg() {
     assert!(!reads_https(&tools, &cancel).await);
     support::stand_in_at(&tools.ffmpeg, both, "", 0);
     assert!(reads_https(&tools, &cancel).await);
+}
+
+/// A clip ends before a frame's time: shorter than 20 frames' worth, or one
+/// frame. The run ends well but writes nothing; it is taken again from the
+/// key frame before.
+#[tokio::test]
+async fn a_frame_after_the_last_is_taken_from_the_key_frame_before() {
+    let _encodes = support::heavy().await;
+    let clips = Clips::plain();
+    let work = tempdir();
+    let made = make(file(clips.ramp_clip(1)), &scrub(), work.path())
+        .await
+        .unwrap();
+    assert_eq!((made.width, made.height), (10_240, 288));
+    assert_eq!(
+        files_in(work.path()),
+        [made.path.file_name().unwrap().to_string_lossy()]
+    );
+    let made = make(file(clips.one_frame()), &thumb(), tempdir().path())
+        .await
+        .unwrap();
+    assert_eq!((made.width, made.height), (512, 288));
+}
+
+/// A storage that answers ranges as `Ranges` does, but `status` for every
+/// range that starts in the middle half of the file: the probe (the header
+/// and the index, at its two ends) passes, and a frame's read fails.
+struct MiddleFails {
+    ranges: Ranges,
+    status: u16,
+}
+
+impl Respond for MiddleFails {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let len = self.ranges.bytes.len() as u64;
+        let start = request
+            .headers
+            .get("range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|r| r.strip_prefix("bytes="))
+            .and_then(|r| r.split('-').next())
+            .and_then(|n| n.parse::<u64>().ok());
+        match start {
+            Some(start) if (len / 4..len * 3 / 4).contains(&start) => {
+                ResponseTemplate::new(self.status)
+            }
+            _ => self.ranges.respond(request),
+        }
+    }
+}
+
+/// A storage that fails is a download that failed, which "make missing"
+/// puts back, never a video the app cannot read; and no detail holds the
+/// address.
+#[tokio::test]
+async fn a_store_that_fails_is_a_download_failure() {
+    let _encodes = support::heavy().await;
+    let clips = Clips::plain();
+    let bytes = std::fs::read(clips.long(20)).unwrap();
+    let address = |server: &MockServer| {
+        url::Url::parse(&format!("{}/bucket/original?sig=SECRET_SIG", server.uri())).unwrap()
+    };
+    let check = |result: Result<Made, JobError>, want: &str| match result {
+        Err(JobError::Download(detail)) => {
+            assert_eq!(detail, want);
+            assert!(!detail.contains("SECRET_SIG"));
+        }
+        other => panic!("{other:?}"),
+    };
+
+    // The probe: every answer a 503, then every answer a 403.
+    for (status, want) in [(503, STORE_UNREADABLE), (403, STORE_REFUSED)] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let work = tempdir();
+        check(
+            make(Input::Address(address(&server)), &thumb(), work.path()).await,
+            want,
+        );
+        assert!(files_in(work.path()).is_empty());
+    }
+
+    // A frame: the probe passes, the read of the middle fails. FFmpeg says
+    // only that the file is cut short ("partial file"), never the status.
+    for status in [503, 403] {
+        let want = STORE_UNREADABLE;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(MiddleFails {
+                ranges: Ranges::new(bytes.clone()),
+                status,
+            })
+            .mount(&server)
+            .await;
+        let work = tempdir();
+        check(
+            make(Input::Address(address(&server)), &thumb(), work.path()).await,
+            want,
+        );
+        assert!(files_in(work.path()).is_empty());
+    }
 }

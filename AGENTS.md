@@ -91,8 +91,9 @@ filters, so the `check` workflow runs them all. The tests of a video's
 pictures (`tests/frames.rs`) make theirs with `Clips::plain` (x264 and x265
 only), so they run with Homebrew's own, but
 `thumb_is_the_middle_frame_turned_and_tone_mapped`, whose HDR clips are
-tone-mapped, which takes `Clips::new`. `Clips::ramp_clip` is 640 by 360 at
-25 frames a second, every pixel grey 25 × t (drawn in RGB with `geq`);
+tone-mapped, takes `Clips::new`. `Clips::ramp_clip` is 640 by 360 at
+25 frames a second, every pixel grey 25 × t (drawn in RGB with `geq`),
+`Clips::one_frame` a single frame of grey;
 `Clips::long` stands in for a large video on R2, 20 minutes and 240 MB
 (160 by 90, a key frame each second, a constant 1.6 Mb/s padded by x264's
 `nal-hrd=cbr` filler, made in about 5 seconds), served by `Counted`
@@ -1039,9 +1040,13 @@ frame is the middle), each one run, under `videoHours`:
 `frame_filter` fits the frame inside the recipe's sides
 (`scale=w='min(iw,W)':h='min(ih,H)':force_original_aspect_ratio=decrease:force_divisible_by=2`)
 and then, for HDR, appends the tone map exactly as the video recipes use it
-(`tone_map_filter`); FFmpeg's `autorotate` turns the frame before it. A run
-that fails or writes no file is `unsupported_input` "no frame at <t, 2
-decimals> s". One frame goes to `make_image` with the recipe's image
+(`tone_map_filter`); FFmpeg's `autorotate` turns the frame before it. A
+run that ends with 0 but writes no file (the time is after the last frame:
+a clip shorter than 20 frames' worth, a one-frame video, a last frame held
+long, a Matroska whose audio outlasts its picture) is run once more with
+`-noaccurate_seek`, which writes the key frame at or before the time. A
+run of a file that fails, or a second run that still writes nothing, is
+`unsupported_input` "no frame at <t, 2 decimals> s". One frame goes to `make_image` with the recipe's image
 settings. A strip is joined by libvips, `vips arrayjoin "frame-00.png …
 frame-19.png" strip.png --across 20`, run in the work directory
 (`tools::run_in`: libvips splits the list at spaces, so it never holds a
@@ -1059,7 +1064,21 @@ the job ends.
 At an address the reads are bounded. The address options are
 `-rw_timeout <idle µs>` and `-request_size 262144 -initial_request_size
 16384` (`ADDRESS_REQUESTS`): each request a range of at most 256 KiB, 16
-KiB while the header is read. Without a bound FFmpeg asks `bytes=<n>-` and
+KiB while the header is read; with them `-reconnect 1
+-reconnect_on_network_error 1 -reconnect_on_http_error 5xx
+-reconnect_max_retries 3 -reconnect_delay_max 4` ask again for a lost
+connection or a 5xx. At an address FFmpeg fails alike for a storage it
+cannot reach and for bytes that are no video, and a failure there must not
+be `unsupported_input`, which "make missing" never puts back: a run (the
+probe's or a frame's) whose last line ends in FFmpeg's "Invalid data found
+when processing input" is the file's fault as above, and any other is
+`download_failed`, "the store refused the video's address" when the first
+answer was a 4xx (`Server returned 4…`), else "the video could not be read
+from its store" (`failed_run`; a refusal in the middle of a frame's read is
+the second: FFmpeg then says only "partial file"). The error output is read
+only to tell them apart, never quoted, since it holds the address
+(`a_store_that_fails_is_a_download_failure`). A strip's progress only rises,
+though each encode of its shrink counts again from nothing. Without a bound FFmpeg asks `bytes=<n>-` and
 hangs up when it seeks, after the storage has sent what the connection would
 take: a strip's 21 runs fetched 110 % of a 105 MB clip on the Mac. With
 them, and with `-nofind_stream_info` for an MP4 or MOV (its header names
@@ -1071,8 +1090,8 @@ header, the index, and one or two requests from the key frame before its
 time (`the_frames_of_a_large_video_on_r2_are_read_by_range`, the Review
 Focus test). `toolbox::reads_https` says whether the FFmpeg in use can do
 this: `ffmpeg -hide_banner -protocols` lists `https` among its inputs and
-`ffmpeg -hide_banner -h protocol=http` both options (an older FFmpeg has
-neither); it is asked once for each FFmpeg in a run of the app and kept (a
+`ffmpeg -hide_banner -h protocol=http` every one of the address options (an
+older FFmpeg lacks the bounds); it is asked once for each FFmpeg in a run of the app and kept (a
 run that fails is not kept). When it cannot, the job is to download the
 video whole and hand `make_video_picture` the file.
 `the_ffmpeg_in_use_reads_https` proves it of the pinned Windows build in the

@@ -256,11 +256,11 @@ static READS_HTTPS: std::sync::Mutex<BTreeMap<PathBuf, bool>> =
     std::sync::Mutex::new(BTreeMap::new());
 
 /// Whether this FFmpeg reads `https` as a video's pictures need it: by
-/// ranges at the signed address, in requests it bounds
+/// ranges at the signed address, in requests it bounds and tries again
 /// (`frames::ADDRESS_REQUESTS`). Otherwise the video is downloaded whole.
 /// `ffmpeg -hide_banner -protocols` must list `https` among its inputs, and
-/// `ffmpeg -hide_banner -h protocol=http` both options (an older
-/// FFmpeg has neither). Asked once for each FFmpeg in a run of the app, the
+/// `ffmpeg -hide_banner -h protocol=http` every one of those options (an
+/// older FFmpeg lacks the bounds). Asked once for each FFmpeg in a run of the app, the
 /// answer kept; a run that fails or is cancelled answers false and is not
 /// kept, so it is asked again. No time limit; a cancel ends it.
 pub async fn reads_https(tools: &Tools, cancel: &CancellationToken) -> bool {
@@ -302,8 +302,9 @@ pub fn lists_input_protocol(listing: &str, protocol: &str) -> bool {
         .any(|line| line == protocol)
 }
 
-/// Whether the help of FFmpeg's `http` protocol lists the options of
-/// `frames::ADDRESS_REQUESTS`, each the first word of a line.
+/// Whether the help of FFmpeg's `http` protocol lists every option of
+/// `frames::ADDRESS_REQUESTS` (the bounds of a request and its retries),
+/// each the first word of a line.
 pub fn takes_bounded_requests(help: &str) -> bool {
     crate::frames::ADDRESS_REQUESTS
         .iter()
