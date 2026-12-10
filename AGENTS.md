@@ -1122,7 +1122,12 @@ said as a download says it, then FFmpeg reads the address; an FFmpeg
 without `https` (`reads_https` false) has the video downloaded whole
 into `work/original` instead, and given the file (`download_into`: the
 download's tries, waits and sentences, its chunk loop shared with the
-cache's download, `receive`). An empty object at an address is
+cache's download, `receive`; each try after the first asks `source` again,
+`ask_source`, as the cache's download does, so an expired address is never
+tried twice: `each_try_of_a_whole_picture_download_asks_the_source_again`).
+A picture job's source address lives an hour on the server (contract
+settlement 10), the probe and every frame run reading through the one
+address. An empty object at an address is
 `NOT_VIDEO` with no request. An image is used where it is in the cache or
 on a drive, else downloaded whole into `work/original`; `make_image`
 decodes a HEIC first, as for every image job. A whole download needs the

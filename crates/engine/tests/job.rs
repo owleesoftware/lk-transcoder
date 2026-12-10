@@ -1545,6 +1545,48 @@ async fn a_whole_image_is_downloaded_hashed_and_never_cached() {
     assert!(w.cache_files().is_empty(), "{:?}", w.cache_files());
 }
 
+/// Each try of a whole download asks `source` again: an address that has
+/// expired by the second try is not used again.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_try_of_a_whole_picture_download_asks_the_source_again() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let photo = w.pics.photo(800, 600);
+    let bytes = std::fs::read(&photo).unwrap();
+    // The first answer of `source` names an address the bucket refuses.
+    Mock::given(method("POST"))
+        .and(path(route("source")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "url": format!("{}/bucket/expired?sig=OLD", w.server.uri()),
+            "objectId": Uuid::from_u128(300),
+            "size": bytes.len(),
+        })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&w.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/bucket/expired"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&w.server)
+        .await;
+    w.ranged(bytes.clone(), json!({})).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let outcome = w
+        .run(&picture_job(
+            "a.jpg",
+            "image/jpeg",
+            bytes.len() as u64,
+            thumb(),
+        ))
+        .await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    assert_eq!(w.requests("GET", "/bucket/expired").await.len(), 1);
+    assert_eq!(w.requests("GET", "/bucket/original").await.len(), 1);
+    assert_eq!(w.requests("POST", &route("source")).await.len(), 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_heic_picture_is_made_through_ffmpeg() {
     let _encodes = support::heavy().await;

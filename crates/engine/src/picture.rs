@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::api::{Job, PictureSettings, SourceKind};
-use crate::download::{Hash, Located, download_into, locate_original};
+use crate::download::{Hash, Located, ask_source, download_into, locate_original};
 use crate::error::JobError;
 use crate::frames::{Input, NOT_VIDEO, make_video_picture};
 use crate::image::{Made, make_image};
@@ -246,13 +246,25 @@ pub(crate) async fn make_picture(
     let downloading = |f| progress.report(Stage::Downloading, f);
     let encoding = |f| progress.report(Stage::Encoding, f);
     // A whole download from R2 into the work directory, which needs the
-    // original's size free there.
+    // original's size free there. Each try after the first asks `source`
+    // again for a fresh address.
+    let again = || async move {
+        let located =
+            ask_source(&ctx.client, job, cancel, waits.server_unit, &waits.transfer).await?;
+        match located {
+            Located::Address { url, .. } => Ok(url),
+            Located::Cached(_) | Located::Drive(_) => Err(JobError::Download(
+                "the server's answers about the original disagree".into(),
+            )),
+        }
+    };
     let download = |url: Url, hashing: bool| {
         let dest = work.join(ORIGINAL_FILE);
         async move {
             room_to_encode(ctx.host.as_ref(), work, size)?;
             let hash = download_into(
-                &url,
+                url,
+                again,
                 &dest,
                 size,
                 hashing,

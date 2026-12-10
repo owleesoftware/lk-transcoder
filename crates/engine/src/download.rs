@@ -438,6 +438,25 @@ pub(crate) async fn locate_original(
     if let Some(path) = cache.get(object, size, SystemTime::now()) {
         return Ok(Located::Cached(path));
     }
+    ask_source(client, job, cancel, server_unit, pacing).await
+}
+
+/// What `source` answers of the job's original, checked as
+/// `locate_original` says, the cache not looked at: for a whole download's
+/// later tries, which each ask afresh rather than use an address that may
+/// have expired.
+pub(crate) async fn ask_source(
+    client: &Client,
+    job: &Job,
+    cancel: &CancellationToken,
+    server_unit: Duration,
+    pacing: &Pacing,
+) -> Result<Located, JobError> {
+    if cancel.is_cancelled() {
+        return Err(JobError::Cancelled);
+    }
+    let object = job.asset.object_id;
+    let size = job.asset.size;
     let source = patiently(cancel, server_unit, || client.source(job.id))
         .await
         .map_err(|stopped| stopped.into_error(JobError::Download))?;
@@ -482,23 +501,32 @@ pub(crate) async fn locate_original(
     }
 }
 
-/// The whole original at `url` downloaded into `dest`, `size` bytes, with
-/// the tries, waits and sentences of a download into the cache; with
-/// `hashing`, its content hash made as it came. Nothing goes into the cache,
-/// and `dest` is removed when it fails.
+/// The whole original downloaded into `dest`, `size` bytes, with the
+/// tries, waits and sentences of a download into the cache; with `hashing`,
+/// its content hash made as it came. The first try reads `first`; each later
+/// try reads the address `again` answers, asked afresh as a download into
+/// the cache asks `source` on each try, so an address that expired is not
+/// used twice. Nothing goes into the cache, and `dest` is removed when it
+/// fails.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn download_into(
-    url: &url::Url,
+pub(crate) async fn download_into<Again, Asked>(
+    first: url::Url,
+    again: Again,
     dest: &Path,
     size: u64,
     hashing: bool,
     progress: &(dyn Fn(f32) + Sync),
     cancel: &CancellationToken,
     pacing: &Pacing,
-) -> Result<Option<String>, JobError> {
+) -> Result<Option<String>, JobError>
+where
+    Again: Fn() -> Asked,
+    Asked: Future<Output = Result<url::Url, JobError>>,
+{
     let http =
         storage_client().ok_or_else(|| JobError::Download("the download cannot start".into()))?;
     let mut last = String::new();
+    let mut first = Some(first);
     for attempt in 0..TRIES {
         if attempt > 0 {
             let wait = pacing.retry_unit * attempt;
@@ -507,9 +535,13 @@ pub(crate) async fn download_into(
                 () = tokio::time::sleep(wait) => {}
             }
         }
+        let url = match first.take() {
+            Some(url) => url,
+            None => again().await?,
+        };
         let tried = receive(
             &http,
-            url.clone(),
+            url,
             dest,
             size,
             hashing,
