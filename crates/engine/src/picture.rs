@@ -6,7 +6,9 @@
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::api::SourceKind;
@@ -74,6 +76,57 @@ pub(crate) fn file_is_hevc_heif(file: &Path) -> bool {
         .and_then(|f| f.take(64).read_to_end(&mut start))
         .is_ok()
         && is_hevc_heif(&start)
+}
+
+/// The largest picture a HEIC holds, as stored, from ffprobe, before any
+/// is decoded: of each tile grid (its joined sides) and each stream, the one
+/// of most pixels; a stream's sides are before any crop, so they may be a
+/// little larger than its picture. A probe that fails, or names no sides,
+/// is `Unsupported(NOT_HEIC)`; a cancel or the time limit is passed on.
+pub async fn heic_sides(
+    tools: &Tools,
+    file: &Path,
+    cancel: &CancellationToken,
+    limit: Option<Duration>,
+) -> Result<(u32, u32), JobError> {
+    let not_heic = || JobError::Unsupported(NOT_HEIC.to_owned());
+    let mut args: Vec<OsString> = [
+        "-v",
+        "error",
+        "-of",
+        "json",
+        "-show_entries",
+        "stream=width,height:stream_group_component=width,height",
+    ]
+    .map(OsString::from)
+    .to_vec();
+    args.push(input_arg(file));
+    let ran = run(&tools.ffprobe, &args, cancel, limit).await?;
+    if !ran.ok {
+        return Err(not_heic());
+    }
+    let answer: Value = serde_json::from_str(&ran.stdout).map_err(|_| not_heic())?;
+    largest(&answer).ok_or_else(not_heic)
+}
+
+/// Of every object in `value` with a `width` and a `height`, the sides of
+/// the one of most pixels.
+fn largest(value: &Value) -> Option<(u32, u32)> {
+    let side = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+    };
+    let own = side("width").zip(side("height"));
+    let inner: Vec<(u32, u32)> = match value {
+        Value::Object(map) => map.values().filter_map(largest).collect(),
+        Value::Array(items) => items.iter().filter_map(largest).collect(),
+        _ => Vec::new(),
+    };
+    own.into_iter()
+        .chain(inner)
+        .max_by_key(|(w, h)| u64::from(*w) * u64::from(*h))
 }
 
 /// Where `decode_heic` writes its picture in `work`.

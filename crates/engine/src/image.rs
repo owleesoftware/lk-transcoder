@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::{ImageFormat, ImageSettings, Metadata};
 use crate::error::JobError;
-use crate::picture::{decode_heic, decoded_heic, file_is_hevc_heif};
+use crate::picture::{decode_heic, decoded_heic, file_is_hevc_heif, heic_sides};
 use crate::settings::JobLimits;
 use crate::size::fit;
 use crate::tools::{Tools, last_line, run};
@@ -201,6 +201,14 @@ pub async fn make_image(
     // decoded by FFmpeg first, whole and upright: every image job, a
     // picture's or a recipe's, comes this way. libvips reads only its PNG.
     let input = if file_is_hevc_heif(&input) {
+        // A small file may hold a grid of 65535 by 65535: with a limit set,
+        // its sides are probed before FFmpeg decodes a pixel of it.
+        if let Some(most) = limits.max_pixels {
+            let (width, height) = heic_sides(tools, &input, cancel, limits.image_tool).await?;
+            if u64::from(width) * u64::from(height) > most {
+                return Err(too_large(width, height));
+            }
+        }
         leftovers.0.push(decoded_heic(work));
         decode_heic(tools, &input, work, cancel, limits).await?
     } else {
@@ -212,10 +220,7 @@ pub async fn make_image(
     // again: the device's limit, when one is set, refuses it here.
     let pixels = u64::from(facts.width) * u64::from(facts.height);
     if limits.max_pixels.is_some_and(|most| pixels > most) {
-        return Err(JobError::Unsupported(format!(
-            "the picture is too large ({} by {})",
-            facts.width, facts.height
-        )));
+        return Err(too_large(facts.width, facts.height));
     }
     let source_sides = facts.displayed();
     // As displayed. To keep the metadata, `encode` is given the sides as
@@ -319,6 +324,10 @@ pub async fn make_image(
         height,
         encoder: None,
     })
+}
+
+fn too_large(width: u32, height: u32) -> JobError {
+    JobError::Unsupported(format!("the picture is too large ({width} by {height})"))
 }
 
 /// The work files of one `make_image`, removed when it ends however it ends:

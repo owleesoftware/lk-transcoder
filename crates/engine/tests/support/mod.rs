@@ -378,6 +378,24 @@ impl Pictures {
         out
     }
 
+    /// A GIF of five frames of `testsrc2`, 40 by 30, made by `ffmpeg`
+    /// alone (no `Clips`, so no `zscale` is needed).
+    pub fn animated_gif(&self) -> PathBuf {
+        let out = self.name("gif");
+        let ran = Command::new(tools().ffmpeg)
+            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+            .args(["testsrc2=size=40x30:rate=5", "-frames:v", "5", "-f", "gif"])
+            .arg(&out)
+            .output()
+            .expect("install FFmpeg: brew install ffmpeg");
+        assert!(
+            ran.status.success(),
+            "ffmpeg: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        out
+    }
+
     /// A PNG of one colour whose text chunk holds forged header lines: under
     /// `vipsheader -a` they come before the real `orientation` and say 6.
     pub fn forged(&self, w: u32, h: u32) -> PathBuf {

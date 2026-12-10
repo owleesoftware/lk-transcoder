@@ -58,10 +58,11 @@ heif-enc --cut-tiles 128 --rotate-cw 90 --flip-h -q 50 -o crates/engine/tests/fi
 and `mirror: horizontal`. A HEIC is decoded by FFmpeg (see "Picture jobs"),
 so the tests that decode one (`odd_images` in `tests/image.rs`, the HEIC
 tests of `tests/picture.rs`, `an_ordinary_image_job_of_a_heic_is_done` in
-`tests/job.rs`) need `ffmpeg` too (Homebrew's own decodes HEIC); `odd_images`
-also makes an animated GIF with `Clips` (`animated_gif`, five frames of
-`testsrc2`, 40 by 30), so like the video tests it fails at `Clips::new`
-with Homebrew's own `ffmpeg`. Every test is written to run on a Mac and on Windows
+`tests/job.rs`, `a_heic_over_the_pixel_limit_is_refused_before_it_is_decoded`
+in `tests/image.rs`) need `ffmpeg` and `ffprobe` too, which Homebrew's own
+has with HEIC; `odd_images` also makes an animated GIF with `ffmpeg` alone
+(`Pictures::animated_gif`, five frames of `testsrc2`, 40 by 30), never
+through `Clips`, so the image tests need no `zscale`. Every test is written to run on a Mac and on Windows
 (Windows is proven by the `check` workflow, below). None reaches the
 network but two ignored ones, which the `check` workflow runs on Windows:
 `fetches_the_pinned_tools_for_real` (`crates/engine/tests/toolbox.rs`), the
@@ -973,7 +974,13 @@ through: the start of `make_image` (`crates/engine/src/image.rs`), keyed on
 `decode_heic` (`crates/engine/src/picture.rs`) runs
 `ffmpeg -hide_banner -nostdin -v error -i <file> -frames:v 1 -c:v png -f
 image2 -update 1 -y <work>/heic.png` under the device's image tool limit,
-and libvips then reads only that PNG, which the job removes however it
+and, when the device sets a pixel limit, only after `heic_sides` has asked
+`ffprobe` (`-show_entries stream=width,height:stream_group_component=width,height`)
+for the largest picture the file holds (a tile grid's joined sides, or a
+stream's, before any crop) and found it within the limit; over it, the job
+is "the picture is too large (<width> by <height>)" before FFmpeg decodes a
+pixel, as libvips refuses any other format from its header. Without a
+pixel limit no probe runs. A probe that fails is `NOT_HEIC`. libvips reads only the PNG, which the job removes however it
 ends. With no `-map`, FFmpeg takes the tile grid's stream group (an iPhone
 photo is a grid of 512 px tiles) and joins it; its `autorotate` applies the
 `irot` rotation and the `imir` mirror, so the PNG is upright and carries no
