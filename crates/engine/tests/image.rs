@@ -434,17 +434,17 @@ async fn odd_images() {
     assert!(files_in(&work).is_empty());
 
     // A loader that is not one of those named.
-    match make(&pics.file("p.ppm", b"P3\n1 1\n255\n0 0 0\n"), &jpeg, &work)
+    match make(&pics.file("m.mat", b"2 2\n1 2\n3 4\n"), &jpeg, &work)
         .await
         .result
     {
         Err(JobError::Unsupported(detail)) => {
             assert_eq!(
                 detail,
-                "not a JPEG, PNG, WebP, TIFF, GIF or AVIF image (ppmload)"
+                "not a JPEG, PNG, WebP, TIFF, GIF or AVIF image (matrixload)"
             );
         }
-        other => panic!("a PPM: {other:?}"),
+        other => panic!("a matrix: {other:?}"),
     }
     assert!(files_in(&work).is_empty());
 }

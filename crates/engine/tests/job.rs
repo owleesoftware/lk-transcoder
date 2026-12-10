@@ -645,19 +645,19 @@ async fn job_failures_are_reported() {
     let fail_body = |reason: &str, detail: &str| json!({ "reason": reason, "detail": detail });
 
     let w = world().await;
-    let ppm_detail = "not a JPEG, PNG, WebP, TIFF, GIF or AVIF image (ppmload)";
-    let ppm = w.pics.file("p.ppm", b"P3\n1 1\n255\n0 0 0\n");
-    let the_job = w.original(&ppm, webp(100_000)).await;
+    let mat_detail = "not a JPEG, PNG, WebP, TIFF, GIF or AVIF image (matrixload)";
+    let mat = w.pics.file("m.mat", b"2 2\n1 2\n3 4\n");
+    let the_job = w.original(&mat, webp(100_000)).await;
     w.answer("fail", 204, json!({})).await;
     assert_eq!(
         w.run(&the_job).await,
-        failed("unsupported_input", ppm_detail)
+        failed("unsupported_input", mat_detail)
     );
     let fails = w.requests("POST", &route("fail")).await;
     assert_eq!(fails.len(), 1);
     assert_eq!(
         body_of(&fails[0]),
-        fail_body("unsupported_input", ppm_detail)
+        fail_body("unsupported_input", mat_detail)
     );
     assert!(w.requests("POST", &route("output")).await.is_empty());
     assert!(w.work_files().is_empty());
