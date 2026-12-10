@@ -19,7 +19,7 @@ use crate::frames::{Input, NOT_VIDEO, make_video_picture};
 use crate::image::{Made, make_image};
 use crate::job::{JobContext, Progress, Stage, Waits, room_to_encode};
 use crate::ranged::Reader;
-use crate::raw::{embedded_jpeg, extract};
+use crate::raw::{embedded_jpeg, extract_to};
 use crate::settings::JobLimits;
 use crate::toolbox::reads_https;
 use crate::tools::{Tools, run};
@@ -286,16 +286,16 @@ pub(crate) async fn make_picture(
                     Reader::address(url, size, waits.transfer, cancel.clone())?
                 }
             };
-            // A read in place waits on the system, not on the cancel.
-            let jpeg = or_cancel(cancel, async {
+            // A read in place waits on the system, not on the cancel. The
+            // JPEG is written as it is read, a chunk at a time, into room
+            // checked for its length.
+            let file = work.join(PREVIEW_FILE);
+            or_cancel(cancel, async {
                 let preview = embedded_jpeg(&reader).await?;
-                extract(&reader, &preview).await
+                room_to_encode(ctx.host.as_ref(), work, preview.length)?;
+                extract_to(&reader, &preview, &file).await
             })
             .await?;
-            let file = work.join(PREVIEW_FILE);
-            std::fs::write(&file, jpeg).map_err(|_| {
-                JobError::Encoder("the RAW file's own picture cannot be written".into())
-            })?;
             downloading(1.0);
             let made = make_image(
                 &ctx.tools,

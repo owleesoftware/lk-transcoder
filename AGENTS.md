@@ -936,7 +936,11 @@ calls of `read`, so a test can bound a walk's work.
 
 RAW. For a RAW original the picture is the JPEG the camera embedded, found by
 `embedded_jpeg` (`crates/engine/src/raw.rs`) through the `Reader`, which reads
-only what leads to it, and taken by `extract`; no RAW data is ever decoded.
+only what leads to it, and written to a file by `extract_to` a `CHUNK` (8
+MiB) at a time, never held whole, so a file claiming a JPEG of gigabytes
+costs one chunk of memory (`a_preview_is_written_a_chunk_at_a_time`; one
+said to run past the file is `PAST_END` before a byte is read); no RAW data
+is ever decoded.
 The container is told by its first bytes, never by its name: `FUJIFILMCCD-RAW
 ` is a RAF, whose JPEG starts at the big-endian u32 at byte 84, its length at
 88; `II*\0`, `MM\0*`, `IIRO`, `IIRS`, `MMOR` (ORF) and `IIU\0` (RW2) are the
@@ -968,8 +972,8 @@ job. None is `unsupported_input` "the RAW file holds no picture of its own"
 RAW file's own picture is too small (<width> by <height>)". The orientation is
 the container's, IFD0's `0x0112` (1 to 8), or a CR3's `CMT1` (in Canon's
 `uuid` `85c0b687-820f-11e0-8111-f4ce462b6a48` in `moov`: a TIFF at its
-payload, its offsets from there, IFD0's first `0x0112`): `extract` writes it
-into the JPEG (`with_orientation`: its own EXIF APP1s dropped, one APP1 with
+payload, its offsets from there, IFD0's first `0x0112`): `extract_to` writes it
+into the JPEG's head, up to SOS in its first chunk (`with_orientation`: its own EXIF APP1s dropped, one APP1 with
 only the orientation right after SOI); a RAF, or a TIFF or `CMT1` whose IFD0
 states none, leaves the JPEG's own EXIF as it is. `lk-web`'s
 `embedded-jpeg.ts` follows the same rules, so both pick the same picture. Real
@@ -1114,8 +1118,8 @@ then not asked), else `source`, asked patiently, whose object and size must
 be the job's: a drive's file is checked as `in_place` checks it (three
 tries, with the waits of a download's), and an address must pass
 `signed_address_allowed` ("the storage's address is not secure"), before any `Reader` is made. A RAW is read through a `Reader`
-(the file, or the address by ranges), its JPEG written to
-`work/preview.jpg` and made by `make_image`, which never enlarges. A video
+(the file, or the address by ranges), its JPEG streamed to
+`work/preview.jpg` (room for its length checked first, `no_space`) and made by `make_image`, which never enlarges. A video
 is `Input::File` from the cache or a drive; at an address, one byte is first
 read through a `Reader`, so that a storage that fails is `download_failed`
 said as a download says it, then FFmpeg reads the address; an FFmpeg

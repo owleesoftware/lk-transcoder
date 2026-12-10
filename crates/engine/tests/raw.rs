@@ -7,8 +7,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use engine::error::JobError;
+use engine::ranged::PAST_END;
 use engine::ranged::Reader;
-use engine::raw::{NO_PREVIEW, NOT_RAW, embedded_jpeg, extract, with_orientation};
+use engine::raw::{
+    NO_PREVIEW, NOT_RAW, Preview, embedded_jpeg, extract_to, extract_to_in_chunks, with_orientation,
+};
 
 /// A `Reader` of `bytes` written to a file in a folder of its own, which
 /// goes with it.
@@ -40,6 +43,14 @@ fn temp_file(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
     let file = dir.path().join("preview.jpg");
     std::fs::write(&file, bytes).unwrap();
     (dir, file)
+}
+
+/// The preview `extract_to` writes, read back.
+async fn extract(r: &Reader, p: &Preview) -> Result<Vec<u8>, JobError> {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preview.jpg");
+    extract_to(r, p, &file).await?;
+    Ok(std::fs::read(&file).unwrap())
 }
 
 #[tokio::test]
@@ -297,4 +308,64 @@ fn the_orientation_is_written_into_the_jpeg() {
     );
     // everything after the old APP1 is kept as it was
     assert_eq!(&twice[2 + 36..], &raws::jpeg_stub(10, 10)[2..]);
+}
+
+/// The preview is written a chunk at a time, never held whole: the
+/// orientation goes into the head of the first chunk and every later byte
+/// is written as it was read.
+#[tokio::test]
+async fn a_preview_is_written_a_chunk_at_a_time() {
+    let mut jpeg = raws::jpeg_stub(1600, 1067);
+    jpeg.extend((0..10_000u32).map(|i| (i % 251) as u8));
+    let r = reader(&raws::tiff_raw(raws::FAMILIES[0], &jpeg, 8));
+    let p = embedded_jpeg(&r).await.unwrap();
+    assert_eq!((p.length, p.orientation), (jpeg.len() as u64, Some(8)));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preview.jpg");
+    extract_to_in_chunks(&r, &p, &file, 1000).await.unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), with_orientation(&jpeg, 8));
+    // A head longer than the first chunk is written as it was: the JPEG's
+    // own EXIF then stands.
+    extract_to_in_chunks(&r, &p, &file, 16).await.unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), jpeg);
+}
+
+/// A preview said to run far beyond the file fails before a byte is read
+/// or held, and writes nothing.
+#[tokio::test]
+async fn a_preview_said_to_run_past_the_file_fails_and_holds_nothing() {
+    let jpeg = raws::jpeg_stub(1600, 1067);
+    let raf = raws::raf(&jpeg, 1000);
+    let claimed = Preview {
+        offset: 160,
+        length: 1 << 50,
+        width: 1600,
+        height: 1067,
+        orientation: Some(6),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preview.jpg");
+    let on_a_drive = reader(&raf);
+    let refused = extract_to(&on_a_drive, &claimed, &file).await;
+    assert!(
+        matches!(&refused, Err(JobError::Unsupported(d)) if d == PAST_END),
+        "{refused:?}"
+    );
+    // At an address no request is made: one would fail as a download.
+    let at_an_address = Reader::address(
+        url::Url::parse("https://127.0.0.1:9/original").unwrap(),
+        raf.len() as u64,
+        engine::download::Pacing {
+            retry_unit: Duration::from_millis(1),
+            idle_limit: Duration::from_millis(100),
+        },
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .unwrap();
+    let refused = extract_to(&at_an_address, &claimed, &file).await;
+    assert!(
+        matches!(&refused, Err(JobError::Unsupported(d)) if d == PAST_END),
+        "{refused:?}"
+    );
+    assert!(!file.exists());
 }

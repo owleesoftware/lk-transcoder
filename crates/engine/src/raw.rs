@@ -7,9 +7,12 @@
 //! both pick the same picture.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use tokio::io::AsyncWriteExt;
 
 use crate::error::JobError;
-use crate::ranged::Reader;
+use crate::ranged::{PAST_END, Reader};
 
 pub const NOT_RAW: &str = "not a RAW file the app can read";
 pub const NO_PREVIEW: &str = "the RAW file holds no picture of its own";
@@ -90,14 +93,100 @@ pub async fn embedded_jpeg(reader: &Reader) -> Result<Preview, JobError> {
     })
 }
 
-/// The preview's bytes, with the container's orientation written in when
-/// it states one.
-pub async fn extract(reader: &Reader, preview: &Preview) -> Result<Vec<u8>, JobError> {
-    let jpeg = reader.read(preview.offset, preview.length).await?;
-    Ok(match preview.orientation {
-        Some(orientation) => with_orientation(&jpeg, orientation),
-        None => jpeg,
-    })
+/// The bytes of a preview read and written at once (`extract_to`): what is
+/// held in memory, whatever length the file claims.
+pub const CHUNK: u64 = 8 * 1024 * 1024;
+
+/// What a preview that cannot be written to its file fails with.
+const NOT_WRITTEN: &str = "the RAW file's own picture cannot be written";
+
+/// Writes the preview to `dest`, with the container's orientation written
+/// in when it states one, a `CHUNK` at a time: never held whole, so a file
+/// that claims a JPEG of gigabytes costs a chunk of memory. A preview said
+/// to run past the end of the file is `Unsupported(PAST_END)` before a byte
+/// is read, and `dest` is not made.
+pub async fn extract_to(reader: &Reader, preview: &Preview, dest: &Path) -> Result<(), JobError> {
+    extract_to_in_chunks(reader, preview, dest, CHUNK).await
+}
+
+/// `extract_to` with chunks of `chunk` bytes, for tests. The orientation
+/// goes into the head of the first chunk (up to its SOS); a head longer
+/// than the first chunk, which no camera writes, is written as it was, and
+/// the JPEG's own EXIF then stands.
+#[doc(hidden)]
+pub async fn extract_to_in_chunks(
+    reader: &Reader,
+    preview: &Preview,
+    dest: &Path,
+    chunk: u64,
+) -> Result<(), JobError> {
+    let chunk = chunk.max(1);
+    preview
+        .offset
+        .checked_add(preview.length)
+        .filter(|end| *end <= reader.size())
+        .ok_or_else(|| JobError::Unsupported(PAST_END.into()))?;
+    let not_written = |_| JobError::Encoder(NOT_WRITTEN.into());
+    let mut file = tokio::fs::File::create(dest).await.map_err(not_written)?;
+    let mut done = 0;
+    while done < preview.length {
+        let len = chunk.min(preview.length - done);
+        let bytes = reader.read(preview.offset + done, len).await?;
+        let head = match preview.orientation {
+            Some(orientation) if done == 0 && bytes.starts_with(&[0xFF, 0xD8]) => {
+                head_end(&bytes).map(|end| (end, orientation))
+            }
+            _ => None,
+        };
+        match head {
+            Some((end, orientation)) => {
+                file.write_all(&with_orientation(&bytes[..end], orientation))
+                    .await
+                    .map_err(not_written)?;
+                file.write_all(&bytes[end..]).await.map_err(not_written)?;
+            }
+            None => file.write_all(&bytes).await.map_err(not_written)?,
+        }
+        done += len;
+    }
+    file.flush().await.map_err(not_written)?;
+    Ok(())
+}
+
+/// Where `with_orientation`'s walk of the segments stops in `jpeg` (SOS,
+/// EOI, or bytes that are no segment), when that is within it; `None` when
+/// a segment runs past its end. `with_orientation` of the bytes before it,
+/// then the bytes from it, is `with_orientation` of the whole.
+fn head_end(jpeg: &[u8]) -> Option<usize> {
+    let mut p = 2;
+    loop {
+        if p + 2 > jpeg.len() {
+            return None;
+        }
+        if jpeg[p] != 0xFF {
+            return Some(p);
+        }
+        let m = jpeg[p + 1];
+        if m == 0xFF {
+            p += 1;
+            continue;
+        }
+        if is_standalone(m) {
+            p += 2;
+            continue;
+        }
+        if m == 0xDA || m == 0xD9 {
+            return Some(p);
+        }
+        if p + 4 > jpeg.len() {
+            return None;
+        }
+        let end = p + 2 + be16(&jpeg[p + 2..p + 4]) as usize;
+        if end > jpeg.len() {
+            return None;
+        }
+        p = end;
+    }
 }
 
 /// The JPEG with one APP1 right after SOI holding only `orientation`, and
