@@ -7,13 +7,15 @@
 //!
 //! The encoders are `libx264`, `libx265`, FFmpeg's own `aac`, `opus` and
 //! `mjpeg`; the filters `testsrc2`, `color`, `sine`, `setparams`, `setfield`,
-//! `format`, `lutyuv`, `concat`, `signalstats` and `metadata`; the muxers
+//! `format`, `lutyuv`, `geq`, `concat`, `signalstats` and `metadata`; the muxers
 //! `mp4`, `mov`, `matroska` and `image2`. Every one is in the Homebrew build
 //! and in the pinned Windows "essentials" build. The engine's tone map of an
 //! HDR clip also needs `zscale` (libzimg) and `tonemap`, which the pinned
 //! build has and Homebrew's own `ffmpeg` lacks (`zscale`): `Clips::new`
-//! requires both, so the video tests fail, never skip, without them. No
-//! filter or option is given a file's path.
+//! requires both, so the video tests fail, never skip, without them.
+//! `Clips::plain` does not, for the tests of a video's pictures whose code
+//! never tone-maps, so they run with Homebrew's own. No filter or option is
+//! given a file's path.
 
 #![allow(dead_code)]
 
@@ -98,7 +100,28 @@ pub struct Clips {
 }
 
 impl Clips {
+    /// Clips for any video test: FFmpeg with x264, x265, `zscale` and
+    /// `tonemap`, else the test fails.
     pub fn new() -> Clips {
+        let clips = Clips::plain();
+        let tools = tools();
+        let filters = Command::new(&tools.ffmpeg)
+            .args(["-hide_banner", "-v", "error", "-filters"])
+            .output()
+            .expect(MISSING);
+        let filters = String::from_utf8_lossy(&filters.stdout);
+        for filter in ["zscale", "tonemap"] {
+            let listed = filters
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some(filter));
+            assert!(listed, "{MISSING}");
+        }
+        clips
+    }
+
+    /// Clips for a test whose code under test never tone-maps: FFmpeg with
+    /// x264 and x265 is enough, so Homebrew's own runs it.
+    pub fn plain() -> Clips {
         let tools = tools();
         for tool in [&tools.ffmpeg, &tools.ffprobe] {
             let found = Command::new(tool)
@@ -114,17 +137,6 @@ impl Clips {
         let encoders = String::from_utf8_lossy(&encoders.stdout);
         for encoder in [" libx264 ", " libx265 "] {
             assert!(encoders.contains(encoder), "{MISSING}");
-        }
-        let filters = Command::new(&tools.ffmpeg)
-            .args(["-hide_banner", "-v", "error", "-filters"])
-            .output()
-            .expect(MISSING);
-        let filters = String::from_utf8_lossy(&filters.stdout);
-        for filter in ["zscale", "tonemap"] {
-            let listed = filters
-                .lines()
-                .any(|line| line.split_whitespace().nth(1) == Some(filter));
-            assert!(listed, "{MISSING}");
         }
         Clips {
             dir: tempfile::tempdir().expect("a temporary directory"),
@@ -165,6 +177,58 @@ impl Clips {
         assert!(
             created.starts_with("2024-05-06T07:08:09"),
             "{out:?}: {created}"
+        );
+        out
+    }
+
+    /// 640 by 360, 25 frames a second, `seconds` long, every pixel grey
+    /// 25 × t (t in seconds, the frame's time), H.264, no audio. The grey is
+    /// drawn in RGB, so a frame read back as RGB is that grey, give or take
+    /// the rounding of the trip through 8-bit `yuv420p`.
+    pub fn ramp_clip(&self, seconds: u32) -> PathBuf {
+        let mut args = lavfi(&format!(
+            "color=c=black:size=640x360:rate=25:duration={seconds},format=rgb24,geq=r=25*T:g=25*T:b=25*T"
+        ));
+        args.extend(words(&X264));
+        let out = self.make("mp4", args);
+        let probed = probe(&out);
+        check(&probed, &out, "video", "codec_name", "h264");
+        assert!(streams(&probed, "audio").is_empty(), "{out:?}");
+        let length = duration(&probed);
+        assert!(
+            (length - f64::from(seconds)).abs() < 0.05,
+            "{out:?}: {length}"
+        );
+        out
+    }
+
+    /// A long clip and a large file, standing in for a phone's video on R2:
+    /// 160 by 90 of `testsrc2`, 25 frames a second, a key frame every
+    /// second, H.264 at a constant 1.6 Mb/s (x264's `nal-hrd=cbr` pads each
+    /// frame with filler, so the bytes cost no encoding), no audio. Twenty
+    /// minutes are about 240 MB, made in about 5 seconds.
+    pub fn long(&self, seconds: u32) -> PathBuf {
+        let mut args = lavfi(&format!("testsrc2=size=160x90:rate=25:duration={seconds}"));
+        args.extend(words(&X264));
+        args.extend(words(&[
+            "-g",
+            "25",
+            "-b:v",
+            "1600k",
+            "-minrate",
+            "1600k",
+            "-maxrate",
+            "1600k",
+            "-bufsize",
+            "800k",
+            "-x264-params",
+            "nal-hrd=cbr:force-cfr=1",
+        ]));
+        let out = self.make("mp4", args);
+        let length = duration(&probe(&out));
+        assert!(
+            (length - f64::from(seconds)).abs() < 1.0,
+            "{out:?}: {length}"
         );
         out
     }

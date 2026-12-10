@@ -251,6 +251,69 @@ pub async fn missing_filter(tools: &Tools, cancel: &CancellationToken) -> Option
     }
 }
 
+/// The answers of `reads_https`, by the FFmpeg asked, for this run of the app.
+static READS_HTTPS: std::sync::Mutex<BTreeMap<PathBuf, bool>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// Whether this FFmpeg reads `https` as a video's pictures need it: by
+/// ranges at the signed address, in requests it bounds
+/// (`frames::ADDRESS_REQUESTS`). Otherwise the video is downloaded whole.
+/// `ffmpeg -hide_banner -protocols` must list `https` among its inputs, and
+/// `ffmpeg -hide_banner -h protocol=http` both options (an older
+/// FFmpeg has neither). Asked once for each FFmpeg in a run of the app, the
+/// answer kept; a run that fails or is cancelled answers false and is not
+/// kept, so it is asked again. No time limit; a cancel ends it.
+pub async fn reads_https(tools: &Tools, cancel: &CancellationToken) -> bool {
+    let known = READS_HTTPS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&tools.ffmpeg)
+        .copied();
+    if let Some(known) = known {
+        return known;
+    }
+    let ask = |args| answer("ffmpeg", &tools.ffmpeg, args, cancel);
+    let Ok(protocols) = ask(&["-hide_banner", "-protocols"]).await else {
+        return false;
+    };
+    let reads = if lists_input_protocol(&protocols, "https") {
+        let Ok(help) = ask(&["-hide_banner", "-h", "protocol=http"]).await else {
+            return false;
+        };
+        takes_bounded_requests(&help)
+    } else {
+        false
+    };
+    READS_HTTPS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(tools.ffmpeg.clone(), reads);
+    reads
+}
+
+/// Whether the listing of `ffmpeg -protocols` names `protocol` among its
+/// inputs: a line of that word alone after `Input:` and before `Output:`.
+pub fn lists_input_protocol(listing: &str, protocol: &str) -> bool {
+    listing
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "Input:")
+        .take_while(|line| *line != "Output:")
+        .any(|line| line == protocol)
+}
+
+/// Whether the help of FFmpeg's `http` protocol lists the options of
+/// `frames::ADDRESS_REQUESTS`, each the first word of a line.
+pub fn takes_bounded_requests(help: &str) -> bool {
+    crate::frames::ADDRESS_REQUESTS
+        .iter()
+        .filter(|word| word.starts_with('-'))
+        .all(|option| {
+            help.lines()
+                .any(|line| line.split_whitespace().next() == Some(*option))
+        })
+}
+
 /// What `program` wrote on its standard output, when it ended with 0.
 async fn answer(
     tool: &str,

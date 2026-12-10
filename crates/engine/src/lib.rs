@@ -8,6 +8,7 @@ pub mod download;
 pub mod drives;
 pub mod engine;
 pub mod error;
+pub mod frames;
 pub mod hash;
 pub mod host;
 pub mod image;

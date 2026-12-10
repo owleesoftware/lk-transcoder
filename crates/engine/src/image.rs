@@ -175,6 +175,59 @@ pub async fn make_image(
     cancel: &CancellationToken,
     limits: &JobLimits,
 ) -> Result<Made, JobError> {
+    let made = encode_within(
+        tools,
+        source,
+        settings,
+        work,
+        progress,
+        cancel,
+        limits,
+        Shrink::ToFit,
+    );
+    match made.await? {
+        Encoded::Made(made) => Ok(made),
+        // Never with `Shrink::ToFit`.
+        Encoded::OverAtFloor(size) => Err(over_at_floor(settings.max_bytes, size)),
+    }
+}
+
+fn over_at_floor(max: u64, size: u64) -> JobError {
+    JobError::Encoder(format!(
+        "cannot fit {max} bytes, {size} at the lowest quality"
+    ))
+}
+
+/// Whether `encode_within` may make the picture smaller than its limits
+/// give it, to fit its bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shrink {
+    /// Each try at most 0.95 of the last on each side, until it fits.
+    ToFit,
+    /// Never: over the bytes at the lowest quality, the size found is
+    /// answered, and the caller makes a smaller source.
+    Never,
+}
+
+pub(crate) enum Encoded {
+    Made(Made),
+    /// The bytes of the encode at the lowest quality, over the limit; no
+    /// file is left.
+    OverAtFloor(u64),
+}
+
+/// `make_image`, shrinking the picture only as `shrink` allows.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn encode_within(
+    tools: &Tools,
+    source: &Path,
+    settings: &ImageSettings,
+    work: &Path,
+    progress: &(dyn Fn(f32) + Sync),
+    cancel: &CancellationToken,
+    limits: &JobLimits,
+    shrink: Shrink,
+) -> Result<Encoded, JobError> {
     let (ext, content_type) = match settings.format {
         ImageFormat::Jpeg => ("jpg", "image/jpeg"),
         ImageFormat::Webp => ("webp", "image/webp"),
@@ -274,6 +327,8 @@ pub async fn make_image(
                     high = quality - 1;
                 }
             }
+        } else if shrink == Shrink::Never {
+            return Ok(Encoded::OverAtFloor(size));
         } else {
             // Until it fits, or is 1 by 1: each try is at most 0.95 of the
             // last on each side, so the search ends.
@@ -283,8 +338,7 @@ pub async fn make_image(
                         "cannot fit {max} bytes, even at 1 pixel a side"
                     )));
                 }
-                let factor = ((max as f64 / size as f64).sqrt() * 0.95).clamp(0.5, 0.95);
-                sides = smaller(source_sides, sides, factor);
+                sides = smaller(source_sides, sides, shrink_factor(max, size));
                 size = encoder.encode(FLOOR_QUALITY, stored(sides)).await?;
                 if size <= max {
                     keep()?;
@@ -316,14 +370,20 @@ pub async fn make_image(
     }
     progress(1.0);
     leftovers.0.retain(|p| p != &out);
-    Ok(Made {
+    Ok(Encoded::Made(Made {
         path: out,
         size,
         content_type,
         width,
         height,
         encoder: None,
-    })
+    }))
+}
+
+/// How much smaller each side of the next try is, from the bytes of the
+/// last and the limit: 0.5 to 0.95.
+pub(crate) fn shrink_factor(max: u64, size: u64) -> f64 {
+    ((max as f64 / size as f64).sqrt() * 0.95).clamp(0.5, 0.95)
 }
 
 fn too_large(width: u32, height: u32) -> JobError {
@@ -409,7 +469,7 @@ impl Encoder<'_> {
 
 /// The next smaller size of the shrink, as displayed: each side of `current`
 /// times `factor`, then the source's proportions inside that.
-fn smaller(source: (u32, u32), current: (u32, u32), factor: f64) -> (u32, u32) {
+pub(crate) fn smaller(source: (u32, u32), current: (u32, u32), factor: f64) -> (u32, u32) {
     let side = |n: u32| ((f64::from(n) * factor).floor() as u32).max(1);
     fit(source.0, source.1, side(current.0), side(current.1))
 }

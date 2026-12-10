@@ -86,8 +86,19 @@ path, and fail with that sentence without them (`Clips::new` asks
 `ffmpeg -filters`). Homebrew's own `ffmpeg` 9.1 has no `zscale`: on a Mac it
 is `brew install homebrew-ffmpeg/ffmpeg/ffmpeg --with-zimg` (the tap's
 formula, 9.1 with x264 and x265). With Homebrew's own, every test that
-makes a clip fails at `Clips::new`; the pinned Windows build has both
-filters, so the `check` workflow runs them all. They
+makes a clip with `Clips::new` fails there; the pinned Windows build has both
+filters, so the `check` workflow runs them all. The tests of a video's
+pictures (`tests/frames.rs`) make theirs with `Clips::plain` (x264 and x265
+only), so they run with Homebrew's own, but
+`thumb_is_the_middle_frame_turned_and_tone_mapped`, whose HDR clips are
+tone-mapped, which takes `Clips::new`. `Clips::ramp_clip` is 640 by 360 at
+25 frames a second, every pixel grey 25 × t (drawn in RGB with `geq`);
+`Clips::long` stands in for a large video on R2, 20 minutes and 240 MB
+(160 by 90, a key frame each second, a constant 1.6 Mb/s padded by x264's
+`nal-hrd=cbr` filler, made in about 5 seconds), served by `Counted`
+(`crates/engine/tests/support/ranges.rs`), a stand-in bucket on a socket of
+its own that counts the bytes of body it managed to send (wiremock writes
+every body whole, whether the reader stays or not). They
 make their own clips, two seconds of `testsrc2` and a tone, 640 by 360 unless
 a test says otherwise (`crates/engine/tests/support/clips.rs`); no video file
 is kept, only the small probe answers under `crates/engine/tests/fixtures/`.
@@ -102,10 +113,12 @@ less on a child process (`cancel_kills_the_tool` in `tests/image.rs`,
 `cancel_kills_the_encode` in `tests/video_encode.rs`,
 `find_gpu_on_a_machine_without_one` and `a_tool_that_goes_quiet_is_ended`
 in `tests/video_gpu.rs`, `a_done_whose_answer_was_lost_is_not_reported` in
-`tests/job.rs`, under a client limit of 300 milliseconds); the other tests
-that encode in `tests/image.rs`, `tests/job.rs`, `tests/video_encode.rs`
-and `tests/video_gpu.rs` take it `heavy`, beside one another but never
-beside those. The other files rely on being alone in their binary: each
+`tests/job.rs`, under a client limit of 300 milliseconds,
+`a_zero_length_or_unreadable_video_fails_without_hanging` in
+`tests/frames.rs`); the other tests that encode in `tests/image.rs`,
+`tests/job.rs`, `tests/video_encode.rs`, `tests/video_gpu.rs` and
+`tests/frames.rs` take it `heavy`, beside one another but never beside
+those. The other files rely on being alone in their binary: each
 test file is a binary of its own, and `cargo test` runs one binary after
 another, so no lock is needed across them. `tests/video_probe.rs` makes
 clips in one test (`refusals_name_what_was_found`), which asserts no time;
@@ -1000,6 +1013,70 @@ ends in the sides `heif-info` gives its primary image after its
 transformations (`IMG_1_3024x4032.HEIC`), and wants those sides. Checked on
 2026-12-10 with FFmpeg 9.1 on one iPhone photo, 3024 by 4032: a grid of 6
 by 8 tiles, turned 270, with a depth map and a gain map (`tmap`).
+
+Video. A video's `THUMB` and `PREVIEW` are its middle frame and its `SCRUB`
+a strip of its frames side by side, `make_video_picture`
+(`crates/engine/src/frames.rs`). FFmpeg reads the video where it is
+(`Input`): the path on a drive, or the signed address on R2, never
+downloaded; the address stands on the command line (the contract allows
+it), so no failure ever quotes FFmpeg's output. The probe is lenient:
+`ffprobe -v error [<address options>] -print_format json -show_entries
+format=format_name,duration:stream=codec_type,duration,color_range,color_transfer:stream_disposition=attached_pic`,
+under the device's `videoHours`; `read_frame_probe` takes the first video
+stream that is not a cover, and no container, codec or pixel format rule
+applies (any video FFmpeg decodes makes a picture). Its length is the
+stream's own duration, else the container's, a finite number above 0, else
+`unsupported_input` "the video's length cannot be read" (`NO_LENGTH`; a
+live Matroska); no such stream, a run that fails or an answer that cannot
+be read is "not a video the app can read" (`NOT_VIDEO`; an empty file
+fails so at once). Its HDR is read as the video job reads it, and an HDR
+source asks `missing_filter` as `make_video` does, with the same sentence.
+Frame `i` of `n` is at `(i + 0.5) / n` of the length (`frame_times`; one
+frame is the middle), each one run, under `videoHours`:
+`ffmpeg -hide_banner -nostdin -v error [<address options>]
+[-nofind_stream_info] -ss <t, 3 decimals> -i <input> -map 0:V:0 -frames:v 1
+-vf <frame_filter> -c:v png -f image2 -update 1 -y work/frame-<ii>.png`.
+`frame_filter` fits the frame inside the recipe's sides
+(`scale=w='min(iw,W)':h='min(ih,H)':force_original_aspect_ratio=decrease:force_divisible_by=2`)
+and then, for HDR, appends the tone map exactly as the video recipes use it
+(`tone_map_filter`); FFmpeg's `autorotate` turns the frame before it. A run
+that fails or writes no file is `unsupported_input` "no frame at <t, 2
+decimals> s". One frame goes to `make_image` with the recipe's image
+settings. A strip is joined by libvips, `vips arrayjoin "frame-00.png …
+frame-19.png" strip.png --across 20`, run in the work directory
+(`tools::run_in`: libvips splits the list at spaces, so it never holds a
+path), and encoded by `make_image`'s encode with 20 times the width; when
+that is over the bytes at the lowest quality it never shrinks the strip
+whole: each frame is made smaller (`vips thumbnail ... --size force`, each
+try at most 0.95 of the last on each side, a whole pixel at a time) and the
+strip joined and encoded again, until it fits or a frame is 1 by 1, so
+the strip is always 20 equal frames and its width a multiple of 20. The
+device's pixel limit does not apply to the frames, which are the app's own
+and inside the recipe's sides. The frames take the progress to 0.8, the
+encode the rest; the frames, `small-<ii>.png` and `strip.png` go however
+the job ends.
+
+At an address the reads are bounded. The address options are
+`-rw_timeout <idle µs>` and `-request_size 262144 -initial_request_size
+16384` (`ADDRESS_REQUESTS`): each request a range of at most 256 KiB, 16
+KiB while the header is read. Without a bound FFmpeg asks `bytes=<n>-` and
+hangs up when it seeks, after the storage has sent what the connection would
+take: a strip's 21 runs fetched 110 % of a 105 MB clip on the Mac. With
+them, and with `-nofind_stream_info` for an MP4 or MOV (its header names
+every stream, so no run reads the file's first packets to learn it; other
+containers, an MPEG-TS among them, list their streams only in their
+packets and keep the read), a strip of a 240 MB, 20-minute clip fetches 3.5
+% of it in 84 requests and a `THUMB` 0.3 % in 8: each run reads 16 KiB of
+header, the index, and one or two requests from the key frame before its
+time (`the_frames_of_a_large_video_on_r2_are_read_by_range`, the Review
+Focus test). `toolbox::reads_https` says whether the FFmpeg in use can do
+this: `ffmpeg -hide_banner -protocols` lists `https` among its inputs and
+`ffmpeg -hide_banner -h protocol=http` both options (an older FFmpeg has
+neither); it is asked once for each FFmpeg in a run of the app and kept (a
+run that fails is not kept). When it cannot, the job is to download the
+video whole and hand `make_video_picture` the file.
+`the_ffmpeg_in_use_reads_https` proves it of the pinned Windows build in the
+`check` workflow.
 
 ## The tools
 
