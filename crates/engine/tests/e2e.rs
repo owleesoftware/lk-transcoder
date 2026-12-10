@@ -4,6 +4,8 @@
 
 #[path = "support/clips.rs"]
 mod clips;
+#[path = "support/raws.rs"]
+mod raws;
 #[path = "support/server.rs"]
 mod server;
 mod support;
@@ -84,7 +86,6 @@ async fn made_of(server: &Server, asset: &str) -> Vec<serde_json::Value> {
 #[ignore = "needs the real server: run scripts/e2e.sh"]
 async fn pairs_and_makes_an_image_and_a_video_variant() {
     let pictures = support::Pictures::new();
-    let clips = clips::Clips::new();
     let tools = Tools::from_env();
     let server = Server::sign_in(Setup::from_env(), EMAIL).await;
     println!("signed in");
@@ -172,8 +173,17 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     let thumb = picture_of(&server, &asset, THUMB).await;
     assert_eq!(sides(&thumb), (Some(512), Some(384)));
     assert!(thumb["size"].as_u64().expect("a size") <= 80_000);
+    // A noisy photo does not fit 600,000 bytes at 1600 by 1200: it is made
+    // smaller, its sides kept in proportion (1252 by 939 when first run).
     let preview = picture_of(&server, &asset, PREVIEW).await;
-    assert_eq!(sides(&preview), (Some(1600), Some(1200)));
+    let (width, height) = (
+        preview["width"].as_u64().expect("a width"),
+        preview["height"].as_u64().expect("a height"),
+    );
+    assert!(
+        width <= 1600 && (height * 4).abs_diff(width * 3) <= 4,
+        "{preview}"
+    );
     assert!(preview["size"].as_u64().expect("a size") <= 600_000);
     println!("pictures made");
 
@@ -203,6 +213,81 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         other => panic!("pairing again: {other:?}"),
     }
 
+    // The pictures of a RAW (its own JPEG, read by ranges), a HEIC (through
+    // FFmpeg) and a video in SDR (frames read by ranges), in a root of their
+    // own. Plain clips: nothing here tone-maps, so this part runs with an
+    // FFmpeg that has no `zscale`.
+    let plain = clips::Clips::plain();
+    let pictures_root = server.root("Transcoder e2e pictures").await;
+    let jpeg = std::fs::read(pictures.ramp(1600, 1067)).expect("a JPEG");
+    let raf = pictures.file("DSCF0001.RAF", &raws::raf(&jpeg, 2_000_000));
+    let raw = server
+        .upload(
+            &pictures_root,
+            &location,
+            "DSCF0001.RAF",
+            "image/x-raf",
+            &raf,
+        )
+        .await;
+    let heic_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiled.heic");
+    let heic = server
+        .upload(
+            &pictures_root,
+            &location,
+            "IMG_0001.HEIC",
+            "image/heic",
+            &heic_file,
+        )
+        .await;
+    let sdr = server
+        .upload(
+            &pictures_root,
+            &location,
+            "sdr.mp4",
+            "video/mp4",
+            &plain.base(),
+        )
+        .await;
+    // THUMB and PREVIEW of each, and the video's SCRUB.
+    assert_eq!(server.press(&pictures_root, &transcoder).await, 7);
+    let (raw_thumb, raw_preview) = (
+        picture_of(&server, &raw, THUMB).await,
+        picture_of(&server, &raw, PREVIEW).await,
+    );
+    assert_eq!(raw_thumb["width"].as_u64(), Some(512), "{raw_thumb}");
+    assert!(
+        (341..=342).contains(&raw_thumb["height"].as_u64().expect("a height")),
+        "{raw_thumb}"
+    );
+    assert_eq!(sides(&raw_preview), (Some(1600), Some(1067)));
+    println!("RAW pictures made");
+    // Turned and mirrored, joined from its tiles; never enlarged.
+    assert_eq!(
+        sides(&picture_of(&server, &heic, THUMB).await),
+        (Some(240), Some(320))
+    );
+    assert_eq!(
+        sides(&picture_of(&server, &heic, PREVIEW).await),
+        (Some(240), Some(320))
+    );
+    println!("HEIC pictures made");
+    assert_eq!(
+        sides(&picture_of(&server, &sdr, THUMB).await),
+        (Some(512), Some(288))
+    );
+    assert_eq!(
+        sides(&picture_of(&server, &sdr, PREVIEW).await),
+        (Some(640), Some(360))
+    );
+    let strip = picture_of(&server, &sdr, SCRUB).await;
+    assert_eq!(sides(&strip), (Some(10240), Some(288)));
+    assert!(strip["size"].as_u64().expect("a size") <= 800_000);
+    assert!(server.jobs(&transcoder, "FAILED").await.is_empty());
+    println!("SDR video pictures made");
+
+    // The rest tone-maps an HDR clip: FFmpeg with `zscale`.
+    let clips = clips::Clips::new();
     let clip = server
         .upload(&root, &location, "clip.mp4", "video/mp4", &clips.base())
         .await;

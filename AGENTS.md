@@ -1526,10 +1526,17 @@ file (matroska,webm)" and counted as not supported, a file failed with
 `fail`, a job cancelled by a person, and, last, an engine on the same key
 that says it is `0.1.3`: its check-in is answered `update_required`, its
 status says so within 15 seconds, and the server lists the transcoder with
-`appVersion` `0.1.3` and `updateRequired` true. This version of the test
-has not been run yet: it needs the server of sites stage 3 and an FFmpeg
-with libzimg, so neither its result nor its length is known (stage 1's
-test, without the HDR encode and the old engine, took about 25 seconds).
+`appVersion` `0.1.3` and `updateRequired` true. Before the HDR part, in a
+root of its own, it makes the pictures of a RAF (its own JPEG read by
+ranges), a tiled HEIC (`tests/fixtures/tiled.heic`, through FFmpeg) and an
+SDR clip (`THUMB`, `PREVIEW` and `SCRUB`, frames read by ranges) with
+`Clips::plain`, so that part runs with Homebrew's own FFmpeg; `Clips::new`
+(`zscale`) is asked for only after it. On the Mac (2026-12-10, Homebrew's
+FFmpeg without `zscale`) everything up to there passed in about 15
+seconds: pairing, the JPEG's `WEB`, `THUMB` and `PREVIEW` (a noisy photo's
+`PREVIEW` is made smaller to fit its bytes: 1252 by 939 of 1600 by 1200),
+and the RAW's, HEIC's and SDR clip's pictures; the HDR part and the rest
+have not been run, for want of an FFmpeg with libzimg.
 The server makes a
 database of its own and drops it, so the local `lk` database is never touched.
 The server's log, which holds sign-in keys, is `target/e2e/api.log`: never
