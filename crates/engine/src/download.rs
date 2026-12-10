@@ -406,7 +406,7 @@ pub(crate) enum Located {
 /// when it holds it (`source` is then not asked), else what `source`
 /// answers, asked patiently (see `job::patiently`). The answer must name the
 /// job's object and size; an original on a drive must be there with that
-/// size (`in_place`), and an address must be one the app may use
+/// size (`in_place`, tried three times as a download is), and an address must be one the app may use
 /// (`signed_address_allowed`). Each refusal is a `Download` failure.
 pub(crate) async fn locate_original(
     client: &Client,
@@ -414,6 +414,7 @@ pub(crate) async fn locate_original(
     job: &Job,
     cancel: &CancellationToken,
     server_unit: Duration,
+    pacing: &Pacing,
 ) -> Result<Located, JobError> {
     if cancel.is_cancelled() {
         return Err(JobError::Cancelled);
@@ -423,10 +424,6 @@ pub(crate) async fn locate_original(
     if let Some(path) = cache.get(object, size, SystemTime::now()) {
         return Ok(Located::Cached(path));
     }
-    let as_error = |failed: Failed| match failed {
-        Failed::End(error) => error,
-        Failed::Try(detail) => JobError::Download(detail),
-    };
     let source = patiently(cancel, server_unit, || client.source(job.id))
         .await
         .map_err(|stopped| stopped.into_error(JobError::Download))?;
@@ -436,8 +433,24 @@ pub(crate) async fn locate_original(
         ));
     }
     if let Some(drive) = &source.drive {
-        let path = in_place(&drive.path, size, &|_| {}).map_err(as_error)?;
-        return Ok(Located::Drive(path));
+        // The same three tries and waits as an ordinary job's check of a
+        // drive, so a share that drops for a second does not fail the job.
+        let mut last = String::new();
+        for attempt in 0..TRIES {
+            if attempt > 0 {
+                let wait = pacing.retry_unit * attempt;
+                tokio::select! {
+                    () = cancel.cancelled() => return Err(JobError::Cancelled),
+                    () = tokio::time::sleep(wait) => {}
+                }
+            }
+            match in_place(&drive.path, size, &|_| {}) {
+                Ok(path) => return Ok(Located::Drive(path)),
+                Err(Failed::End(error)) => return Err(error),
+                Err(Failed::Try(detail)) => last = detail,
+            }
+        }
+        return Err(JobError::Download(last));
     }
     let address = source
         .url

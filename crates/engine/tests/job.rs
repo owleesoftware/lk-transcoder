@@ -1449,6 +1449,45 @@ async fn a_zero_length_video_on_a_drive_fails_without_hanging() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_drive_that_drops_for_a_moment_does_not_fail_a_picture_job() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let photo = w.pics.photo(400, 300);
+    let bytes = std::fs::read(&photo).unwrap();
+    // The original is where `source` says only after the first try.
+    let later = photo.with_file_name("back.jpg");
+    w.answer(
+        "source",
+        200,
+        json!({
+            "drive": { "path": later.to_string_lossy() },
+            "objectId": Uuid::from_u128(300),
+            "size": bytes.len(),
+        }),
+    )
+    .await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let back = tokio::spawn({
+        let bytes = bytes.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            std::fs::write(later, bytes).unwrap();
+        }
+    });
+    let outcome = w
+        .run(&picture_job(
+            "a.jpg",
+            "image/jpeg",
+            bytes.len() as u64,
+            thumb(),
+        ))
+        .await;
+    back.await.unwrap();
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_whole_image_is_downloaded_hashed_and_never_cached() {
     let _encodes = support::heavy().await;
     let w = world().await;

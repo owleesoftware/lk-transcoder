@@ -234,7 +234,15 @@ pub(crate) async fn make_picture(
         .ok_or_else(|| JobError::Unsupported(NOT_APPLICABLE.to_owned()))?;
     let limits = *ctx.limits.lock().unwrap_or_else(|e| e.into_inner());
     let size = job.asset.size;
-    let located = locate_original(&ctx.client, &ctx.cache, job, cancel, waits.server_unit).await?;
+    let located = locate_original(
+        &ctx.client,
+        &ctx.cache,
+        job,
+        cancel,
+        waits.server_unit,
+        &waits.transfer,
+    )
+    .await?;
     let downloading = |f| progress.report(Stage::Downloading, f);
     let encoding = |f| progress.report(Stage::Encoding, f);
     // A whole download from R2 into the work directory, which needs the
