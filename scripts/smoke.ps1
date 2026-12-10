@@ -176,7 +176,7 @@ function Show-Tree($root, [int]$limit = 300) {
         $children = [System.Collections.Generic.List[object]]::new()
         $child = $walker.GetFirstChild($element)
         while ($child) { $children.Add($child); $child = $walker.GetNextSibling($child) }
-        for ($i = $children.Count - 1; $i -ge 0; $i--) { $stack.Push(@($children[$i], $depth + 1)) }
+        for ($i = $children.Count - 1; $i -ge 0; $i--) { $stack.Push(@($children[$i], ($depth + 1))) }
     }
     if ($stack.Count -gt 0) { Write-Host "(the tree goes on: only the first $limit elements are shown)" }
 }
