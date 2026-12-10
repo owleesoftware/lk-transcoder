@@ -1,5 +1,6 @@
 //! The JPEG a camera embedded in a RAW file, found by reading only what
-//! leads to it: a RAF's header, or the IFDs of a RAW of the TIFF family.
+//! leads to it: a RAF's header, the IFDs of a RAW of the TIFF family, or a
+//! CR3's boxes.
 //! The container is told by its first bytes, never by its name. No RAW data
 //! is ever decoded. The rules are the contract's ("Settled" item 8, as the
 //! rulings amend it), the same in `lk-web`'s `embedded-jpeg.ts`, so that
@@ -32,6 +33,17 @@ const TIFF_MAGIC: [&[u8; 4]; 6] = [b"II*\0", b"MM\0*", b"IIRO", b"IIRS", b"MMOR"
 /// Enough of the start for a RAF's offset and length (84 to 92) and a TIFF's header.
 const HEAD: u64 = 92;
 
+const CR3_BRAND: &[u8; 8] = b"ftypcrx ";
+/// Canon's `uuid` in `moov`, which holds `CMT1`.
+const CANON_UUID: [u8; 16] = [
+    0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
+];
+/// The top-level `uuid` that holds the `PRVW` box.
+const PRVW_UUID: [u8; 16] = [
+    0xea, 0xf4, 0x2b, 0x5e, 0x1c, 0x98, 0x4b, 0x88, 0xb9, 0xfb, 0xb7, 0xdc, 0x40, 0x6e, 0x4d, 0x16,
+];
+const MAX_BOXES: usize = 256;
+
 const MAX_IFDS: usize = 64;
 const MAX_ENTRIES: u16 = 1000;
 const MAX_MARKERS: usize = 64;
@@ -54,8 +66,9 @@ pub async fn embedded_jpeg(reader: &Reader) -> Result<Preview, JobError> {
     } else if head.len() >= 8 && TIFF_MAGIC.iter().any(|m| head.starts_with(*m)) {
         let le = head[0] == b'I';
         walk_tiff(reader, le, u32_of(&head[4..8], le) as u64).await?
+    } else if head.get(4..12) == Some(CR3_BRAND) {
+        walk_cr3(reader).await?
     } else {
-        // a CR3 (`ftypcrx ` at 4) included, until it is read
         return Err(unsupported(NOT_RAW));
     };
 
@@ -319,6 +332,35 @@ async fn walk_tiff(
     Ok((candidates, orientation))
 }
 
+/// The orientation in IFD0 of the TIFF at `start`, whose offsets count from
+/// its start: the first `0x0112` SHORT entry, when it is 1 to 8.
+async fn tiff_orientation(reader: &Reader, start: u64, end: u64) -> Result<Option<u8>, JobError> {
+    let head = read_upto(reader, start, 8).await?;
+    let le = match head.get(0..2) {
+        Some(b"II") if head.len() == 8 => true,
+        Some(b"MM") if head.len() == 8 => false,
+        _ => return Ok(None),
+    };
+    let ifd = start + u32_of(&head[4..8], le) as u64;
+    if ifd + 2 > end {
+        return Ok(None);
+    }
+    let count = u16_of(&read_upto(reader, ifd, 2).await?, le);
+    if count > MAX_ENTRIES {
+        return Ok(None);
+    }
+    let bytes = read_upto(reader, ifd + 2, count as u64 * 12).await?;
+    let entry = bytes
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .find(|e| u16_of(&e[0..2], le) == 0x0112 && u16_of(&e[2..4], le) == 3);
+    Ok(entry
+        .map(|e| u16_of(&e[8..10], le))
+        .filter(|v| (1..=8).contains(v))
+        .map(|v| v as u8))
+}
+
 fn type_size(kind: u16) -> u64 {
     match kind {
         3 | 8 => 2,
@@ -326,6 +368,132 @@ fn type_size(kind: u16) -> u64 {
         5 | 10 | 12 => 8,
         _ => 1,
     }
+}
+
+// --- CR3 -------------------------------------------------------------------
+
+/// An ISO box: its type, the 16 bytes of a `uuid`'s own type, where its
+/// payload starts (after the header, before a `uuid`'s 16 bytes) and ends.
+struct IsoBox {
+    kind: [u8; 4],
+    uuid: Option<[u8; 16]>,
+    payload: u64,
+    end: u64,
+}
+
+/// The boxes from `start` to `end`, at most 256: a size of 1 is the u64
+/// after the type, one of 0 runs to `end`, and a box runs no further than
+/// `end`. A box whose header the file cuts off ends the list.
+async fn boxes(reader: &Reader, start: u64, end: u64) -> Result<Vec<IsoBox>, JobError> {
+    let mut out = Vec::new();
+    let mut at = start;
+    while out.len() < MAX_BOXES && at + 8 <= end {
+        let h = read_upto(reader, at, 32).await?;
+        if h.len() < 8 {
+            break;
+        }
+        let (size, header) = match be32(&h[0..4]) {
+            1 if h.len() >= 16 => (u64::from_be_bytes(h[8..16].try_into().unwrap()), 16),
+            1 => break,
+            0 => (end - at, 8),
+            size => (size as u64, 8),
+        };
+        if size < header {
+            break;
+        }
+        let kind: [u8; 4] = h[4..8].try_into().unwrap();
+        let uuid = match h.get(header as usize..header as usize + 16) {
+            Some(uuid) if &kind == b"uuid" => uuid.try_into().ok(),
+            _ => None,
+        };
+        let box_end = at.saturating_add(size).min(end);
+        out.push(IsoBox {
+            kind,
+            uuid,
+            payload: at + header,
+            end: box_end,
+        });
+        at = box_end;
+    }
+    Ok(out)
+}
+
+/// The first box of `kind` in `parent`, `skip` bytes into its payload.
+async fn child(
+    reader: &Reader,
+    parent: Option<&IsoBox>,
+    kind: &[u8; 4],
+    skip: u64,
+) -> Result<Option<IsoBox>, JobError> {
+    let Some(parent) = parent else {
+        return Ok(None);
+    };
+    let found = boxes(reader, parent.payload + skip, parent.end).await?;
+    Ok(found.into_iter().find(|b| &b.kind == kind))
+}
+
+/// A CR3's candidates and the orientation its `CMT1` states. The first
+/// sample of the first track (`moov` → `trak` → `mdia` → `minf` → `stbl`:
+/// `stsz`'s sample size, else its first entry; `co64`'s first offset, else
+/// `stco`'s) is the full-size JPEG; the `PRVW` box in the top-level `uuid`
+/// `eaf42b5e-…` a smaller one. `CMT1`, in Canon's `uuid` in `moov`, is a TIFF
+/// whose IFD0 has the orientation.
+async fn walk_cr3(reader: &Reader) -> Result<(Vec<Candidate>, Option<u8>), JobError> {
+    let mut candidates = Vec::new();
+    let mut orientation = None;
+    let top = boxes(reader, 0, reader.size()).await?;
+    if let Some(moov) = top.iter().find(|b| &b.kind == b"moov") {
+        let in_moov = boxes(reader, moov.payload, moov.end).await?;
+        let trak = in_moov.iter().find(|b| &b.kind == b"trak");
+        let mdia = child(reader, trak, b"mdia", 0).await?;
+        let minf = child(reader, mdia.as_ref(), b"minf", 0).await?;
+        let stbl = child(reader, minf.as_ref(), b"stbl", 0).await?;
+        if let Some(stbl) = stbl {
+            let in_stbl = boxes(reader, stbl.payload, stbl.end).await?;
+            let find = |kind: &[u8; 4]| in_stbl.iter().find(|b| &b.kind == kind);
+            let mut length = None;
+            if let Some(stsz) = find(b"stsz") {
+                let b = read_upto(reader, stsz.payload, 16).await?;
+                if b.len() >= 12 {
+                    length = match be32(&b[4..8]) {
+                        0 if be32(&b[8..12]) > 0 && b.len() >= 16 => Some(be32(&b[12..16])),
+                        0 => None,
+                        size => Some(size),
+                    };
+                }
+            }
+            let mut offset = None;
+            if let Some(co64) = find(b"co64") {
+                let b = read_upto(reader, co64.payload, 16).await?;
+                if b.len() >= 16 && be32(&b[4..8]) > 0 {
+                    offset = Some(u64::from_be_bytes(b[8..16].try_into().unwrap()));
+                }
+            } else if let Some(stco) = find(b"stco") {
+                let b = read_upto(reader, stco.payload, 12).await?;
+                if b.len() >= 12 && be32(&b[4..8]) > 0 {
+                    offset = Some(be32(&b[8..12]) as u64);
+                }
+            }
+            if let (Some(offset), Some(length)) = (offset, length) {
+                candidates.push((offset, length as u64));
+            }
+        }
+        let canon = in_moov.iter().find(|b| b.uuid == Some(CANON_UUID));
+        if let Some(cmt1) = child(reader, canon, b"CMT1", 16).await? {
+            orientation = tiff_orientation(reader, cmt1.payload, cmt1.end).await?;
+        }
+    }
+    if let Some(prvw) = top.iter().find(|b| b.uuid == Some(PRVW_UUID)) {
+        // the uuid's 16 bytes and 8 more, then the PRVW box: its size and
+        // type, 12 bytes (the JPEG's width and height among them), the
+        // JPEG's length, the JPEG
+        let p = prvw.payload + 16 + 8;
+        let h = read_upto(reader, p, 24).await?;
+        if h.len() == 24 && &h[4..8] == b"PRVW" {
+            candidates.push((p + 24, be32(&h[20..24]) as u64));
+        }
+    }
+    Ok((candidates, orientation))
 }
 
 // --- the JPEG's markers ------------------------------------------------------

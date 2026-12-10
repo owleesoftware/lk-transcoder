@@ -593,3 +593,103 @@ pub fn capped() -> Vec<u8> {
     t.set(ifd0.next, ifd1.at);
     t.out
 }
+
+// --- CR3 ---------------------------------------------------------------------
+
+const CANON_UUID: [u8; 16] = [
+    0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
+];
+const PRVW_UUID: [u8; 16] = [
+    0xea, 0xf4, 0x2b, 0x5e, 0x1c, 0x98, 0x4b, 0x88, 0xb9, 0xfb, 0xb7, 0xdc, 0x40, 0x6e, 0x4d, 0x16,
+];
+
+/// An ISO box: its size (u32, big-endian), its type, then `parts`.
+pub fn iso_box(kind: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
+    let body = parts.concat();
+    let mut out = ((8 + body.len()) as u32).to_be_bytes().to_vec();
+    out.extend(kind);
+    out.extend(body);
+    out
+}
+
+/// A CR3, laid out as Canon lays one out and byte for byte as `lk-web`'s
+/// `cr3` builder: `ftyp` "crx "; `moov` holding Canon's `uuid` (its `CMT1` a
+/// TIFF whose IFD0 has `orientation`, none for 0) and one `trak` whose `stbl`
+/// has `stsz` and `co64` naming `full` as its first sample; the PRVW `uuid`
+/// holding `prvw`; then `mdat` with `full`.
+pub fn cr3(full: &[u8], prvw: &[u8], orientation: u16) -> Vec<u8> {
+    cr3_behind_free_boxes(full, prvw, orientation, 0)
+}
+
+/// `cr3` with `free` empty `free` boxes between `ftyp` and `moov`.
+pub fn cr3_behind_free_boxes(full: &[u8], prvw: &[u8], orientation: u16, free: usize) -> Vec<u8> {
+    let free = iso_box(b"free", &[]).repeat(free);
+    let ftyp = iso_box(b"ftyp", &[b"crx ", &1u32.to_be_bytes(), b"crx isom"]);
+    let mut entries = vec![
+        (0x0100, SHORT, 1, Val::N(6000)),
+        (0x0101, SHORT, 1, Val::N(4000)),
+    ];
+    if orientation != 0 {
+        entries.push((ORIENTATION, SHORT, 1, Val::N(orientation as u32)));
+    }
+    let mut cmt1 = Tiff::new(b"II*\0\x08\0\0\0", false);
+    cmt1.ifd(entries);
+    let canon = iso_box(
+        b"uuid",
+        &[
+            &CANON_UUID,
+            &iso_box(b"CNCV", &[b"CanonCR3_001/00.09.00/00.00.00"]),
+            &iso_box(b"CMT1", &[&cmt1.out]),
+        ],
+    );
+    let moov = |offset: u64| {
+        let stsd = iso_box(
+            b"stsd",
+            &[
+                &0u32.to_be_bytes(),
+                &1u32.to_be_bytes(),
+                &iso_box(b"CRAW", &[&[0; 78]]),
+            ],
+        );
+        let stsz = iso_box(
+            b"stsz",
+            &[
+                &[0; 4],
+                &0u32.to_be_bytes(),
+                &1u32.to_be_bytes(),
+                &(full.len() as u32).to_be_bytes(),
+            ],
+        );
+        let co64 = iso_box(
+            b"co64",
+            &[&[0; 4], &1u32.to_be_bytes(), &offset.to_be_bytes()],
+        );
+        let tkhd = iso_box(b"tkhd", &[&[0; 84]]);
+        let stbl = iso_box(b"stbl", &[&stsd, &stsz, &co64]);
+        let mdia = iso_box(b"mdia", &[&iso_box(b"minf", &[&stbl])]);
+        iso_box(b"moov", &[&canon, &iso_box(b"trak", &[&tkhd, &mdia])])
+    };
+    let prvw_box = iso_box(
+        b"PRVW",
+        &[
+            &[0; 4],
+            &1u16.to_be_bytes(),
+            &[0; 4], // its width and height, which the search never reads
+            &1u16.to_be_bytes(),
+            &(prvw.len() as u32).to_be_bytes(),
+            prvw,
+        ],
+    );
+    let prvw_uuid = iso_box(
+        b"uuid",
+        &[
+            &PRVW_UUID,
+            &0u32.to_be_bytes(),
+            &1u32.to_be_bytes(),
+            &prvw_box,
+        ],
+    );
+    let before = ftyp.len() + free.len() + moov(0).len() + prvw_uuid.len();
+    let mdat = iso_box(b"mdat", &[full]);
+    [ftyp, free, moov(before as u64 + 8), prvw_uuid, mdat].concat()
+}

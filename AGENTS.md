@@ -98,7 +98,9 @@ bound is one second: they take `alone`. `tests/raw.rs` builds its RAW
 containers in memory (`crates/engine/tests/support/raws.rs`: a RAF, the
 eight TIFF families laid out as their makers do, with stub JPEGs that
 parse and are never decoded, a 160 by 120 thumb and an 8000 by 5000
-lossless decoy) and keeps no RAW file.
+lossless decoy, and a CR3 laid out byte for byte as `lk-web`'s `cr3`
+builder) and keeps no RAW file; its one ignored test reads real ones from
+the folder `LK_RAW_SAMPLES` names (see "Picture jobs").
 
 ## The key and the app layer
 
@@ -896,8 +898,8 @@ which reads only what leads to it, and taken by `extract`; no RAW data is
 ever decoded. The container is told by its first bytes, never by its name:
 `FUJIFILMCCD-RAW ` is a RAF, whose JPEG starts at the big-endian u32 at byte
 84, its length at 88; `II*\0`, `MM\0*`, `IIRO`, `IIRS`, `MMOR` (ORF) and
-`IIU\0` (RW2) are the TIFF family; anything else (a CR3 too, for now) is
-`unsupported_input` "not a RAW file the app can read" (`NOT_RAW`). The TIFF
+`IIU\0` (RW2) are the TIFF family; `ftypcrx ` at byte 4 is a CR3; anything
+else is `unsupported_input` "not a RAW file the app can read" (`NOT_RAW`). The TIFF
 walk goes depth first from IFD0, each IFD once, and its work is bounded:
 every IFD whose entry count is read counts toward 64 (one of more than
 1000 entries, passed over, too; one past the end is passed over unread),
@@ -908,7 +910,14 @@ note (`0x927C`) of two makes only, ORF's (`OLYMPUS\0`, offsets from the
 note's start, `0x2020` then `0x0101`/`0x0102`) and PEF's (`AOC\0`,
 `0x0004`/`0x0003`), then the next IFD of the chain. A main IFD's candidates
 are `0x0201`/`0x0202`, the single strip of a `Compression` 6 or 7 IFD and
-RW2's `0x002E`. A candidate is a JPEG (SOI first, inside the file) whose
+RW2's `0x002E`. A CR3 is read by its boxes (at most 256 a level; a size of
+1 is a u64, one of 0 runs to the parent's end): its candidates are the
+first track's full-size JPEG, the first sample of `moov` → `trak` → `mdia`
+→ `minf` → `stbl` (`stsz`'s sample size, else its first entry, at `co64`'s
+first offset, else `stco`'s), and the `PRVW` box in the top-level `uuid`
+`eaf42b5e-1c98-4b88-b9fb-b7dc406e4d16` (the box at its payload + 16 + 8, the
+JPEG's length at the box's + 20, the JPEG at + 24), whichever is larger. A
+box the file cuts off gives no candidate. A candidate is a JPEG (SOI first, inside the file) whose
 first SOF, within 64 markers, is SOF0, SOF1 or SOF2: the largest baseline
 JPEG wins, by width by height, then by length; a lossless JPEG (SOF3, a
 CR2's or DNG's raw data) never counts. A damaged candidate (a segment that runs
@@ -916,11 +925,25 @@ past its end or the file's) is passed over, never fails the job. None is `unsupp
 file holds no picture of its own" (`NO_PREVIEW`), and one under 160 px on
 its long side (`SMALLEST_SIDE`) "the RAW file's own picture is too small
 (<width> by <height>)". The orientation is the container's, IFD0's
-`0x0112` (1 to 8): `extract` writes it into the JPEG (`with_orientation`:
+`0x0112` (1 to 8), or a CR3's `CMT1` (in Canon's `uuid`
+`85c0b687-820f-11e0-8111-f4ce462b6a48` in `moov`: a TIFF at its payload,
+its offsets from there, IFD0's first `0x0112`): `extract` writes it into the JPEG (`with_orientation`:
 its own EXIF APP1s dropped, one APP1 with only the orientation right after
-SOI); a RAF, or a TIFF whose IFD0 states none, leaves the JPEG's own EXIF
-as it is. `lk-web`'s `embedded-jpeg.ts` follows the same rules, so both
-pick the same picture.
+SOI); a RAF, or a TIFF or `CMT1` whose IFD0 states none, leaves the JPEG's
+own EXIF as it is. `lk-web`'s `embedded-jpeg.ts` follows the same rules, so
+both pick the same picture. Real files are checked by the ignored test
+`real_raws_give_a_preview_of_at_least_1600_px` in `tests/raw.rs`:
+`LK_RAW_SAMPLES=<folder> cargo test -p lk-transcoder-engine --test raw --
+--ignored real_raws --nocapture` reads every file of the folder (one per
+container, from raw.pixls.us, kept outside the repository), wants 1600 px
+or more on the long side and a JPEG `vipsheader` reads at that width, and
+prints each one's size. Checked on 2026-12-09 with CR2 (EOS 5D Mark IV,
+6720 by 4480), CR3 (EOS R6 5472 by 3648, EOS M50 6000 by 4000, EOS R5 crop
+5088 by 3392), NEF (D850, 8256 by 5504), ARW (ILCE-7M3, 1616 by 1080), DNG
+(PENTAX K-1, 7360 by 4912; GR III, 6000 by 4000), ORF (E-M1 Mark II, 3200
+by 2400), PEF (K-3 II, 6016 by 4000), SRW (NX1, 6480 by 4320), RW2 (DC-G9,
+1920 by 1440) and RAF (X-T3, 4416 by 2944); `lk-web`'s search chose the
+same JPEG in each.
 
 ## The tools
 

@@ -3,6 +3,7 @@ mod raws;
 mod support;
 
 use std::ops::Deref;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use engine::error::JobError;
@@ -31,6 +32,14 @@ fn reader(bytes: &[u8]) -> Held {
         reader: Reader::file(file, bytes.len() as u64),
         _dir: dir,
     }
+}
+
+/// `bytes` in a file of a folder of its own, which goes with it.
+fn temp_file(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preview.jpg");
+    std::fs::write(&file, bytes).unwrap();
+    (dir, file)
 }
 
 #[tokio::test]
@@ -158,6 +167,120 @@ async fn a_tie_goes_to_the_longer_jpeg_and_sof1_and_sof2_count() {
     )))
     .await;
     assert!(matches!(p, Err(JobError::Unsupported(d)) if d == NO_PREVIEW));
+}
+
+#[tokio::test]
+async fn a_cr3_gives_its_full_size_jpeg_over_its_prvw() {
+    let full = raws::jpeg_stub(6000, 4000);
+    let prvw = raws::jpeg_stub(1620, 1080);
+    let r = reader(&raws::cr3(&full, &prvw, 6));
+    let p = embedded_jpeg(&r).await.unwrap();
+    assert_eq!((p.width, p.height, p.orientation), (6000, 4000, Some(6)));
+    // where lk-web's test of the same file finds it
+    assert_eq!((p.offset, p.length), (531, 41));
+    assert_eq!(extract(&r, &p).await.unwrap(), with_orientation(&full, 6));
+    // the first track's sample is not a JPEG
+    let only_prvw = raws::cr3(&[], &prvw, 1);
+    let p = embedded_jpeg(&reader(&only_prvw)).await.unwrap();
+    assert_eq!((p.width, p.offset, p.orientation), (1620, 482, Some(1)));
+    // the PRVW is the larger; CMT1 states no orientation
+    let p = embedded_jpeg(&reader(&raws::cr3(&raws::jpeg_stub(1000, 667), &prvw, 0)))
+        .await
+        .unwrap();
+    assert_eq!((p.width, p.offset, p.orientation), (1620, 470, None));
+    // a tie goes to the longer
+    let long = raws::jpeg_with(0xC0, 2000, 1000, 100);
+    let short = raws::jpeg_stub(2000, 1000);
+    for (track, preview) in [(&short, &long), (&long, &short)] {
+        let p = embedded_jpeg(&reader(&raws::cr3(track, preview, 1)))
+            .await
+            .unwrap();
+        assert_eq!(p.length, long.len() as u64);
+    }
+}
+
+#[tokio::test]
+async fn a_damaged_cr3_gives_what_is_left_of_it() {
+    let full = raws::jpeg_stub(6000, 4000);
+    let prvw = raws::jpeg_stub(1620, 1080);
+    let cr3 = raws::cr3(&full, &prvw, 6);
+    // the track's sample cut off by the end of the file
+    let cut = &cr3[..cr3.len() - 10];
+    let p = embedded_jpeg(&reader(cut)).await.unwrap();
+    assert_eq!((p.width, p.orientation), (1620, Some(6)));
+    // a file that ends inside moov, and one cut at every length: none fails
+    // but as holding no picture
+    for end in [400, 200, 100, 40, 30, 12] {
+        let p = embedded_jpeg(&reader(&cr3[..end])).await;
+        assert!(
+            matches!(&p, Err(JobError::Unsupported(d)) if d == NO_PREVIEW || d == NOT_RAW),
+            "{end}: {p:?}"
+        );
+    }
+    for end in 0..cr3.len() {
+        if let Err(e) = embedded_jpeg(&reader(&cr3[..end])).await {
+            assert!(matches!(e, JobError::Unsupported(_)), "{end}: {e:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_cr3_reads_at_most_256_boxes_a_level() {
+    let full = raws::jpeg_stub(6000, 4000);
+    let prvw = raws::jpeg_stub(1620, 1080);
+    // ftyp, 254 free and moov make 256: the track is read, the PRVW after it is not
+    let r = reader(&raws::cr3_behind_free_boxes(&full, &prvw, 1, 254));
+    assert_eq!(embedded_jpeg(&r).await.unwrap().width, 6000);
+    let r = reader(&raws::cr3_behind_free_boxes(&prvw, &full, 1, 254));
+    assert_eq!(embedded_jpeg(&r).await.unwrap().width, 1620);
+    // moov past the 256th box
+    let r = reader(&raws::cr3_behind_free_boxes(&full, &prvw, 1, 10_000));
+    let p = embedded_jpeg(&r).await;
+    assert!(matches!(p, Err(JobError::Unsupported(d)) if d == NO_PREVIEW));
+    assert!(r.reads() <= 256 + 1, "{} reads", r.reads());
+}
+
+/// One file per container, from raw.pixls.us, in the folder `LK_RAW_SAMPLES`
+/// names; none is kept in the repository.
+#[tokio::test]
+#[ignore]
+async fn real_raws_give_a_preview_of_at_least_1600_px() {
+    let dir = std::env::var("LK_RAW_SAMPLES").expect("LK_RAW_SAMPLES");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|f| f.is_file() && !f.file_name().unwrap().to_string_lossy().starts_with('.'))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "no file in LK_RAW_SAMPLES");
+    for file in files {
+        let size = std::fs::metadata(&file).unwrap().len();
+        let r = Reader::file(file.clone(), size);
+        let p = embedded_jpeg(&r)
+            .await
+            .unwrap_or_else(|e| panic!("{file:?}: {e:?}"));
+        println!(
+            "{}: {} by {}, {} bytes at {}, orientation {:?}, {} reads",
+            file.file_name().unwrap().to_string_lossy(),
+            p.width,
+            p.height,
+            p.length,
+            p.offset,
+            p.orientation,
+            r.reads()
+        );
+        assert!(p.width.max(p.height) >= 1600, "{file:?}: {p:?}");
+        let (_dir, jpeg) = temp_file(&extract(&r, &p).await.unwrap());
+        let fields = support::header(&jpeg);
+        assert_eq!(
+            (
+                fields["vips-loader"].as_str(),
+                fields["width"].parse::<u32>().unwrap()
+            ),
+            ("jpegload", p.width),
+            "{file:?}"
+        );
+    }
 }
 
 #[test]
