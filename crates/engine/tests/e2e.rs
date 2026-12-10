@@ -44,6 +44,33 @@ fn header(tools: &Tools, file: &Path, field: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+/// The system's picture recipes, attached to every root, whose variants go
+/// to the variants store.
+const THUMB: &str = "SYSTEM000006";
+const PREVIEW: &str = "SYSTEM000007";
+const SCRUB: &str = "SYSTEM000008";
+
+/// The variant of `recipe` made of `asset`, waited for up to 60 seconds.
+async fn picture_of(server: &Server, asset: &str, recipe: &str) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let found = server
+            .variants(asset)
+            .await
+            .into_iter()
+            .find(|v| v["recipeId"] == recipe);
+        if let Some(found) = found {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "no {recipe} within 60 seconds");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+fn sides(variant: &serde_json::Value) -> (Option<u64>, Option<u64>) {
+    (variant["width"].as_u64(), variant["height"].as_u64())
+}
+
 /// The variants made of an asset: its list holds the original too.
 async fn made_of(server: &Server, asset: &str) -> Vec<serde_json::Value> {
     let variants = server.variants(asset).await;
@@ -63,6 +90,9 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     println!("signed in");
 
     let location = server.location("Transcoder e2e", PREFIX).await;
+    // Uploads are refused until both default stores are set; the pictures
+    // go to the same R2 store.
+    server.default_stores(&location, &location).await;
     let root = server.root("Transcoder e2e").await;
     let photo = pictures.photo(1600, 1200);
     let asset = server
@@ -100,7 +130,9 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     )
     .expect("the engine to start");
 
-    assert_eq!(server.press(&root, &transcoder).await, 1);
+    // WEB, and the pictures every image has: THUMB and PREVIEW (SCRUB is a
+    // video's).
+    assert_eq!(server.press(&root, &transcoder).await, 3);
     println!("pressed");
 
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -135,6 +167,15 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     assert!(header(&tools, &file, "vips-loader").starts_with("webp"));
     assert_eq!(header(&tools, &file, "width"), "800");
     assert_eq!(header(&tools, &file, "height"), "600");
+
+    // Picture jobs are handed out first: they were made before WEB.
+    let thumb = picture_of(&server, &asset, THUMB).await;
+    assert_eq!(sides(&thumb), (Some(512), Some(384)));
+    assert!(thumb["size"].as_u64().expect("a size") <= 80_000);
+    let preview = picture_of(&server, &asset, PREVIEW).await;
+    assert_eq!(sides(&preview), (Some(1600), Some(1200)));
+    assert!(preview["size"].as_u64().expect("a size") <= 600_000);
+    println!("pictures made");
 
     let mut seen = None;
     for _ in 0..40 {
@@ -187,7 +228,8 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         }))
         .await;
     server.attach(&root, &hd, &location).await;
-    assert_eq!(server.press(&root, &transcoder).await, 3);
+    // Of each video: HD, THUMB, PREVIEW and SCRUB.
+    assert_eq!(server.press(&root, &transcoder).await, 12);
     println!("pressed for the videos");
     let deadline = Instant::now() + Duration::from_secs(120);
     let (video, tone_mapped, refused) = loop {
@@ -249,7 +291,19 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     assert_eq!(streams[0]["pix_fmt"], "yuv420p");
     assert_eq!(streams[0]["color_transfer"], "bt709");
     println!("HDR video tone-mapped");
+    for video in [&clip, &hdr, &mkv] {
+        assert_eq!(
+            sides(&picture_of(&server, video, THUMB).await),
+            (Some(512), Some(288))
+        );
+        // 20 frames of 512 by 288 side by side.
+        let strip = picture_of(&server, video, SCRUB).await;
+        assert_eq!(sides(&strip), (Some(10240), Some(288)));
+        assert!(strip["size"].as_u64().expect("a size") <= 800_000);
+    }
+    println!("video pictures made");
     let failed = server.jobs(&transcoder, "FAILED").await;
+    // Only HD refuses a Matroska file: its pictures take any video.
     assert_eq!(failed.len(), 1, "one failed job: {failed:?}");
     assert_eq!(refused["reason"], "unsupported_input");
     assert_eq!(refused["detail"], "not an MP4 or MOV file (matroska,webm)");
@@ -262,7 +316,8 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     let notes = server
         .upload(&root, &location, "notes.jpg", "image/jpeg", &words)
         .await;
-    assert_eq!(server.press(&root, &transcoder).await, 1);
+    // WEB, THUMB and PREVIEW: each fails alike.
+    assert_eq!(server.press(&root, &transcoder).await, 3);
     let deadline = Instant::now() + Duration::from_secs(30);
     let failed = loop {
         let found = server
@@ -298,14 +353,19 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         }))
         .await;
     server.attach(&slow_root, &slow, &location).await;
-    assert_eq!(server.press(&slow_root, &transcoder).await, 1);
+    // SLOW, THUMB and PREVIEW; the pictures are made first.
+    assert_eq!(server.press(&slow_root, &transcoder).await, 3);
     let mut status = engine.status();
     let in_hand = tokio::time::timeout(
-        Duration::from_secs(60),
-        status.wait_for(|s| s.job.as_ref().is_some_and(|j| j.stage == Stage::Encoding)),
+        Duration::from_secs(120),
+        status.wait_for(|s| {
+            s.job
+                .as_ref()
+                .is_some_and(|j| j.recipe == "SLOW" && j.stage == Stage::Encoding)
+        }),
     )
     .await
-    .expect("the slow job encoding within 60 seconds")
+    .expect("the slow job encoding within 120 seconds")
     .expect("the engine's status")
     .job
     .clone()
@@ -323,9 +383,14 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     println!("cancelled");
     assert_eq!(ended.recent[0].file, "big.jpg");
     assert_eq!(ended.recent[0].result, "cancelled");
-    // Two check-ins later, still nothing was made of it.
+    // Two check-ins later, still nothing was made of it but its pictures.
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(made_of(&server, &big_asset).await.is_empty());
+    assert!(
+        !made_of(&server, &big_asset)
+            .await
+            .iter()
+            .any(|v| v["recipeId"] == slow.as_str())
+    );
     assert!(
         !server
             .jobs(&transcoder, "RUNNING")

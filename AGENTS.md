@@ -117,9 +117,11 @@ in `tests/video_gpu.rs`, `a_done_whose_answer_was_lost_is_not_reported` in
 `tests/job.rs`, under a client limit of 300 milliseconds,
 `a_zero_length_or_unreadable_video_fails_without_hanging` in
 `tests/frames.rs`); the other tests that encode in `tests/image.rs`,
-`tests/job.rs`, `tests/video_encode.rs`, `tests/video_gpu.rs` and
-`tests/frames.rs` take it `heavy`, beside one another but never beside
-those. The other files rely on being alone in their binary: each
+`tests/job.rs` (the picture jobs' that encode among them),
+`tests/video_encode.rs`, `tests/video_gpu.rs` and `tests/frames.rs` take
+it `heavy`, beside one another but never beside those. The picture jobs'
+tests in `tests/job.rs` make their clips with `Clips::plain`, so they run
+with Homebrew's own FFmpeg; its other video job tests take `Clips::new`. The other files rely on being alone in their binary: each
 test file is a binary of its own, and `cargo test` runs one binary after
 another, so no lock is needed across them. `tests/video_probe.rs` makes
 clips in one test (`refusals_name_what_was_found`), which asserts no time;
@@ -128,7 +130,8 @@ clips in one test (`refusals_name_what_was_found`), which asserts no time;
 `upload.rs` encode nothing; `tests/picture.rs` runs FFmpeg only in its HEIC
 tests, which take `heavy`.
 Tests that run no encode take nothing, but for
-`a_cancel_during_a_ranged_read_stops_it` in `tests/ranged.rs` and
+`a_cancel_during_a_ranged_read_stops_it` in `tests/ranged.rs`,
+`a_cancel_during_a_ranged_read_stops_the_job` in `tests/job.rs` and
 `a_loop_or_an_offset_past_the_end_ends_the_walk` in `tests/raw.rs`, whose
 bound is one second: they take `alone`. `tests/raw.rs` builds its RAW
 containers in memory (`crates/engine/tests/support/raws.rs`: a RAF, the
@@ -1092,10 +1095,55 @@ Focus test). `toolbox::reads_https` says whether the FFmpeg in use can do
 this: `ffmpeg -hide_banner -protocols` lists `https` among its inputs and
 `ffmpeg -hide_banner -h protocol=http` every one of the address options (an
 older FFmpeg lacks the bounds); it is asked once for each FFmpeg in a run of the app and kept (a
-run that fails is not kept). When it cannot, the job is to download the
-video whole and hand `make_video_picture` the file.
+run that fails is not kept). When it cannot, the job downloads the video
+whole and hands `make_video_picture` the file (below).
 `the_ffmpeg_in_use_reads_https` proves it of the pinned Windows build in the
 `check` workflow.
+
+The job. `produce` (`crates/engine/src/job.rs`) routes an `IMAGE` job
+whose settings hold `sources` to `make_picture`
+(`crates/engine/src/picture.rs`), in place of the download and
+`make_image`, and sends its result as any job's. Settings that do not read
+as `PictureSettings` (`frames` 0, say) are `encoder_error` "settings the app
+cannot read". The original's kind (`source_of`) must be among the
+recipe's `sources`, else the job is `unsupported_input` "the recipe does not
+apply to this original" (`NOT_APPLICABLE`) before `source` is asked (a
+`SCRUB` of a JPEG, any picture of a PDF). `locate_original`
+(`download.rs`) then finds the original without a byte of it: the
+download cache when it holds it (an earlier ordinary job's; `source` is
+then not asked), else `source`, asked patiently, whose object and size must
+be the job's: a drive's file is checked as `in_place` checks it, and an
+address must pass `signed_address_allowed` ("the storage's address is not
+secure"), before any `Reader` is made. A RAW is read through a `Reader`
+(the file, or the address by ranges), its JPEG written to
+`work/preview.jpg` and made by `make_image`, which never enlarges. A video
+is `Input::File` from the cache or a drive; at an address, one byte is first
+read through a `Reader`, so that a storage that fails is `download_failed`
+said as a download says it, then FFmpeg reads the address; an FFmpeg
+without `https` (`reads_https` false) has the video downloaded whole
+into `work/original` instead, and given the file (`download_into`: the
+download's tries, waits and sentences, its chunk loop shared with the
+cache's download, `receive`). An empty object at an address is
+`NOT_VIDEO` with no request. An image is used where it is in the cache or
+on a drive, else downloaded whole into `work/original`; `make_image`
+decodes a HEIC first, as for every image job. A whole download needs the
+original's size free in the work directory (`no_space` otherwise). A cancel
+ends a read in place, which runs on a thread that may wait, without waiting
+for it, and ends every FFmpeg run and download. The cache is used when it
+already holds the original and never filled: a picture job writes only in
+its work directory, which goes however it ends. The content hash is sent
+only after a whole download from R2 (an image, or a video for an FFmpeg
+without `https`) whose `source` said `hashWanted`, made as the bytes came:
+a RAW, a video read by ranges, or anything on a drive or in the cache is
+never read whole for it. The progress is `Downloading` until the original
+is found or downloaded, then `Encoding`. A server below the picture
+recipes answers 426 at `source` for those jobs alone (`minPictureAppVersion`
+0.6.0), as it does for a drive's job below 0.4.0. The tests are in
+`tests/job.rs` (`a_raf_whose_own_picture_is_1600_px_makes_a_preview_of_1600_px`
+and the ones after it), with an FFmpeg that reads no `https` stood in by
+`passing_on` (`crates/engine/tests/support/mod.rs`): a program built with
+`rustc` that answers `-protocols` without `https` and hands every other call
+to the real FFmpeg.
 
 ## The tools
 
@@ -1442,8 +1490,17 @@ beside this repository (its seed `scripts/e2e-seeds/transcoder.sql` and
 `transcoder.env` hold what the server's database and stand-in bucket need),
 Go, the `lk-postgres` container, and `vips` and `ffmpeg` (with x264 and
 x265) and libzimg on the path (the HDR clip is tone-mapped: Homebrew's
-own `ffmpeg` lacks `zscale`, see "Test"). What it covers, on the real wire:
-pairing, an image variant, a video variant of a recipe that strips (a
+own `ffmpeg` lacks `zscale`, see "Test"). The server refuses uploads (409
+`stores_not_set`) until both default stores are set, so the test sets its
+one R2 location as both (`Server::default_stores`, `PUT
+/library/default-locations`) as soon as it has made it. The picture
+recipes are attached to every root, so each press queues them too: an
+image's `THUMB` and `PREVIEW`, a video's and its `SCRUB`, handed out before
+any other job; the test checks their sides. That needs an app of 0.6.0 or
+later (a lower one is never handed a picture job) and a stand-in bucket
+that answers `Range` (FFmpeg reads a video's frames by ranges; one that
+answers 200 fails the job "the storage does not answer ranges"). What it covers, on the real wire:
+pairing, an image variant and its pictures, a video variant of a recipe that strips (a
 2-second clip made 320 by 180 in H.264, probed after its download, with no
 `creation_time` left), an HDR clip made by the same recipe (`yuv420p`,
 `color_transfer` `bt709`), a Matroska file refused as "not an MP4 or MOV

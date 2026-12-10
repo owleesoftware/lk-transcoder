@@ -9,13 +9,16 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
-use crate::api::{ApiError, Client, ImageSettings, Job, Kind, Reason, VideoSettings};
+use crate::api::{
+    ApiError, Client, ImageSettings, Job, Kind, PictureSettings, Reason, VideoSettings,
+};
 use crate::cache::Cache;
 use crate::download::{Hash, Pacing, fetch_original_patiently};
 use crate::error::JobError;
 use crate::hash::hash_file;
 use crate::host::Host;
 use crate::image::{Made, make_image};
+use crate::picture::make_picture;
 use crate::settings::JobLimits;
 use crate::tools::Tools;
 use crate::upload::send_result_with;
@@ -162,7 +165,7 @@ impl Progress {
 
     /// `fraction` of `stage` is done, 0.0 to 1.0. A stage's own count may start
     /// again (a download's new try): the highest percent is kept.
-    fn report(&self, stage: Stage, fraction: f32) {
+    pub(crate) fn report(&self, stage: Stage, fraction: f32) {
         let (start, span) = stage.span();
         let within = (fraction.clamp(0.0, 1.0) * f32::from(span)).floor() as u8;
         self.stage.fetch_max(stage as u8, Ordering::SeqCst);
@@ -343,11 +346,21 @@ async fn produce(
     cancel: &CancellationToken,
     waits: &Waits,
 ) -> Result<Sent, JobError> {
+    // A picture job (`THUMB`, `PREVIEW`, `SCRUB`) is an image job whose
+    // settings name its `sources`, which a user's recipe cannot send.
     let recipe = match job.kind {
+        Kind::Image if job.settings.get("sources").is_some() => Recipe::Picture(settings_of(job)?),
         Kind::Image => Recipe::Image(settings_of(job)?),
         Kind::Video => Recipe::Video(settings_of(job)?),
         Kind::Other => return Err(JobError::Unsupported(OTHER_KIND.into())),
     };
+    if let Recipe::Picture(settings) = &recipe {
+        // It reads only what it needs of the original, and gives its hash
+        // only when it downloaded the whole of it from R2.
+        let (made, hash) = make_picture(ctx, job, settings, work, progress, cancel, waits).await?;
+        send_hash(ctx, job, hash, cancel).await;
+        return send(ctx, job, made, progress, cancel, waits).await;
+    }
     // Read once, as the job starts: a change of the switch or of a limit
     // applies from the next job.
     let gpu = ctx.encoders.for_a_job();
@@ -373,6 +386,8 @@ async fn produce(
                 )
                 .await
             }
+            // Taken above.
+            Recipe::Picture(_) => unreachable!("a picture job is made by make_picture"),
             Recipe::Video(settings) => {
                 room_to_encode(ctx.host.as_ref(), work, job.asset.size)?;
                 make_video(
@@ -392,8 +407,19 @@ async fn produce(
     };
     // The hash goes beside the encode, and is sent before `done` or `fail`:
     // after them the job is no longer this app's, and the route answers 404.
-    let (made, ()) = tokio::join!(make, send_hash(ctx, job, &source, fetched.hash, cancel));
-    let made: Made = made?;
+    let (made, ()) = tokio::join!(make, send_hash(ctx, job, fetched.hash, cancel));
+    send(ctx, job, made?, progress, cancel, waits).await
+}
+
+/// Sends the result made and answers what was sent.
+async fn send(
+    ctx: &JobContext,
+    job: &Job,
+    made: Made,
+    progress: &Progress,
+    cancel: &CancellationToken,
+    waits: &Waits,
+) -> Result<Sent, JobError> {
     send_result_with(
         &ctx.client,
         job.id,
@@ -414,22 +440,16 @@ struct Sent {
     bytes: u64,
 }
 
-/// Sends the original's content hash when the server wants it: the one made
-/// as it was downloaded, or, for an original on a drive, one made by reading
-/// the file once. Sent once, and never a reason for the job to fail or wait
-/// on the server: a refusal, a 404 (from a server without the route too) or
-/// no answer is let go, as is a file that cannot be read.
-async fn send_hash(
-    ctx: &JobContext,
-    job: &Job,
-    source: &Path,
-    hash: Hash,
-    cancel: &CancellationToken,
-) {
+/// Sends the original's content hash `hash` gives: the one made as it was
+/// downloaded, or, for an original on a drive, one made by reading the file
+/// once. Sent once, and never a reason for the job to fail or wait on the
+/// server: a refusal, a 404 (from a server without the route too) or no
+/// answer is let go, as is a file that cannot be read.
+async fn send_hash(ctx: &JobContext, job: &Job, hash: Hash, cancel: &CancellationToken) {
     let hash = match hash {
         Hash::NotWanted => return,
         Hash::Made(hash) => hash,
-        Hash::ToRead => match hash_file(source, cancel).await {
+        Hash::ToRead(source) => match hash_file(&source, cancel).await {
             Some(hash) => hash,
             None => return,
         },
@@ -444,7 +464,7 @@ async fn send_hash(
 /// A video's encode needs at least its original's size free on the volume of
 /// the work directory. The download's check leaves that much only when it
 /// ran: an original found in the cache skips it.
-fn room_to_encode(host: &dyn Host, work: &Path, needed: u64) -> Result<(), JobError> {
+pub(crate) fn room_to_encode(host: &dyn Host, work: &Path, needed: u64) -> Result<(), JobError> {
     let free = host
         .free_space(work)
         .map_err(|_| JobError::NoSpace("the free space cannot be read".into()))?;
@@ -458,6 +478,7 @@ fn room_to_encode(host: &dyn Host, work: &Path, needed: u64) -> Result<(), JobEr
 
 enum Recipe {
     Image(ImageSettings),
+    Picture(PictureSettings),
     Video(VideoSettings),
 }
 

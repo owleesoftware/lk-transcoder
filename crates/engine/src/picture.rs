@@ -10,12 +10,24 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
-use crate::api::SourceKind;
+use crate::api::{Job, PictureSettings, SourceKind};
+use crate::download::{Hash, Located, download_into, locate_original};
 use crate::error::JobError;
+use crate::frames::{Input, NOT_VIDEO, make_video_picture};
+use crate::image::{Made, make_image};
+use crate::job::{JobContext, Progress, Stage, Waits, room_to_encode};
+use crate::ranged::Reader;
+use crate::raw::{embedded_jpeg, extract};
 use crate::settings::JobLimits;
+use crate::toolbox::reads_https;
 use crate::tools::{Tools, run};
 use crate::video::input_arg;
+
+/// What a picture job fails with when its recipe's `sources` do not name
+/// the original's kind, or the original has none.
+pub const NOT_APPLICABLE: &str = "the recipe does not apply to this original";
 
 /// What a HEIC FFmpeg cannot decode fails with.
 pub const NOT_HEIC: &str = "not a HEIC image the app can read";
@@ -181,5 +193,173 @@ pub async fn decode_heic(
         Err(error) => Err(error),
         Ok(_) if written => Ok(out),
         Ok(_) => Err(JobError::Unsupported(NOT_HEIC.to_owned())),
+    }
+}
+
+/// Where a RAW's own picture is written in `work`, for `make_image`.
+const PREVIEW_FILE: &str = "preview.jpg";
+/// Where an original downloaded whole is written in `work`: an image on R2,
+/// or a video there that the FFmpeg in use cannot read by ranges.
+const ORIGINAL_FILE: &str = "original";
+
+/// A picture job's variant, from only the bytes of its original it needs,
+/// and the content hash to send for it. Nothing goes into the download
+/// cache; an original the cache already holds is used where it is.
+///
+/// - The kind (`source_of`) must be among the recipe's `sources`, else the
+///   job is `Unsupported(NOT_APPLICABLE)` before `source` is asked.
+/// - A RAW: its embedded JPEG (`raw::embedded_jpeg`), read by ranges or in
+///   place, written to `work/preview.jpg` and made by `make_image`.
+/// - A video: `frames::make_video_picture`, FFmpeg reading the file in place
+///   or the signed address by ranges; when the FFmpeg in use cannot read
+///   `https` (`toolbox::reads_https`), the video is downloaded whole first.
+/// - An image: used in place from the cache or a drive, else downloaded
+///   whole into `work/original`; `make_image` decodes a HEIC first.
+///
+/// The hash is `Made` only after a whole download from R2 whose hash the
+/// server wants: a RAW, a video read by ranges, or anything on a drive is
+/// never read whole for it. The progress is `Downloading` until the original
+/// is found (or downloaded), then `Encoding`.
+pub(crate) async fn make_picture(
+    ctx: &JobContext,
+    job: &Job,
+    settings: &PictureSettings,
+    work: &Path,
+    progress: &Progress,
+    cancel: &CancellationToken,
+    waits: &Waits,
+) -> Result<(Made, Hash), JobError> {
+    let kind = source_of(&job.asset.name, &job.asset.content_type)
+        .filter(|kind| settings.applies_to(*kind))
+        .ok_or_else(|| JobError::Unsupported(NOT_APPLICABLE.to_owned()))?;
+    let limits = *ctx.limits.lock().unwrap_or_else(|e| e.into_inner());
+    let size = job.asset.size;
+    let located = locate_original(&ctx.client, &ctx.cache, job, cancel, waits.server_unit).await?;
+    let downloading = |f| progress.report(Stage::Downloading, f);
+    let encoding = |f| progress.report(Stage::Encoding, f);
+    // A whole download from R2 into the work directory, which needs the
+    // original's size free there.
+    let download = |url: Url, hashing: bool| {
+        let dest = work.join(ORIGINAL_FILE);
+        async move {
+            room_to_encode(ctx.host.as_ref(), work, size)?;
+            let hash = download_into(
+                &url,
+                &dest,
+                size,
+                hashing,
+                &downloading,
+                cancel,
+                &waits.transfer,
+            )
+            .await?;
+            let hash = hash.map_or(Hash::NotWanted, Hash::Made);
+            Ok::<_, JobError>((dest, hash))
+        }
+    };
+
+    match kind {
+        SourceKind::Raw => {
+            let reader = match located {
+                Located::Cached(path) | Located::Drive(path) => Reader::file(path, size),
+                Located::Address { url, .. } => {
+                    Reader::address(url, size, waits.transfer, cancel.clone())?
+                }
+            };
+            // A read in place waits on the system, not on the cancel.
+            let jpeg = or_cancel(cancel, async {
+                let preview = embedded_jpeg(&reader).await?;
+                extract(&reader, &preview).await
+            })
+            .await?;
+            let file = work.join(PREVIEW_FILE);
+            std::fs::write(&file, jpeg).map_err(|_| {
+                JobError::Encoder("the RAW file's own picture cannot be written".into())
+            })?;
+            downloading(1.0);
+            let made = make_image(
+                &ctx.tools,
+                &file,
+                &settings.image,
+                work,
+                &encoding,
+                cancel,
+                &limits,
+            )
+            .await?;
+            Ok((made, Hash::NotWanted))
+        }
+        SourceKind::Video => {
+            let (input, hash) = match located {
+                Located::Cached(path) | Located::Drive(path) => {
+                    (Input::File(path), Hash::NotWanted)
+                }
+                // An empty object is no video: no storage is asked for it.
+                Located::Address { .. } if size == 0 => {
+                    return Err(JobError::Unsupported(NOT_VIDEO.to_owned()));
+                }
+                Located::Address { url, hash_wanted } => {
+                    if reads_https(&ctx.tools, cancel).await {
+                        // One byte through the app's own client first: a
+                        // storage that fails is then `download_failed`, said
+                        // as a download says it.
+                        let reader =
+                            Reader::address(url.clone(), size, waits.transfer, cancel.clone())?;
+                        reader.read(0, 1).await?;
+                        (Input::Address(url), Hash::NotWanted)
+                    } else {
+                        if cancel.is_cancelled() {
+                            return Err(JobError::Cancelled);
+                        }
+                        let (file, hash) = download(url, hash_wanted).await?;
+                        (Input::File(file), hash)
+                    }
+                }
+            };
+            downloading(1.0);
+            let made = make_video_picture(
+                &ctx.tools,
+                &input,
+                settings,
+                work,
+                &encoding,
+                cancel,
+                &limits,
+                waits.transfer.idle_limit,
+            )
+            .await?;
+            Ok((made, hash))
+        }
+        SourceKind::Image => {
+            let (file, hash) = match located {
+                Located::Cached(path) | Located::Drive(path) => (path, Hash::NotWanted),
+                Located::Address { url, hash_wanted } => download(url, hash_wanted).await?,
+            };
+            downloading(1.0);
+            let made = make_image(
+                &ctx.tools,
+                &file,
+                &settings.image,
+                work,
+                &encoding,
+                cancel,
+                &limits,
+            )
+            .await?;
+            Ok((made, hash))
+        }
+    }
+}
+
+/// `work` unless `cancel` fires first: a read in place runs on a thread
+/// that may wait on the system, and is let go.
+async fn or_cancel<T>(
+    cancel: &CancellationToken,
+    work: impl Future<Output = Result<T, JobError>>,
+) -> Result<T, JobError> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(JobError::Cancelled),
+        done = work => done,
     }
 }

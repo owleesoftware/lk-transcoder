@@ -135,6 +135,21 @@ pub fn stand_in_answering(program: &Path, answers: &[Answer]) {
     build_stand_in(program, &main);
 }
 
+/// A program of the test's own at `program` that answers a call with
+/// `-protocols` by printing `listing`, and hands every other call to `real`:
+/// its arguments, its output and its exit code as they are. An FFmpeg that
+/// reads no `https`, and makes pictures all the same. Built with `rustc`, as
+/// `stand_in_at`.
+pub fn passing_on(program: &Path, real: &Path, listing: &str) {
+    build_stand_in(
+        program,
+        &format!(
+            "fn main() {{\n    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();\n    if args.iter().any(|a| a == \"-protocols\") {{\n        print!(\"{{}}\", {listing:?});\n        return;\n    }}\n    let status = std::process::Command::new({real:?}).args(&args).status().expect(\"the real tool\");\n    std::process::exit(status.code().unwrap_or(1));\n}}\n",
+            real = real.to_string_lossy()
+        ),
+    );
+}
+
 fn build_stand_in(program: &Path, main_rs: &str) {
     let source = tempfile::tempdir().expect("a temporary directory");
     let main = source.path().join("main.rs");
@@ -325,6 +340,26 @@ impl Pictures {
         vips(&["copy", s(&three), s(&rgb), "--interpretation", "srgb"]);
         let out = self.name("jpg");
         vips(&["copy", s(&rgb), &format!("{}[Q=95]", s(&out))]);
+        out
+    }
+
+    /// A grey JPEG with a red block of an eighth of each side at its top
+    /// left, so a test can tell which way a picture was turned.
+    pub fn marked(&self, w: u32, h: u32) -> PathBuf {
+        let grey = self.colour(w, h, [128, 128, 128]);
+        // `draw_rect` draws into the `.v` file where it is.
+        vips(&[
+            "draw_rect",
+            s(&grey),
+            "255 0 0",
+            "0",
+            "0",
+            &(w / 8).to_string(),
+            &(h / 8).to_string(),
+            "--fill",
+        ]);
+        let out = self.name("jpg");
+        vips(&["copy", s(&grey), &format!("{}[Q=95]", s(&out))]);
         out
     }
 
