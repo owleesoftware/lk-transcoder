@@ -54,15 +54,16 @@ vips copy q.v q.png
 heif-enc --cut-tiles 128 --rotate-cw 90 --flip-h -q 50 -o crates/engine/tests/fixtures/tiled.heic q.png
 ```
 
-`heif-info` shows a grid of 2 by 3 tiles of 128 px, `angle (ccw): 270`
-and `mirror: horizontal`. A HEIC is decoded by FFmpeg (see "Picture jobs"),
-so the tests that decode one (`odd_images` in `tests/image.rs`, the HEIC
-tests of `tests/picture.rs`, `an_ordinary_image_job_of_a_heic_is_done` in
+`heif-info` shows a grid of 2 by 3 tiles of 128 px, `angle (ccw): 270` and
+`mirror: horizontal`. A HEIC is decoded by FFmpeg (see "Picture jobs"), so the
+tests that decode one (`odd_images` in `tests/image.rs`, the HEIC tests of
+`tests/picture.rs`, `an_ordinary_image_job_of_a_heic_is_done` in
 `tests/job.rs`, `a_heic_over_the_pixel_limit_is_refused_before_it_is_decoded`
-in `tests/image.rs`) need `ffmpeg` and `ffprobe` too, which Homebrew's own
-has with HEIC; `odd_images` also makes an animated GIF with `ffmpeg` alone
-(`Pictures::animated_gif`, five frames of `testsrc2`, 40 by 30), never
-through `Clips`, so the image tests need no `zscale`. Every test is written to run on a Mac and on Windows
+in `tests/image.rs`) need `ffmpeg` and `ffprobe` too, which Homebrew's own has
+with HEIC; `odd_images` also makes an animated GIF with `ffmpeg` alone
+(`Pictures::animated_gif`, five frames of `testsrc2`, 40 by 30), never through
+`Clips`, so the image tests need no `zscale`. Every test is written to run on
+a Mac and on Windows
 (Windows is proven by the `check` workflow, below). None reaches the
 network but two ignored ones, which the `check` workflow runs on Windows:
 `fetches_the_pinned_tools_for_real` (`crates/engine/tests/toolbox.rs`), the
@@ -118,10 +119,11 @@ in `tests/video_gpu.rs`, `a_done_whose_answer_was_lost_is_not_reported` in
 `a_zero_length_or_unreadable_video_fails_without_hanging` in
 `tests/frames.rs`); the other tests that encode in `tests/image.rs`,
 `tests/job.rs` (the picture jobs' that encode among them),
-`tests/video_encode.rs`, `tests/video_gpu.rs` and `tests/frames.rs` take
-it `heavy`, beside one another but never beside those. The picture jobs'
-tests in `tests/job.rs` make their clips with `Clips::plain`, so they run
-with Homebrew's own FFmpeg; its other video job tests take `Clips::new`. The other files rely on being alone in their binary: each
+`tests/video_encode.rs`, `tests/video_gpu.rs` and `tests/frames.rs` take it
+`heavy`, beside one another but never beside those. The picture jobs' tests in
+`tests/job.rs` make their clips with `Clips::plain`, so they run with
+Homebrew's own FFmpeg; its other video job tests take `Clips::new`. The other
+files rely on being alone in their binary: each
 test file is a binary of its own, and `cargo test` runs one binary after
 another, so no lock is needed across them. `tests/video_probe.rs` makes
 clips in one test (`refusals_name_what_was_found`), which asserts no time;
@@ -162,7 +164,8 @@ the folder `LK_RAW_SAMPLES` names (see "Picture jobs").
   `disconnect`, `quit`, `keep_working`), the update's two
   (`update_check`, which takes `again`, and `update_install`, from
   `src-tauri/src/update.rs`),
-  twenty-two in all, the events `view` and `close-asked`, and the window's close.
+  twenty-two in all, the events `view` and `close-asked`, and the window's
+  close.
   Each command has its own permission (`src-tauri/build.rs`);
   `capabilities/default.json` grants those and the listening to events,
   nothing else (none of the updater plugin's own commands: the update is
@@ -512,9 +515,9 @@ the folder `LK_RAW_SAMPLES` names (see "Picture jobs").
   2026-12-06). The web client claims the folder and writes its marker,
   `.lightkeeper-store`, `{"store": "<location id>", "proof": "<secret>",
   "claimedAt": "<time>"}`; each transcoder finds the folder itself and tells
-  the server where, so a job's `source` carries this PC's own path (see
-  "Local gotchas"). The finder is `crates/engine/src/drives.rs`; the places
-  it looks from are the system's (`Host::drive_roots`, `src-tauri/src/roots.rs`).
+  the server where, so a job's `source` carries this PC's own path (see "Local
+  gotchas"). The finder is `crates/engine/src/drives.rs`; the places it looks
+  from are the system's (`Host::drive_roots`, `src-tauri/src/roots.rs`).
 - The check-in's answer names the drives wanted (`drives`: `locationId` and
   `name`, the library's claimed drives; an answer without it, or `null`, wants
   none). The folders found are kept in `settings.json` as `drives`, the
@@ -931,172 +934,168 @@ tests' stand-in bucket that answers ranges is `Ranges`
 (`crates/engine/tests/support/ranges.rs`). `Reader::reads` counts the
 calls of `read`, so a test can bound a walk's work.
 
-RAW. For a RAW original the picture is the JPEG the camera embedded,
-found by `embedded_jpeg` (`crates/engine/src/raw.rs`) through the `Reader`,
-which reads only what leads to it, and taken by `extract`; no RAW data is
-ever decoded. The container is told by its first bytes, never by its name:
-`FUJIFILMCCD-RAW ` is a RAF, whose JPEG starts at the big-endian u32 at byte
-84, its length at 88; `II*\0`, `MM\0*`, `IIRO`, `IIRS`, `MMOR` (ORF) and
-`IIU\0` (RW2) are the TIFF family; `ftypcrx ` at byte 4 is a CR3; anything
-else is `unsupported_input` "not a RAW file the app can read" (`NOT_RAW`). The TIFF
-walk goes depth first from IFD0, each IFD once, and its work is bounded:
-every IFD whose entry count is read counts toward 64 (one of more than
-1000 entries, passed over, too; one past the end is passed over unread),
-each pointer tag is acted on once per IFD, its first entry, and no IFD is
-queued once those read and those queued make 64. Within each
-IFD its SubIFDs (`0x014A`), then the Exif IFD (`0x8769`), then the maker
-note (`0x927C`) of two makes only, ORF's (`OLYMPUS\0`, offsets from the
-note's start, `0x2020` then `0x0101`/`0x0102`) and PEF's (`AOC\0`,
-`0x0004`/`0x0003`), then the next IFD of the chain. A main IFD's candidates
-are `0x0201`/`0x0202`, the single strip of a `Compression` 6 or 7 IFD and
-RW2's `0x002E`. A CR3 is read by its boxes (at most 256 a level; a size of
-1 is a u64, one of 0 runs to the parent's end): its candidates are the
-first track's full-size JPEG, the first sample of `moov` → `trak` → `mdia`
+RAW. For a RAW original the picture is the JPEG the camera embedded, found by
+`embedded_jpeg` (`crates/engine/src/raw.rs`) through the `Reader`, which reads
+only what leads to it, and taken by `extract`; no RAW data is ever decoded.
+The container is told by its first bytes, never by its name: `FUJIFILMCCD-RAW
+` is a RAF, whose JPEG starts at the big-endian u32 at byte 84, its length at
+88; `II*\0`, `MM\0*`, `IIRO`, `IIRS`, `MMOR` (ORF) and `IIU\0` (RW2) are the
+TIFF family; `ftypcrx ` at byte 4 is a CR3; anything else is
+`unsupported_input` "not a RAW file the app can read" (`NOT_RAW`). The TIFF
+walk goes depth first from IFD0, each IFD once, and its work is bounded: every
+IFD whose entry count is read counts toward 64 (one of more than 1000 entries,
+passed over, too; one past the end is passed over unread), each pointer tag is
+acted on once per IFD, its first entry, and no IFD is queued once those read
+and those queued make 64. Within each IFD its SubIFDs (`0x014A`), then the
+Exif IFD (`0x8769`), then the maker note (`0x927C`) of two makes only, ORF's
+(`OLYMPUS\0`, offsets from the note's start, `0x2020` then `0x0101`/`0x0102`)
+and PEF's (`AOC\0`, `0x0004`/`0x0003`), then the next IFD of the chain. A main
+IFD's candidates are `0x0201`/`0x0202`, the single strip of a `Compression` 6
+or 7 IFD and RW2's `0x002E`. A CR3 is read by its boxes (at most 256 a level;
+a size of 1 is a u64, one of 0 runs to the parent's end): its candidates are
+the first track's full-size JPEG, the first sample of `moov` → `trak` → `mdia`
 → `minf` → `stbl` (`stsz`'s sample size, else its first entry, at `co64`'s
 first offset, else `stco`'s), and the `PRVW` box in the top-level `uuid`
 `eaf42b5e-1c98-4b88-b9fb-b7dc406e4d16` (the box at its payload + 16 + 8, the
-JPEG's length at the box's + 20, the JPEG at + 24), whichever is larger. A
-box the file cuts off gives no candidate. A candidate is a JPEG (SOI first, inside the file) whose
-first SOF, within 64 markers, is SOF0, SOF1 or SOF2: the largest baseline
-JPEG wins, by width by height, then by length; a lossless JPEG (SOF3, a
-CR2's or DNG's raw data) never counts. A damaged candidate (a segment that runs
-past its end or the file's) is passed over, never fails the job. None is `unsupported_input` "the RAW
-file holds no picture of its own" (`NO_PREVIEW`), and one under 160 px on
-its long side (`SMALLEST_SIDE`) "the RAW file's own picture is too small
-(<width> by <height>)". The orientation is the container's, IFD0's
-`0x0112` (1 to 8), or a CR3's `CMT1` (in Canon's `uuid`
-`85c0b687-820f-11e0-8111-f4ce462b6a48` in `moov`: a TIFF at its payload,
-its offsets from there, IFD0's first `0x0112`): `extract` writes it into the JPEG (`with_orientation`:
-its own EXIF APP1s dropped, one APP1 with only the orientation right after
-SOI); a RAF, or a TIFF or `CMT1` whose IFD0 states none, leaves the JPEG's
-own EXIF as it is. `lk-web`'s `embedded-jpeg.ts` follows the same rules, so
-both pick the same picture. Real files are checked by the ignored test
+JPEG's length at the box's + 20, the JPEG at + 24), whichever is larger. A box
+the file cuts off gives no candidate. A candidate is a JPEG (SOI first, inside
+the file) whose first SOF, within 64 markers, is SOF0, SOF1 or SOF2: the
+largest baseline JPEG wins, by width by height, then by length; a lossless
+JPEG (SOF3, a CR2's or DNG's raw data) never counts. A damaged candidate (a
+segment that runs past its end or the file's) is passed over, never fails the
+job. None is `unsupported_input` "the RAW file holds no picture of its own"
+(`NO_PREVIEW`), and one under 160 px on its long side (`SMALLEST_SIDE`) "the
+RAW file's own picture is too small (<width> by <height>)". The orientation is
+the container's, IFD0's `0x0112` (1 to 8), or a CR3's `CMT1` (in Canon's
+`uuid` `85c0b687-820f-11e0-8111-f4ce462b6a48` in `moov`: a TIFF at its
+payload, its offsets from there, IFD0's first `0x0112`): `extract` writes it
+into the JPEG (`with_orientation`: its own EXIF APP1s dropped, one APP1 with
+only the orientation right after SOI); a RAF, or a TIFF or `CMT1` whose IFD0
+states none, leaves the JPEG's own EXIF as it is. `lk-web`'s
+`embedded-jpeg.ts` follows the same rules, so both pick the same picture. Real
+files are checked by the ignored test
 `real_raws_give_a_preview_of_at_least_1600_px` in `tests/raw.rs`:
 `LK_RAW_SAMPLES=<folder> cargo test -p lk-transcoder-engine --test raw --
 --ignored real_raws --nocapture` reads every file of the folder (one per
-container, from raw.pixls.us, kept outside the repository), wants 1600 px
-or more on the long side and a JPEG `vipsheader` reads at that width, and
-prints each one's size. Checked on 2026-12-09 with CR2 (EOS 5D Mark IV,
-6720 by 4480), CR3 (EOS R6 5472 by 3648, EOS M50 6000 by 4000, EOS R5 crop
-5088 by 3392), NEF (D850, 8256 by 5504), ARW (ILCE-7M3, 1616 by 1080), DNG
-(PENTAX K-1, 7360 by 4912; GR III, 6000 by 4000), ORF (E-M1 Mark II, 3200
-by 2400), PEF (K-3 II, 6016 by 4000), SRW (NX1, 6480 by 4320), RW2 (DC-G9,
-1920 by 1440) and RAF (X-T3, 4416 by 2944); `lk-web`'s search chose the
-same JPEG in each.
+container, from raw.pixls.us, kept outside the repository), wants 1600 px or
+more on the long side and a JPEG `vipsheader` reads at that width, and prints
+each one's size. Checked on 2026-12-09 with CR2 (EOS 5D Mark IV, 6720 by
+4480), CR3 (EOS R6 5472 by 3648, EOS M50 6000 by 4000, EOS R5 crop 5088 by
+3392), NEF (D850, 8256 by 5504), ARW (ILCE-7M3, 1616 by 1080), DNG (PENTAX
+K-1, 7360 by 4912; GR III, 6000 by 4000), ORF (E-M1 Mark II, 3200 by 2400),
+PEF (K-3 II, 6016 by 4000), SRW (NX1, 6480 by 4320), RW2 (DC-G9, 1920 by 1440)
+and RAF (X-T3, 4416 by 2944); `lk-web`'s search chose the same JPEG in each.
 
 HEIC and GIF. Every image job, a picture job's or an ordinary recipe's,
-decodes a phone's HEIC through FFmpeg first, in one place both go
-through: the start of `make_image` (`crates/engine/src/image.rs`), keyed on
-`is_hevc_heif` of the file's first 64 bytes; libvips never reads one.
-`decode_heic` (`crates/engine/src/picture.rs`) runs
-`ffmpeg -hide_banner -nostdin -v error -i <file> -frames:v 1 -c:v png -f
-image2 -update 1 -y <work>/heic.png` under the device's image tool limit,
-and, when the device sets a pixel limit, only after `heic_sides` has asked
-`ffprobe` (`-show_entries stream=width,height:stream_group_component=width,height`)
-for the largest picture the file holds (a tile grid's joined sides, or a
-stream's, before any crop) and found it within the limit; over it, the job
-is "the picture is too large (<width> by <height>)" before FFmpeg decodes a
-pixel, as libvips refuses any other format from its header. Without a
-pixel limit no probe runs. A probe that fails is `NOT_HEIC`. libvips reads only the PNG, which the job removes however it
-ends. With no `-map`, FFmpeg takes the tile grid's stream group (an iPhone
-photo is a grid of 512 px tiles) and joins it; its `autorotate` applies the
-`irot` rotation and the `imir` mirror, so the PNG is upright and carries no
-orientation; a gain map or a depth map is an auxiliary item and is never
+decodes a phone's HEIC through FFmpeg first, in one place both go through: the
+start of `make_image` (`crates/engine/src/image.rs`), keyed on `is_hevc_heif`
+of the file's first 64 bytes; libvips never reads one. `decode_heic`
+(`crates/engine/src/picture.rs`) runs `ffmpeg -hide_banner -nostdin -v error
+-i <file> -frames:v 1 -c:v png -f image2 -update 1 -y <work>/heic.png` under
+the device's image tool limit, and, when the device sets a pixel limit, only
+after `heic_sides` has asked `ffprobe` (`-show_entries
+stream=width,height:stream_group_component=width,height`) for the largest
+picture the file holds (a tile grid's joined sides, or a stream's, before any
+crop) and found it within the limit; over it, the job is "the picture is too
+large (<width> by <height>)" before FFmpeg decodes a pixel, as libvips refuses
+any other format from its header. Without a pixel limit no probe runs. A probe
+that fails is `NOT_HEIC`. libvips reads only the PNG, which the job removes
+however it ends. With no `-map`, FFmpeg takes the tile grid's stream group (an
+iPhone photo is a grid of 512 px tiles) and joins it; its `autorotate` applies
+the `irot` rotation and the `imir` mirror, so the PNG is upright and carries
+no orientation; a gain map or a depth map is an auxiliary item and is never
 chosen. The colour profile goes into the PNG (an iPhone's Display P3); the
-EXIF does not, so a recipe that keeps metadata keeps none of a HEIC's. A
-run that fails or writes no file is `unsupported_input` "not a HEIC image
-the app can read" (`NOT_HEIC`); a cancel or the time limit ends the job as
-they end any. A GIF is accepted by every image job (`gifload`), as its
-first frame: `vips thumbnail` reads page 0. Any other loader is refused as
-"not a JPEG, PNG, WebP, TIFF, GIF or AVIF image (<loader>)". Real photos are
-checked by the ignored test `real_iphone_photos_are_decoded_whole` in
-`tests/picture.rs`: `LK_HEIC_SAMPLES=<folder> cargo test -p
-lk-transcoder-engine --test picture -- --ignored real_iphone --nocapture`
-decodes every file of the folder (kept outside the repository), whose name
-ends in the sides `heif-info` gives its primary image after its
-transformations (`IMG_1_3024x4032.HEIC`), and wants those sides. Checked on
-2026-12-10 with FFmpeg 9.1 on one iPhone photo, 3024 by 4032: a grid of 6
-by 8 tiles, turned 270, with a depth map and a gain map (`tmap`).
+EXIF does not, so a recipe that keeps metadata keeps none of a HEIC's. A run
+that fails or writes no file is `unsupported_input` "not a HEIC image the app
+can read" (`NOT_HEIC`); a cancel or the time limit ends the job as they end
+any. A GIF is accepted by every image job (`gifload`), as its first frame:
+`vips thumbnail` reads page 0. Any other loader is refused as "not a JPEG,
+PNG, WebP, TIFF, GIF or AVIF image (<loader>)". Real photos are checked by the
+ignored test `real_iphone_photos_are_decoded_whole` in `tests/picture.rs`:
+`LK_HEIC_SAMPLES=<folder> cargo test -p lk-transcoder-engine --test picture --
+--ignored real_iphone --nocapture` decodes every file of the folder (kept
+outside the repository), whose name ends in the sides `heif-info` gives its
+primary image after its transformations (`IMG_1_3024x4032.HEIC`), and wants
+those sides. Checked on 2026-12-10 with FFmpeg 9.1 on one iPhone photo, 3024
+by 4032: a grid of 6 by 8 tiles, turned 270, with a depth map and a gain map
+(`tmap`).
 
-Video. A video's `THUMB` and `PREVIEW` are its middle frame and its `SCRUB`
-a strip of its frames side by side, `make_video_picture`
-(`crates/engine/src/frames.rs`). FFmpeg reads the video where it is
-(`Input`): the path on a drive, or the signed address on R2, never
-downloaded; the address stands on the command line (the contract allows
-it), so no failure ever quotes FFmpeg's output. The probe is lenient:
-`ffprobe -v error [<address options>] -print_format json -show_entries
+Video. A video's `THUMB` and `PREVIEW` are its middle frame and its `SCRUB` a
+strip of its frames side by side, `make_video_picture`
+(`crates/engine/src/frames.rs`). FFmpeg reads the video where it is (`Input`):
+the path on a drive, or the signed address on R2, never downloaded; the
+address stands on the command line (the contract allows it), so no failure
+ever quotes FFmpeg's output. The probe is lenient: `ffprobe -v error [<address
+options>] -print_format json -show_entries
 format=format_name,duration:stream=codec_type,duration,color_range,color_transfer:stream_disposition=attached_pic`,
 under the device's `videoHours`; `read_frame_probe` takes the first video
 stream that is not a cover, and no container, codec or pixel format rule
-applies (any video FFmpeg decodes makes a picture). Its length is the
-stream's own duration, else the container's, a finite number above 0, else
-`unsupported_input` "the video's length cannot be read" (`NO_LENGTH`; a
-live Matroska); no such stream, a run that fails or an answer that cannot
-be read is "not a video the app can read" (`NOT_VIDEO`; an empty file
-fails so at once). Its HDR is read as the video job reads it, and an HDR
-source asks `missing_filter` as `make_video` does, with the same sentence.
-Frame `i` of `n` is at `(i + 0.5) / n` of the length (`frame_times`; one
-frame is the middle), each one run, under `videoHours`:
-`ffmpeg -hide_banner -nostdin -v error [<address options>]
-[-nofind_stream_info] -ss <t, 3 decimals> -i <input> -map 0:V:0 -frames:v 1
--vf <frame_filter> -c:v png -f image2 -update 1 -y work/frame-<ii>.png`.
-`frame_filter` fits the frame inside the recipe's sides
+applies (any video FFmpeg decodes makes a picture). Its length is the stream's
+own duration, else the container's, a finite number above 0, else
+`unsupported_input` "the video's length cannot be read" (`NO_LENGTH`; a live
+Matroska); no such stream, a run that fails or an answer that cannot be read
+is "not a video the app can read" (`NOT_VIDEO`; an empty file fails so at
+once). Its HDR is read as the video job reads it, and an HDR source asks
+`missing_filter` as `make_video` does, with the same sentence. Frame `i` of
+`n` is at `(i + 0.5) / n` of the length (`frame_times`; one frame is the
+middle), each one run, under `videoHours`: `ffmpeg -hide_banner -nostdin -v
+error [<address options>] [-nofind_stream_info] -ss <t, 3 decimals> -i <input>
+-map 0:V:0 -frames:v 1 -vf <frame_filter> -c:v png -f image2 -update 1 -y
+work/frame-<ii>.png`. `frame_filter` fits the frame inside the recipe's sides
 (`scale=w='min(iw,W)':h='min(ih,H)':force_original_aspect_ratio=decrease:force_divisible_by=2`)
 and then, for HDR, appends the tone map exactly as the video recipes use it
-(`tone_map_filter`); FFmpeg's `autorotate` turns the frame before it. A
-run that ends with 0 but writes no file (the time is after the last frame:
-a clip shorter than 20 frames' worth, a one-frame video, a last frame held
-long, a Matroska whose audio outlasts its picture) is run once more with
-`-noaccurate_seek`, which writes the key frame at or before the time. A
-run of a file that fails, or a second run that still writes nothing, is
-`unsupported_input` "no frame at <t, 2 decimals> s". One frame goes to `make_image` with the recipe's image
-settings. A strip is joined by libvips, `vips arrayjoin "frame-00.png …
-frame-19.png" strip.png --across 20`, run in the work directory
-(`tools::run_in`: libvips splits the list at spaces, so it never holds a
-path), and encoded by `make_image`'s encode with 20 times the width; when
-that is over the bytes at the lowest quality it never shrinks the strip
-whole: each frame is made smaller (`vips thumbnail ... --size force`, each
-try at most 0.95 of the last on each side, a whole pixel at a time) and the
-strip joined and encoded again, until it fits or a frame is 1 by 1, so
-the strip is always 20 equal frames and its width a multiple of 20. The
-device's pixel limit does not apply to the frames, which are the app's own
-and inside the recipe's sides. The frames take the progress to 0.8, the
-encode the rest; the frames, `small-<ii>.png` and `strip.png` go however
-the job ends.
+(`tone_map_filter`); FFmpeg's `autorotate` turns the frame before it. A run
+that ends with 0 but writes no file (the time is after the last frame: a clip
+shorter than 20 frames' worth, a one-frame video, a last frame held long, a
+Matroska whose audio outlasts its picture) is run once more with
+`-noaccurate_seek`, which writes the key frame at or before the time. A run of
+a file that fails, or a second run that still writes nothing, is
+`unsupported_input` "no frame at <t, 2 decimals> s". One frame goes to
+`make_image` with the recipe's image settings. A strip is joined by libvips,
+`vips arrayjoin "frame-00.png … frame-19.png" strip.png --across 20`, run in
+the work directory (`tools::run_in`: libvips splits the list at spaces, so it
+never holds a path), and encoded by `make_image`'s encode with 20 times the
+width; when that is over the bytes at the lowest quality it never shrinks the
+strip whole: each frame is made smaller (`vips thumbnail ... --size force`,
+each try at most 0.95 of the last on each side, a whole pixel at a time) and
+the strip joined and encoded again, until it fits or a frame is 1 by 1, so the
+strip is always 20 equal frames and its width a multiple of 20. The device's
+pixel limit does not apply to the frames, which are the app's own and inside
+the recipe's sides. The frames take the progress to 0.8, the encode the rest;
+the frames, `small-<ii>.png` and `strip.png` go however the job ends.
 
-At an address the reads are bounded. The address options are
-`-rw_timeout <idle µs>` and `-request_size 262144 -initial_request_size
-16384` (`ADDRESS_REQUESTS`): each request a range of at most 256 KiB, 16
-KiB while the header is read; with them `-reconnect 1
--reconnect_on_network_error 1 -reconnect_on_http_error 5xx
--reconnect_max_retries 3 -reconnect_delay_max 4` ask again for a lost
-connection or a 5xx. At an address FFmpeg fails alike for a storage it
-cannot reach and for bytes that are no video, and a failure there must not
-be `unsupported_input`, which "make missing" never puts back: a run (the
-probe's or a frame's) whose last line ends in FFmpeg's "Invalid data found
-when processing input" is the file's fault as above, and any other is
+At an address the reads are bounded. The address options are `-rw_timeout
+<idle µs>` and `-request_size 262144 -initial_request_size 16384`
+(`ADDRESS_REQUESTS`): each request a range of at most 256 KiB, 16 KiB while
+the header is read; with them `-reconnect 1 -reconnect_on_network_error 1
+-reconnect_on_http_error 5xx -reconnect_max_retries 3 -reconnect_delay_max 4`
+ask again for a lost connection or a 5xx. At an address FFmpeg fails alike for
+a storage it cannot reach and for bytes that are no video, and a failure there
+must not be `unsupported_input`, which "make missing" never puts back: a run
+(the probe's or a frame's) whose last line ends in FFmpeg's "Invalid data
+found when processing input" is the file's fault as above, and any other is
 `download_failed`, "the store refused the video's address" when the first
 answer was a 4xx (`Server returned 4…`), else "the video could not be read
 from its store" (`failed_run`; a refusal in the middle of a frame's read is
 the second: FFmpeg then says only "partial file"). The error output is read
 only to tell them apart, never quoted, since it holds the address
 (`a_store_that_fails_is_a_download_failure`). A strip's progress only rises,
-though each encode of its shrink counts again from nothing. Without a bound FFmpeg asks `bytes=<n>-` and
-hangs up when it seeks, after the storage has sent what the connection would
-take: a strip's 21 runs fetched 110 % of a 105 MB clip on the Mac. With
-them, and with `-nofind_stream_info` for an MP4 or MOV (its header names
-every stream, so no run reads the file's first packets to learn it; other
-containers, an MPEG-TS among them, list their streams only in their
-packets and keep the read), a strip of a 240 MB, 20-minute clip fetches 3.5
-% of it in 84 requests and a `THUMB` 0.3 % in 8: each run reads 16 KiB of
-header, the index, and one or two requests from the key frame before its
-time (`the_frames_of_a_large_video_on_r2_are_read_by_range`, the Review
+though each encode of its shrink counts again from nothing. Without a bound
+FFmpeg asks `bytes=<n>-` and hangs up when it seeks, after the storage has
+sent what the connection would take: a strip's 21 runs fetched 110 % of a 105
+MB clip on the Mac. With them, and with `-nofind_stream_info` for an MP4 or
+MOV (its header names every stream, so no run reads the file's first packets
+to learn it; other containers, an MPEG-TS among them, list their streams only
+in their packets and keep the read), a strip of a 240 MB, 20-minute clip
+fetches 3.5 % of it in 84 requests and a `THUMB` 0.3 % in 8: each run reads 16
+KiB of header, the index, and one or two requests from the key frame before
+its time (`the_frames_of_a_large_video_on_r2_are_read_by_range`, the Review
 Focus test). `toolbox::reads_https` says whether the FFmpeg in use can do
 this: `ffmpeg -hide_banner -protocols` lists `https` among its inputs and
 `ffmpeg -hide_banner -h protocol=http` every one of the address options (an
-older FFmpeg lacks the bounds); it is asked once for each FFmpeg in a run of the app and kept (a
-run that fails is not kept). When it cannot, the job downloads the video
-whole and hands `make_video_picture` the file (below).
+older FFmpeg lacks the bounds); it is asked once for each FFmpeg in a run of
+the app and kept (a run that fails is not kept). When it cannot, the job
+downloads the video whole and hands `make_video_picture` the file (below).
 `the_ffmpeg_in_use_reads_https` proves it of the pinned Windows build in the
 `check` workflow.
 
@@ -1112,9 +1111,9 @@ apply to this original" (`NOT_APPLICABLE`) before `source` is asked (a
 (`download.rs`) then finds the original without a byte of it: the
 download cache when it holds it (an earlier ordinary job's; `source` is
 then not asked), else `source`, asked patiently, whose object and size must
-be the job's: a drive's file is checked as `in_place` checks it, and an
-address must pass `signed_address_allowed` ("the storage's address is not
-secure"), before any `Reader` is made. A RAW is read through a `Reader`
+be the job's: a drive's file is checked as `in_place` checks it (three
+tries, with the waits of a download's), and an address must pass
+`signed_address_allowed` ("the storage's address is not secure"), before any `Reader` is made. A RAW is read through a `Reader`
 (the file, or the address by ranges), its JPEG written to
 `work/preview.jpg` and made by `make_image`, which never enlarges. A video
 is `Input::File` from the cache or a drive; at an address, one byte is first
@@ -1491,16 +1490,16 @@ beside this repository (its seed `scripts/e2e-seeds/transcoder.sql` and
 Go, the `lk-postgres` container, and `vips` and `ffmpeg` (with x264 and
 x265) and libzimg on the path (the HDR clip is tone-mapped: Homebrew's
 own `ffmpeg` lacks `zscale`, see "Test"). The server refuses uploads (409
-`stores_not_set`) until both default stores are set, so the test sets its
-one R2 location as both (`Server::default_stores`, `PUT
-/library/default-locations`) as soon as it has made it. The picture
-recipes are attached to every root, so each press queues them too: an
-image's `THUMB` and `PREVIEW`, a video's and its `SCRUB`, handed out before
-any other job; the test checks their sides. That needs an app of 0.6.0 or
-later (a lower one is never handed a picture job) and a stand-in bucket
-that answers `Range` (FFmpeg reads a video's frames by ranges; one that
-answers 200 fails the job "the storage does not answer ranges"). What it covers, on the real wire:
-pairing, an image variant and its pictures, a video variant of a recipe that strips (a
+`stores_not_set`) until both default stores are set, so the test sets its one
+R2 location as both (`Server::default_stores`, `PUT
+/library/default-locations`) as soon as it has made it. The picture recipes
+are attached to every root, so each press queues them too: an image's `THUMB`
+and `PREVIEW`, a video's and its `SCRUB`, handed out before any other job; the
+test checks their sides. That needs an app of 0.6.0 or later (a lower one is
+never handed a picture job) and a stand-in bucket that answers `Range` (FFmpeg
+reads a video's frames by ranges; one that answers 200 fails the job "the
+storage does not answer ranges"). What it covers, on the real wire: pairing,
+an image variant and its pictures, a video variant of a recipe that strips (a
 2-second clip made 320 by 180 in H.264, probed after its download, with no
 `creation_time` left), an HDR clip made by the same recipe (`yuv420p`,
 `color_transfer` `bt709`), a Matroska file refused as "not an MP4 or MOV
@@ -1552,20 +1551,20 @@ root: this repository is public and its build must never read a workspace's
   is the data folder is `<data folder>`): a tool's line often quotes a
   file, and the path holds the name of the system's account.
 - An original kept on a drive, local or network, comes from `source` as
-  `drive.path` (`\\nas\share\folder\<object id>`, `D:\photos\<object id>`
-  or `/Volumes/photos/<object id>`) with no `url`: the app reads it in
-  place (`in_place` in `download.rs`), never copies it into the cache and
-  needs no room for it, and never deletes or writes it. It must be a file of the asset's size; otherwise, or when
-  Windows refuses it, the try fails with what Windows said, three tries,
-  then `download_failed`. A network drive's share is read with the login
-  of the desktop session the app runs in: a session that has not reached
-  the share (Explorer asks for a password once) fails "the user name or
-  password is incorrect". The path is the one this app found for the
-  drive (see "Drives"). The server hands such a job's source only to
-  `0.4.0` or later; an older app is answered 426 for that job alone, and
-  an app that has not found the drive is answered `drive_not_found` (the
-  job then fails as a download that was refused, with that code as its
-  detail, as `update_required` does).
+  `drive.path` (`\\nas\share\folder\<object id>`, `D:\photos\<object id>` or
+  `/Volumes/photos/<object id>`) with no `url`: the app reads it in place
+  (`in_place` in `download.rs`), never copies it into the cache and needs no
+  room for it, and never deletes or writes it. It must be a file of the
+  asset's size; otherwise, or when Windows refuses it, the try fails with what
+  Windows said, three tries, then `download_failed`. A network drive's share
+  is read with the login of the desktop session the app runs in: a session
+  that has not reached the share (Explorer asks for a password once) fails
+  "the user name or password is incorrect". The path is the one this app found
+  for the drive (see "Drives"). The server hands such a job's source only to
+  `0.4.0` or later; an older app is answered 426 for that job alone, and an
+  app that has not found the drive is answered `drive_not_found` (the job then
+  fails as a download that was refused, with that code as its detail, as
+  `update_required` does).
 - When `source` answers `hashWanted: true` (the asset has no content hash
   yet; a server before it leaves the field out, which is false), the app
   sends the original's content hash to `jobs/<id>/source-hash` as
