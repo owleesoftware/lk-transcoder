@@ -9,13 +9,17 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::{ImageFormat, ImageSettings, Metadata};
 use crate::error::JobError;
+use crate::picture::{decode_heic, decoded_heic, file_is_hevc_heif};
 use crate::settings::JobLimits;
 use crate::size::fit;
 use crate::tools::{Tools, last_line, run};
 
 const UNREADABLE: &str = "not an image the app can read";
-/// `uhdrload` reads a JPEG with an Ultra HDR gain map: it is a JPEG.
-const ACCEPTED: [&str; 5] = ["jpegload", "uhdrload", "pngload", "webpload", "tiffload"];
+/// `uhdrload` reads a JPEG with an Ultra HDR gain map: it is a JPEG. A GIF
+/// is its first frame: `vips thumbnail` reads page 0.
+const ACCEPTED: [&str; 6] = [
+    "jpegload", "uhdrload", "pngload", "webpload", "tiffload", "gifload",
+];
 const TOP_QUALITY: u8 = 90;
 const FLOOR_QUALITY: u8 = 60;
 
@@ -112,7 +116,7 @@ pub async fn read_facts(
         || (loader == "heifload" && field("heif-compression").await?.as_deref() == Some("av1"));
     if !accepted {
         return Err(JobError::Unsupported(format!(
-            "not a JPEG, PNG, WebP, TIFF or AVIF image ({})",
+            "not a JPEG, PNG, WebP, TIFF, GIF or AVIF image ({})",
             loader.chars().take(64).collect::<String>()
         )));
     }
@@ -191,6 +195,16 @@ pub async fn make_image(
         linked
     } else {
         source.to_owned()
+    };
+
+    // A phone's HEIC (a HEIF of HEVC pictures, told by its brands) is
+    // decoded by FFmpeg first, whole and upright: every image job, a
+    // picture's or a recipe's, comes this way. libvips reads only its PNG.
+    let input = if file_is_hevc_heif(&input) {
+        leftovers.0.push(decoded_heic(work));
+        decode_heic(tools, &input, work, cancel, limits).await?
+    } else {
+        input
     };
 
     let facts = read_facts(tools, &input, cancel, limits.image_tool).await?;

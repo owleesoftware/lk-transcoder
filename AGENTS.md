@@ -38,10 +38,30 @@ and bun on the path. The image tests run libvips: they take `vips` and
 it, as the toolbox lays them out), else from the path (`brew install vips` on a
 Mac), and fail, never skip, without them. They make their own pictures; the
 kept files are `crates/engine/tests/fixtures/animated.webp` (three frames of
-noise, made with `vips` and `img2webp`) and `hevc.heic` (64 by 48 of
+noise, made with `vips` and `img2webp`), `hevc.heic` (64 by 48 of
 Gaussian noise, made with `vips gaussnoise`, `bandjoin`, `cast` and
 `copy ...[compression=hevc,strip]`, because the pinned Windows libvips has
-no HEVC encoder). Every test is written to run on a Mac and on Windows
+no HEVC encoder) and `tiled.heic` (7773 bytes: 320 by 240 of grey noise, a
+red block at the top left and a green one at the top right, in 128 px tiles,
+turned and mirrored so that it reads upright as 240 by 320, red at the top
+left and green at the bottom left), made with `heif-enc` 1.23.7:
+
+```sh
+vips gaussnoise n.v 320 240 --mean 128 --sigma 2 && vips cast n.v n8.v uchar
+vips bandjoin "n8.v n8.v n8.v" q.v
+vips draw_rect q.v "255 0 0" 0 0 80 60 --fill && vips draw_rect q.v "0 255 0" 240 0 80 60 --fill
+vips copy q.v q.png
+heif-enc --cut-tiles 128 --rotate-cw 90 --flip-h -q 50 -o crates/engine/tests/fixtures/tiled.heic q.png
+```
+
+`heif-info` shows a grid of 2 by 3 tiles of 128 px, `angle (ccw): 270`
+and `mirror: horizontal`. A HEIC is decoded by FFmpeg (see "Picture jobs"),
+so the tests that decode one (`odd_images` in `tests/image.rs`, the HEIC
+tests of `tests/picture.rs`, `an_ordinary_image_job_of_a_heic_is_done` in
+`tests/job.rs`) need `ffmpeg` too (Homebrew's own decodes HEIC); `odd_images`
+also makes an animated GIF with `Clips` (`animated_gif`, five frames of
+`testsrc2`, 40 by 30), so like the video tests it fails at `Clips::new`
+with Homebrew's own `ffmpeg`. Every test is written to run on a Mac and on Windows
 (Windows is proven by the `check` workflow, below). None reaches the
 network but two ignored ones, which the `check` workflow runs on Windows:
 `fetches_the_pinned_tools_for_real` (`crates/engine/tests/toolbox.rs`), the
@@ -89,8 +109,9 @@ test file is a binary of its own, and `cargo test` runs one binary after
 another, so no lock is needed across them. `tests/video_probe.rs` makes
 clips in one test (`refusals_name_what_was_found`), which asserts no time;
 `tests/e2e.rs` is one ignored test that `scripts/e2e.sh` runs by itself;
-`tests/api.rs`, `cache.rs`, `download.rs`, `picture.rs`, `ranged.rs`,
-`raw.rs` and `upload.rs` encode nothing.
+`tests/api.rs`, `cache.rs`, `download.rs`, `ranged.rs`, `raw.rs` and
+`upload.rs` encode nothing; `tests/picture.rs` runs FFmpeg only in its HEIC
+tests, which take `heavy`.
 Tests that run no encode take nothing, but for
 `a_cancel_during_a_ranged_read_stops_it` in `tests/ranged.rs` and
 `a_loop_or_an_offset_past_the_end_ends_the_walk` in `tests/raw.rs`, whose
@@ -945,6 +966,34 @@ by 2400), PEF (K-3 II, 6016 by 4000), SRW (NX1, 6480 by 4320), RW2 (DC-G9,
 1920 by 1440) and RAF (X-T3, 4416 by 2944); `lk-web`'s search chose the
 same JPEG in each.
 
+HEIC and GIF. Every image job, a picture job's or an ordinary recipe's,
+decodes a phone's HEIC through FFmpeg first, in one place both go
+through: the start of `make_image` (`crates/engine/src/image.rs`), keyed on
+`is_hevc_heif` of the file's first 64 bytes; libvips never reads one.
+`decode_heic` (`crates/engine/src/picture.rs`) runs
+`ffmpeg -hide_banner -nostdin -v error -i <file> -frames:v 1 -c:v png -f
+image2 -update 1 -y <work>/heic.png` under the device's image tool limit,
+and libvips then reads only that PNG, which the job removes however it
+ends. With no `-map`, FFmpeg takes the tile grid's stream group (an iPhone
+photo is a grid of 512 px tiles) and joins it; its `autorotate` applies the
+`irot` rotation and the `imir` mirror, so the PNG is upright and carries no
+orientation; a gain map or a depth map is an auxiliary item and is never
+chosen. The colour profile goes into the PNG (an iPhone's Display P3); the
+EXIF does not, so a recipe that keeps metadata keeps none of a HEIC's. A
+run that fails or writes no file is `unsupported_input` "not a HEIC image
+the app can read" (`NOT_HEIC`); a cancel or the time limit ends the job as
+they end any. A GIF is accepted by every image job (`gifload`), as its
+first frame: `vips thumbnail` reads page 0. Any other loader is refused as
+"not a JPEG, PNG, WebP, TIFF, GIF or AVIF image (<loader>)". Real photos are
+checked by the ignored test `real_iphone_photos_are_decoded_whole` in
+`tests/picture.rs`: `LK_HEIC_SAMPLES=<folder> cargo test -p
+lk-transcoder-engine --test picture -- --ignored real_iphone --nocapture`
+decodes every file of the folder (kept outside the repository), whose name
+ends in the sides `heif-info` gives its primary image after its
+transformations (`IMG_1_3024x4032.HEIC`), and wants those sides. Checked on
+2026-12-10 with FFmpeg 9.1 on one iPhone photo, 3024 by 4032: a grid of 6
+by 8 tiles, turned 270, with a depth map and a gain map (`tmap`).
+
 ## The tools
 
 - The installer carries no FFmpeg or libvips. The app downloads them, at the
@@ -1418,4 +1467,4 @@ root: this repository is public and its build must never read a workspace's
 - Secrets live outside the repo. Reading `.env*` is denied.
 - A pull request is merged only with its checks green.
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10

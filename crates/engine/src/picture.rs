@@ -1,9 +1,22 @@
 //! What kind of original a picture job is given, and how a HEIC is told
-//! apart. The rule is the contract's, the same in the server and the web
-//! client: a name whose extension is a RAW's is `Raw`, whatever its type;
-//! otherwise a `video/…` type is `Video` and an `image/…` type `Image`.
+//! apart and decoded. The rule is the contract's, the same in the server and
+//! the web client: a name whose extension is a RAW's is `Raw`, whatever its
+//! type; otherwise a `video/…` type is `Video` and an `image/…` type `Image`.
+
+use std::ffi::OsString;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use tokio_util::sync::CancellationToken;
 
 use crate::api::SourceKind;
+use crate::error::JobError;
+use crate::settings::JobLimits;
+use crate::tools::{Tools, run};
+use crate::video::input_arg;
+
+/// What a HEIC FFmpeg cannot decode fails with.
+pub const NOT_HEIC: &str = "not a HEIC image the app can read";
 
 /// The RAW extensions, in lowercase, kept in step with `lk-services` and `lk-web`.
 pub const RAW_EXTENSIONS: [&str; 22] = [
@@ -51,4 +64,69 @@ pub fn is_hevc_heif(start: &[u8]) -> bool {
         .get(16..end)
         .map_or(&[][..], |brands| brands.as_chunks::<4>().0);
     major.iter().chain(compatible).any(is_hevc)
+}
+
+/// Whether the file starts as a HEIF of HEVC pictures (`is_hevc_heif` on
+/// its first 64 bytes). A file that cannot be read is not.
+pub(crate) fn file_is_hevc_heif(file: &Path) -> bool {
+    let mut start = Vec::with_capacity(64);
+    std::fs::File::open(file)
+        .and_then(|f| f.take(64).read_to_end(&mut start))
+        .is_ok()
+        && is_hevc_heif(&start)
+}
+
+/// Where `decode_heic` writes its picture in `work`.
+pub(crate) fn decoded_heic(work: &Path) -> PathBuf {
+    work.join("heic.png")
+}
+
+/// Decodes a HEIC's primary picture with FFmpeg into `work/heic.png`, whole
+/// and upright, under `limits.image_tool`. With no `-map`, FFmpeg takes the
+/// tile grid's stream group and joins its tiles; its `autorotate` applies
+/// the rotation (`irot`) and the mirror (`imir`); a gain map or a depth map
+/// is an auxiliary item and is never chosen. A run that fails or writes no
+/// file is `Unsupported(NOT_HEIC)` and leaves no file; a cancel or the time
+/// limit is passed on as it is.
+pub async fn decode_heic(
+    tools: &Tools,
+    file: &Path,
+    work: &Path,
+    cancel: &CancellationToken,
+    limits: &JobLimits,
+) -> Result<PathBuf, JobError> {
+    let out = decoded_heic(work);
+    // `-y` writes over it, but a run that writes nothing must not find one.
+    let _ = std::fs::remove_file(&out);
+    let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-v", "error", "-i"]
+        .map(OsString::from)
+        .to_vec();
+    args.push(input_arg(file));
+    args.extend(
+        [
+            "-frames:v",
+            "1",
+            "-c:v",
+            "png",
+            "-f",
+            "image2",
+            "-update",
+            "1",
+            "-y",
+        ]
+        .map(OsString::from),
+    );
+    // With `-update 1` the name is a name, never a pattern of `%d`.
+    args.push(input_arg(&out));
+    let ran = run(&tools.ffmpeg, &args, cancel, limits.image_tool).await;
+    let written = matches!(&ran, Ok(r) if r.ok)
+        && std::fs::metadata(&out).is_ok_and(|m| m.is_file() && m.len() > 0);
+    if !written {
+        let _ = std::fs::remove_file(&out);
+    }
+    match ran {
+        Err(error) => Err(error),
+        Ok(_) if written => Ok(out),
+        Ok(_) => Err(JobError::Unsupported(NOT_HEIC.to_owned())),
+    }
 }

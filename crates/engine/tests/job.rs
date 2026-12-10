@@ -290,6 +290,27 @@ async fn image_job_from_source_to_done() {
     assert!(w.work_files().is_empty(), "{:?}", w.work_files());
 }
 
+/// A phone's HEIC is an image job like any other, of an ordinary recipe
+/// too: FFmpeg decodes it whole and upright before libvips sizes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ordinary_image_job_of_a_heic_is_done() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let heic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiled.heic");
+    let the_job = w.original(&heic, webp(1_000_000)).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    let outcome = w.run(&the_job).await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    let output = w.requests("POST", &route("output")).await;
+    let output = body_of(&output[0]);
+    assert_eq!(
+        (output["width"].clone(), output["height"].clone()),
+        (json!(240), json!(320))
+    );
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
 /// The position of the first request to `route` among all the server got.
 async fn order_of(w: &World, route: &str) -> usize {
     let seen = w.server.received_requests().await.unwrap();
@@ -620,18 +641,19 @@ async fn job_failures_are_reported() {
     let fail_body = |reason: &str, detail: &str| json!({ "reason": reason, "detail": detail });
 
     let w = world().await;
-    let gif_detail = "not a JPEG, PNG, WebP, TIFF or AVIF image (gifload)";
-    let the_job = w.original(&w.pics.gif(40, 30), webp(100_000)).await;
+    let ppm_detail = "not a JPEG, PNG, WebP, TIFF, GIF or AVIF image (ppmload)";
+    let ppm = w.pics.file("p.ppm", b"P3\n1 1\n255\n0 0 0\n");
+    let the_job = w.original(&ppm, webp(100_000)).await;
     w.answer("fail", 204, json!({})).await;
     assert_eq!(
         w.run(&the_job).await,
-        failed("unsupported_input", gif_detail)
+        failed("unsupported_input", ppm_detail)
     );
     let fails = w.requests("POST", &route("fail")).await;
     assert_eq!(fails.len(), 1);
     assert_eq!(
         body_of(&fails[0]),
-        fail_body("unsupported_input", gif_detail)
+        fail_body("unsupported_input", ppm_detail)
     );
     assert!(w.requests("POST", &route("output")).await.is_empty());
     assert!(w.work_files().is_empty());

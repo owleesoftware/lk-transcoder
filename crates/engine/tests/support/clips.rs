@@ -5,10 +5,10 @@
 //! in the test. The tools are those of `LK_TRANSCODER_TOOLS` when it is set
 //! (the pinned Windows builds the workflows fetch), else those on the path.
 //!
-//! The encoders are `libx264`, `libx265`, FFmpeg's own `aac`, `opus` and
-//! `mjpeg`; the filters `testsrc2`, `color`, `sine`, `setparams`, `setfield`,
+//! The encoders are `libx264`, `libx265`, FFmpeg's own `aac`, `opus`,
+//! `mjpeg` and `gif`; the filters `testsrc2`, `color`, `sine`, `setparams`, `setfield`,
 //! `format`, `lutyuv`, `concat`, `signalstats` and `metadata`; the muxers
-//! `mp4`, `mov`, `matroska` and `image2`. Every one is in the Homebrew build
+//! `mp4`, `mov`, `matroska`, `image2` and `gif`. Every one is in the Homebrew build
 //! and in the pinned Windows "essentials" build. The engine's tone map of an
 //! HDR clip also needs `zscale` (libzimg) and `tonemap`, which the pinned
 //! build has and Homebrew's own `ffmpeg` lacks (`zscale`): `Clips::new`
@@ -776,6 +776,13 @@ impl Clips {
         let mut args = lavfi("testsrc2=size=64x36");
         args.extend(words(&["-frames:v", "1", "-c:v", "mjpeg", "-f", "image2"]));
         self.make("jpg", args)
+    }
+
+    /// A GIF of five frames of `testsrc2`, 40 by 30.
+    pub fn animated_gif(&self) -> PathBuf {
+        let mut args = lavfi("testsrc2=size=40x30:rate=5");
+        args.extend(words(&["-frames:v", "5", "-f", "gif"]));
+        self.make("gif", args)
     }
 
     pub fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
