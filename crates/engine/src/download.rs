@@ -391,7 +391,6 @@ async fn receive(
 }
 
 /// Where a picture job finds its original.
-#[derive(Debug)]
 pub(crate) enum Located {
     /// In the download cache, put there by an earlier job.
     Cached(PathBuf),
@@ -400,6 +399,21 @@ pub(crate) enum Located {
     /// At its signed address, which `signed_address_allowed` took;
     /// `hash_wanted`: the server wants its content hash.
     Address { url: url::Url, hash_wanted: bool },
+}
+
+/// The address is a secret of its own, so it never prints.
+impl std::fmt::Debug for Located {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Located::Cached(path) => f.debug_tuple("Cached").field(path).finish(),
+            Located::Drive(path) => f.debug_tuple("Drive").field(path).finish(),
+            Located::Address { hash_wanted, .. } => f
+                .debug_struct("Address")
+                .field("url", &"<redacted>")
+                .field("hash_wanted", hash_wanted)
+                .finish(),
+        }
+    }
 }
 
 /// Where the job's original is, without fetching a byte of it: the cache
@@ -562,4 +576,21 @@ pub(crate) fn transport(error: reqwest::Error) -> String {
         "the request to the storage failed"
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Located;
+
+    #[test]
+    fn a_located_address_prints_without_its_signature() {
+        let located = Located::Address {
+            url: url::Url::parse("https://bucket.example/o?sig=SECRET_SIG").unwrap(),
+            hash_wanted: true,
+        };
+        let printed = format!("{located:?}");
+        assert!(!printed.contains("SECRET_SIG"), "{printed}");
+        assert!(!printed.contains("bucket.example"), "{printed}");
+        assert!(printed.contains("hash_wanted: true"), "{printed}");
+    }
 }
