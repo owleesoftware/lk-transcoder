@@ -198,6 +198,15 @@ impl Server {
         Self::id_of(&answer, "location")
     }
 
+    /// Sets the library's two default stores: where originals go, and where
+    /// the pictures (`THUMB`, `PREVIEW`, `SCRUB`) go, an R2 store. The server
+    /// refuses every upload, 409 `stores_not_set`, until both are set.
+    pub async fn default_stores(&self, originals: &str, variants: &str) {
+        let body = json!({ "originalsLocationId": originals, "variantsLocationId": variants });
+        self.ok(200, Method::PUT, "/library/default-locations", Some(body))
+            .await;
+    }
+
     /// A root directory; its id.
     pub async fn root(&self, name: &str) -> String {
         let body = json!({ "name": name });

@@ -135,6 +135,21 @@ pub fn stand_in_answering(program: &Path, answers: &[Answer]) {
     build_stand_in(program, &main);
 }
 
+/// A program of the test's own at `program` that answers a call with
+/// `-protocols` by printing `listing`, and hands every other call to `real`:
+/// its arguments, its output and its exit code as they are. An FFmpeg that
+/// reads no `https`, and makes pictures all the same. Built with `rustc`, as
+/// `stand_in_at`.
+pub fn passing_on(program: &Path, real: &Path, listing: &str) {
+    build_stand_in(
+        program,
+        &format!(
+            "fn main() {{\n    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();\n    if args.iter().any(|a| a == \"-protocols\") {{\n        print!(\"{{}}\", {listing:?});\n        return;\n    }}\n    let status = std::process::Command::new({real:?}).args(&args).status().expect(\"the real tool\");\n    std::process::exit(status.code().unwrap_or(1));\n}}\n",
+            real = real.to_string_lossy()
+        ),
+    );
+}
+
 fn build_stand_in(program: &Path, main_rs: &str) {
     let source = tempfile::tempdir().expect("a temporary directory");
     let main = source.path().join("main.rs");
@@ -328,6 +343,26 @@ impl Pictures {
         out
     }
 
+    /// A grey JPEG with a red block of an eighth of each side at its top
+    /// left, so a test can tell which way a picture was turned.
+    pub fn marked(&self, w: u32, h: u32) -> PathBuf {
+        let grey = self.colour(w, h, [128, 128, 128]);
+        // `draw_rect` draws into the `.v` file where it is.
+        vips(&[
+            "draw_rect",
+            s(&grey),
+            "255 0 0",
+            "0",
+            "0",
+            &(w / 8).to_string(),
+            &(h / 8).to_string(),
+            "--fill",
+        ]);
+        let out = self.name("jpg");
+        vips(&["copy", s(&grey), &format!("{}[Q=95]", s(&out))]);
+        out
+    }
+
     /// A PNG with transparency: the left half is clear, the right half opaque.
     pub fn with_alpha(&self, w: u32, h: u32) -> PathBuf {
         let rgb = self.colour(w, h, [20, 90, 160]);
@@ -375,6 +410,24 @@ impl Pictures {
         let v = self.colour(w, h, [10, 200, 30]);
         let out = self.name("gif");
         vips(&["copy", s(&v), s(&out)]);
+        out
+    }
+
+    /// A GIF of five frames of `testsrc2`, 40 by 30, made by `ffmpeg`
+    /// alone (no `Clips`, so no `zscale` is needed).
+    pub fn animated_gif(&self) -> PathBuf {
+        let out = self.name("gif");
+        let ran = Command::new(tools().ffmpeg)
+            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
+            .args(["testsrc2=size=40x30:rate=5", "-frames:v", "5", "-f", "gif"])
+            .arg(&out)
+            .output()
+            .expect("install FFmpeg: brew install ffmpeg");
+        assert!(
+            ran.status.success(),
+            "ffmpeg: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
         out
     }
 

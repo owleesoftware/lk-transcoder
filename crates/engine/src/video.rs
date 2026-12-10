@@ -379,9 +379,9 @@ pub fn read_probe(json: &str) -> Result<VideoFacts, JobError> {
     })
 }
 
-/// A relative path is given a `./`, so that ffprobe never takes it for an
+/// A relative path is given a `./`, so that FFmpeg and ffprobe never take it for an
 /// option or a protocol.
-fn input_arg(path: &Path) -> OsString {
+pub(crate) fn input_arg(path: &Path) -> OsString {
     if path.is_relative() {
         Path::new(".").join(path).into_os_string()
     } else {

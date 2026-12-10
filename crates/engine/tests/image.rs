@@ -403,28 +403,98 @@ async fn odd_images() {
         }
         assert!(files_in(&work).is_empty());
     }
-    match make(&pics.gif(40, 30), &jpeg, &work).await.result {
+    // A GIF is its first frame, not five stacked.
+    let gif = pics.animated_gif();
+    assert_eq!(header(&gif)["n-pages"], "5");
+    let (made, _) = make(&gif, &webp, &work).await.made();
+    check_made(&made, ImageFormat::Webp, &work);
+    assert_eq!((made.width, made.height), (40, 30));
+    let fields = header(&made.path);
+    assert_eq!(
+        (fields["width"].as_str(), fields["height"].as_str()),
+        ("40", "30")
+    );
+    std::fs::remove_file(&made.path).unwrap();
+    let (made, _) = make(&pics.gif(40, 30), &jpeg, &work).await.made();
+    check_made(&made, ImageFormat::Jpeg, &work);
+    std::fs::remove_file(&made.path).unwrap();
+
+    // A HEIC is decoded by FFmpeg first; its PNG goes with the job.
+    let (made, _) = make(&pics.heic(), &jpeg, &work).await.made();
+    check_made(&made, ImageFormat::Jpeg, &work);
+    assert_eq!((made.width, made.height), (64, 48));
+    std::fs::remove_file(&made.path).unwrap();
+    let cut = pics.file("cut.heic", b"\0\0\0\x18ftypheic\0\0\0\0mif1heic");
+    match make(&cut, &jpeg, &work).await.result {
         Err(JobError::Unsupported(detail)) => {
-            assert_eq!(
-                detail,
-                "not a JPEG, PNG, WebP, TIFF or AVIF image (gifload)"
-            );
+            assert_eq!(detail, "not a HEIC image the app can read");
         }
-        other => panic!("a GIF: {other:?}"),
+        other => panic!("a cut HEIC: {other:?}"),
     }
     assert!(files_in(&work).is_empty());
 
-    // HEIF that is not AVIF: `heif-compression` is read.
-    match make(&pics.heic(), &jpeg, &work).await.result {
+    // A loader that is not one of those named.
+    match make(&pics.file("m.mat", b"2 2\n1 2\n3 4\n"), &jpeg, &work)
+        .await
+        .result
+    {
         Err(JobError::Unsupported(detail)) => {
             assert_eq!(
                 detail,
-                "not a JPEG, PNG, WebP, TIFF or AVIF image (heifload)"
+                "not a JPEG, PNG, WebP, TIFF, GIF or AVIF image (matrixload)"
             );
         }
-        other => panic!("a HEIC: {other:?}"),
+        other => panic!("a matrix: {other:?}"),
     }
     assert!(files_in(&work).is_empty());
+}
+
+/// With a pixel limit set, a HEIC's sides come from ffprobe before FFmpeg
+/// decodes it: with no `ffmpeg` to run, a grid over the limit is still
+/// refused as too large, so the decode never began. Without a limit, no
+/// probe runs: with no `ffprobe`, the HEIC is made all the same.
+#[tokio::test]
+async fn a_heic_over_the_pixel_limit_is_refused_before_it_is_decoded() {
+    let _encodes = support::heavy().await;
+    let pics = Pictures::new();
+    let work = pics.subdir("work");
+    let heic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiled.heic");
+    let jpeg = settings(1000, 1000, 5_000_000, ImageFormat::Jpeg);
+    let limited = |most: u64| JobLimits {
+        max_pixels: Some(most),
+        ..JobLimits::NONE
+    };
+    let missing = pics.dir().join("missing");
+
+    let no_ffmpeg = engine::tools::Tools {
+        ffmpeg: missing.join("ffmpeg"),
+        ..support::tools()
+    };
+    let outcome = make_with(&no_ffmpeg, &heic, &jpeg, &work, &limited(320 * 240 - 1)).await;
+    match outcome.result {
+        Err(JobError::Unsupported(detail)) => {
+            assert_eq!(detail, "the picture is too large (320 by 240)");
+        }
+        other => panic!("over the limit: {other:?}"),
+    }
+    assert!(files_in(&work).is_empty());
+
+    // At the limit it is made.
+    let (made, _) = make_with(&support::tools(), &heic, &jpeg, &work, &limited(320 * 240))
+        .await
+        .made();
+    assert_eq!((made.width, made.height), (240, 320));
+    std::fs::remove_file(&made.path).unwrap();
+
+    let no_ffprobe = engine::tools::Tools {
+        ffprobe: missing.join("ffprobe"),
+        ..support::tools()
+    };
+    let (made, _) = make_with(&no_ffprobe, &heic, &jpeg, &work, &JobLimits::NONE)
+        .await
+        .made();
+    check_made(&made, ImageFormat::Jpeg, &work);
+    assert_eq!((made.width, made.height), (240, 320));
 }
 
 #[tokio::test]

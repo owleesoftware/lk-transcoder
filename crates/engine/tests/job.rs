@@ -1,5 +1,9 @@
 #[path = "support/clips.rs"]
 mod clips;
+#[path = "support/ranges.rs"]
+mod ranges;
+#[path = "support/raws.rs"]
+mod raws;
 mod support;
 
 use std::path::{Path, PathBuf};
@@ -287,6 +291,27 @@ async fn image_job_from_source_to_done() {
     );
     assert!(seen.iter().all(|p| *p <= 100));
     assert_eq!(progress.percent(), 100);
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+/// A phone's HEIC is an image job like any other, of an ordinary recipe
+/// too: FFmpeg decodes it whole and upright before libvips sizes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ordinary_image_job_of_a_heic_is_done() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let heic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiled.heic");
+    let the_job = w.original(&heic, webp(1_000_000)).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({ "variant": {} })).await;
+    let outcome = w.run(&the_job).await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    let output = w.requests("POST", &route("output")).await;
+    let output = body_of(&output[0]);
+    assert_eq!(
+        (output["width"].clone(), output["height"].clone()),
+        (json!(240), json!(320))
+    );
     assert!(w.work_files().is_empty(), "{:?}", w.work_files());
 }
 
@@ -620,18 +645,19 @@ async fn job_failures_are_reported() {
     let fail_body = |reason: &str, detail: &str| json!({ "reason": reason, "detail": detail });
 
     let w = world().await;
-    let gif_detail = "not a JPEG, PNG, WebP, TIFF or AVIF image (gifload)";
-    let the_job = w.original(&w.pics.gif(40, 30), webp(100_000)).await;
+    let mat_detail = "not a JPEG, PNG, WebP, TIFF, GIF or AVIF image (matrixload)";
+    let mat = w.pics.file("m.mat", b"2 2\n1 2\n3 4\n");
+    let the_job = w.original(&mat, webp(100_000)).await;
     w.answer("fail", 204, json!({})).await;
     assert_eq!(
         w.run(&the_job).await,
-        failed("unsupported_input", gif_detail)
+        failed("unsupported_input", mat_detail)
     );
     let fails = w.requests("POST", &route("fail")).await;
     assert_eq!(fails.len(), 1);
     assert_eq!(
         body_of(&fails[0]),
-        fail_body("unsupported_input", gif_detail)
+        fail_body("unsupported_input", mat_detail)
     );
     assert!(w.requests("POST", &route("output")).await.is_empty());
     assert!(w.work_files().is_empty());
@@ -1093,5 +1119,557 @@ async fn a_failure_names_neither_the_data_nor_the_scratch_folder() {
     assert_eq!(
         body_of(&fails[0]),
         json!({ "reason": "encoder_error", "detail": expected })
+    );
+}
+
+// Picture jobs: `THUMB`, `PREVIEW` and `SCRUB`, the contract's settings.
+
+fn thumb() -> Value {
+    json!({"maxWidth":512,"maxHeight":512,"maxBytes":80000,"format":"WEBP","metadata":"STRIP","sources":["IMAGE","RAW","VIDEO"],"frame":"MIDDLE"})
+}
+
+fn preview() -> Value {
+    json!({"maxWidth":2048,"maxHeight":2048,"maxBytes":600000,"format":"WEBP","metadata":"STRIP","sources":["IMAGE","RAW","VIDEO"],"frame":"MIDDLE"})
+}
+
+fn scrub() -> Value {
+    json!({"maxWidth":512,"maxHeight":512,"maxBytes":800000,"format":"WEBP","metadata":"STRIP","sources":["VIDEO"],"frames":20})
+}
+
+fn picture_job(name: &str, content_type: &str, size: u64, settings: Value) -> Job {
+    let mut the_job = job(Kind::Image, size, settings);
+    the_job.recipe_name = "THUMB".into();
+    the_job.asset.name = name.into();
+    the_job.asset.content_type = content_type.into();
+    the_job
+}
+
+/// The sum of the lengths the `Range` headers of `gets` ask for.
+fn asked_bytes(gets: &[Request]) -> u64 {
+    ranges::asked(gets)
+        .iter()
+        .filter_map(|range| {
+            let (first, last) = range.strip_prefix("bytes=")?.split_once('-')?;
+            Some(last.parse::<u64>().ok()? - first.parse::<u64>().ok()? + 1)
+        })
+        .sum()
+}
+
+impl World {
+    /// `source` answers the signed address, with `extra`, and the bucket
+    /// answers it with `Ranges` of `bytes`.
+    async fn ranged(&self, bytes: Vec<u8>, extra: Value) {
+        self.ranged_with(ranges::Ranges::new(bytes), extra).await;
+    }
+
+    async fn ranged_with(&self, bucket: ranges::Ranges, extra: Value) {
+        let mut answer = json!({
+            "url": format!("{}/bucket/original?sig=SECRET_SIG", self.server.uri()),
+            "objectId": Uuid::from_u128(300),
+            "size": bucket.bytes.len(),
+        });
+        answer
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        self.answer("source", 200, answer).await;
+        Mock::given(method("GET"))
+            .and(path("/bucket/original"))
+            .respond_with(bucket)
+            .mount(&self.server)
+            .await;
+    }
+
+    /// `source` answers the original on a drive, at `file`.
+    async fn on_a_drive(&self, file: &Path, extra: Value) {
+        let mut answer = json!({
+            "drive": { "path": file.to_string_lossy() },
+            "objectId": Uuid::from_u128(300),
+            "size": std::fs::metadata(file).unwrap().len(),
+        });
+        answer
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        self.answer("source", 200, answer).await;
+    }
+
+    /// What the download cache holds.
+    fn cache_files(&self) -> Vec<PathBuf> {
+        match std::fs::read_dir(self.ctx.cache.dir()) {
+            Ok(entries) => entries.map(|e| e.unwrap().path()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+fn unsupported(detail: &str) -> Outcome {
+    Outcome::Failed {
+        reason: "unsupported_input".into(),
+        detail: detail.into(),
+        reported: true,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raf_whose_own_picture_is_1600_px_makes_a_preview_of_1600_px() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let jpeg = std::fs::read(w.pics.ramp(1600, 1067)).unwrap();
+    let raf = raws::raf(&jpeg, 2_000_000);
+    w.ranged(raf.clone(), json!({ "hashWanted": true })).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let outcome = w
+        .run(&picture_job(
+            "DSCF0001.RAF",
+            "image/x-raf",
+            raf.len() as u64,
+            preview(),
+        ))
+        .await;
+    assert!(
+        matches!(outcome, Outcome::Done { encoder: None, .. }),
+        "{outcome:?}"
+    );
+    let output = body_of(&w.requests("POST", &route("output")).await[0]);
+    assert_eq!(
+        (output["width"].as_u64(), output["height"].as_u64()),
+        (Some(1600), Some(1067))
+    );
+    assert!(output["size"].as_u64().unwrap() <= 600_000);
+    let gets = w.requests("GET", "/bucket/original").await;
+    assert!(
+        ranges::asked(&gets).iter().all(|r| r.starts_with("bytes=")),
+        "{:?}",
+        ranges::asked(&gets)
+    );
+    // Not the 2 MB of raw data.
+    assert!(asked_bytes(&gets) < jpeg.len() as u64 + 3 * 65_536);
+    assert!(w.requests("POST", &route("source-hash")).await.is_empty());
+    assert!(w.cache_files().is_empty(), "{:?}", w.cache_files());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raw_with_no_jpeg_fails_unsupported_input() {
+    let w = world().await;
+    let nef = raws::no_jpeg();
+    w.ranged(nef.clone(), json!({})).await;
+    w.answer("fail", 204, json!({})).await;
+    let outcome = w
+        .run(&picture_job(
+            "a.nef",
+            "image/x-nikon-nef",
+            nef.len() as u64,
+            thumb(),
+        ))
+        .await;
+    assert_eq!(outcome, unsupported(engine::raw::NO_PREVIEW));
+    assert!(w.requests("POST", &route("output")).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_portrait_nef_comes_out_upright() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let nef = raws::tiff_raw(
+        raws::Family::Nef,
+        &std::fs::read(w.pics.marked(1200, 800)).unwrap(),
+        6,
+    );
+    // On a drive, read in place.
+    let file = w.pics.file("DSC_0001.NEF", &nef);
+    w.on_a_drive(&file, json!({ "hashWanted": true })).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let outcome = w
+        .run(&picture_job(
+            "DSC_0001.NEF",
+            "image/x-nikon-nef",
+            nef.len() as u64,
+            thumb(),
+        ))
+        .await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    let output = body_of(&w.requests("POST", &route("output")).await[0]);
+    assert_eq!(
+        (output["width"].as_u64(), output["height"].as_u64()),
+        (Some(341), Some(512))
+    );
+    let sent = w.pics.file(
+        "sent.webp",
+        &w.requests("PUT", "/bucket/result").await[0].body,
+    );
+    let corner = support::pixel(&sent, 330, 5);
+    assert!(
+        corner[0] > 180.0 && corner[1] < 80.0,
+        "the red block is top right: {corner:?}"
+    );
+    let other = support::pixel(&sent, 5, 5);
+    assert!(other[0] < 180.0, "{other:?}");
+    // A RAW is never read whole for its hash.
+    assert!(w.requests("POST", &route("source-hash")).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_during_a_ranged_read_stops_the_job() {
+    let _alone = support::alone().await;
+    let w = world().await;
+    let jpeg = raws::jpeg_stub(1600, 1067);
+    let raf = raws::raf(&jpeg, 200_000);
+    let mut bucket = ranges::Ranges::new(raf.clone());
+    bucket.delay = Some(Duration::from_secs(30));
+    w.ranged_with(bucket, json!({})).await;
+    w.answer("fail", 204, json!({})).await;
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    let cancelled_at = Arc::new(Mutex::new(None));
+    let at = cancelled_at.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        *at.lock().unwrap() = Some(Instant::now());
+        trigger.cancel();
+    });
+    let the_job = picture_job("DSCF0001.RAF", "image/x-raf", raf.len() as u64, thumb());
+    let (progress, long) = (Progress::default(), long_waits());
+    let call = run_job_with(&w.ctx, &the_job, &progress, &cancel, &long);
+    let outcome = tokio::time::timeout(Duration::from_secs(5), call)
+        .await
+        .expect("the cancel ends the job");
+    let ended = Instant::now();
+    assert_eq!(outcome, Outcome::Cancelled);
+    let cancelled_at = cancelled_at.lock().unwrap().expect("cancelled");
+    assert!(
+        ended - cancelled_at < Duration::from_secs(1),
+        "{:?}",
+        ended - cancelled_at
+    );
+    assert!(!w.requests("GET", "/bucket/original").await.is_empty());
+    assert!(w.requests("POST", &route("fail")).await.is_empty());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_on_r2_is_read_by_ffmpeg_and_makes_its_strip() {
+    let _encodes = support::heavy().await;
+    let clips = clips::Clips::plain();
+    let w = world().await;
+    let clip = std::fs::read(clips.ramp_clip(10)).unwrap();
+    w.ranged(clip.clone(), json!({ "hashWanted": true })).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let outcome = w
+        .run(&picture_job(
+            "clip.mp4",
+            "video/mp4",
+            clip.len() as u64,
+            scrub(),
+        ))
+        .await;
+    assert!(
+        matches!(outcome, Outcome::Done { encoder: None, .. }),
+        "{outcome:?}"
+    );
+    let output = body_of(&w.requests("POST", &route("output")).await[0]);
+    assert_eq!(
+        (output["width"].as_u64(), output["height"].as_u64()),
+        (Some(10240), Some(288))
+    );
+    assert!(output["size"].as_u64().unwrap() <= 800_000);
+    let gets = w.requests("GET", "/bucket/original").await;
+    assert!(
+        ranges::asked(&gets).iter().all(|r| r.starts_with("bytes=")),
+        "{:?}",
+        ranges::asked(&gets)
+    );
+    assert!(w.requests("POST", &route("source-hash")).await.is_empty());
+    assert!(w.cache_files().is_empty(), "{:?}", w.cache_files());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+/// An FFmpeg that cannot read `https` (as `toolbox::reads_https` finds):
+/// the video is downloaded whole into the work directory, never the cache,
+/// and its hash, made as it came, is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_on_r2_is_downloaded_whole_for_an_ffmpeg_without_https() {
+    let _encodes = support::heavy().await;
+    let clips = clips::Clips::plain();
+    let mut w = world().await;
+    let stand_in = w.pics.dir().join(format!(
+        "ffmpeg-without-https{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    support::passing_on(
+        &stand_in,
+        &support::tools().ffmpeg,
+        "Supported file protocols:\nInput:\n  file\n  pipe\nOutput:\n  file\n  pipe\n",
+    );
+    w.ctx.tools.ffmpeg = stand_in;
+    let clip = std::fs::read(clips.ramp_clip(2)).unwrap();
+    w.ranged(clip.clone(), json!({ "hashWanted": true })).await;
+    w.single_plan().await;
+    w.answer("source-hash", 204, json!({})).await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let outcome = w
+        .run(&picture_job(
+            "clip.mp4",
+            "video/mp4",
+            clip.len() as u64,
+            thumb(),
+        ))
+        .await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    let output = body_of(&w.requests("POST", &route("output")).await[0]);
+    assert_eq!(
+        (output["width"].as_u64(), output["height"].as_u64()),
+        (Some(512), Some(288))
+    );
+    let gets = w.requests("GET", "/bucket/original").await;
+    assert_eq!(ranges::asked(&gets), [""], "one GET of the whole file");
+    let sent = w.requests("POST", &route("source-hash")).await;
+    assert_eq!(
+        body_of(&sent[0]),
+        json!({ "hash": engine::hash::content_hash(&clip) })
+    );
+    assert!(w.cache_files().is_empty(), "{:?}", w.cache_files());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zero_length_video_on_a_drive_fails_without_hanging() {
+    let w = world().await;
+    let file = w.pics.file("clip.mp4", b"");
+    w.on_a_drive(&file, json!({})).await;
+    w.answer("fail", 204, json!({})).await;
+    let outcome = w
+        .run(&picture_job("clip.mp4", "video/mp4", 0, thumb()))
+        .await;
+    assert_eq!(outcome, unsupported(engine::frames::NOT_VIDEO));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drive_that_drops_for_a_moment_does_not_fail_a_picture_job() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let photo = w.pics.photo(400, 300);
+    let bytes = std::fs::read(&photo).unwrap();
+    // The original is where `source` says only after the first try.
+    let later = photo.with_file_name("back.jpg");
+    w.answer(
+        "source",
+        200,
+        json!({
+            "drive": { "path": later.to_string_lossy() },
+            "objectId": Uuid::from_u128(300),
+            "size": bytes.len(),
+        }),
+    )
+    .await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let back = tokio::spawn({
+        let bytes = bytes.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            std::fs::write(later, bytes).unwrap();
+        }
+    });
+    let outcome = w
+        .run(&picture_job(
+            "a.jpg",
+            "image/jpeg",
+            bytes.len() as u64,
+            thumb(),
+        ))
+        .await;
+    back.await.unwrap();
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_image_is_downloaded_hashed_and_never_cached() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let photo = w.pics.photo(4000, 3000);
+    let bytes = std::fs::read(&photo).unwrap();
+    w.ranged(bytes.clone(), json!({ "hashWanted": true })).await;
+    w.single_plan().await;
+    w.answer("source-hash", 204, json!({})).await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let outcome = w
+        .run(&picture_job(
+            "a.jpg",
+            "image/jpeg",
+            bytes.len() as u64,
+            thumb(),
+        ))
+        .await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    let output = body_of(&w.requests("POST", &route("output")).await[0]);
+    assert_eq!(
+        (output["width"].as_u64(), output["height"].as_u64()),
+        (Some(512), Some(384))
+    );
+    let put = &w.requests("PUT", "/bucket/result").await[0].body;
+    assert!(put.len() <= 80_000, "{} bytes", put.len());
+    assert_eq!((&put[..4], &put[8..12]), (&b"RIFF"[..], &b"WEBP"[..]));
+    let gets = w.requests("GET", "/bucket/original").await;
+    assert_eq!(ranges::asked(&gets), [""], "one GET of the whole file");
+    let sent = w.requests("POST", &route("source-hash")).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        body_of(&sent[0]),
+        json!({ "hash": engine::hash::content_hash(&bytes) })
+    );
+    assert!(w.cache_files().is_empty(), "{:?}", w.cache_files());
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+
+    // The same on a drive: read in place, never read whole for its hash.
+    let w = world().await;
+    let photo = w.pics.photo(4000, 3000);
+    let size = std::fs::metadata(&photo).unwrap().len();
+    w.on_a_drive(&photo, json!({ "hashWanted": true })).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let outcome = w
+        .run(&picture_job("a.jpg", "image/jpeg", size, thumb()))
+        .await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    let output = body_of(&w.requests("POST", &route("output")).await[0]);
+    assert_eq!(
+        (output["width"].as_u64(), output["height"].as_u64()),
+        (Some(512), Some(384))
+    );
+    assert!(w.requests("POST", &route("source-hash")).await.is_empty());
+    assert!(w.cache_files().is_empty(), "{:?}", w.cache_files());
+}
+
+/// Each try of a whole download asks `source` again: an address that has
+/// expired by the second try is not used again.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_try_of_a_whole_picture_download_asks_the_source_again() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let photo = w.pics.photo(800, 600);
+    let bytes = std::fs::read(&photo).unwrap();
+    // The first answer of `source` names an address the bucket refuses.
+    Mock::given(method("POST"))
+        .and(path(route("source")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "url": format!("{}/bucket/expired?sig=OLD", w.server.uri()),
+            "objectId": Uuid::from_u128(300),
+            "size": bytes.len(),
+        })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&w.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/bucket/expired"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&w.server)
+        .await;
+    w.ranged(bytes.clone(), json!({})).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let outcome = w
+        .run(&picture_job(
+            "a.jpg",
+            "image/jpeg",
+            bytes.len() as u64,
+            thumb(),
+        ))
+        .await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    assert_eq!(w.requests("GET", "/bucket/expired").await.len(), 1);
+    assert_eq!(w.requests("GET", "/bucket/original").await.len(), 1);
+    assert_eq!(w.requests("POST", &route("source")).await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_heic_picture_is_made_through_ffmpeg() {
+    let _encodes = support::heavy().await;
+    let w = world().await;
+    let heic =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiled.heic"))
+            .unwrap();
+    w.ranged(heic.clone(), json!({})).await;
+    w.single_plan().await;
+    w.answer("done", 200, json!({"variant": {}})).await;
+    let outcome = w
+        .run(&picture_job(
+            "IMG_0001.HEIC",
+            "image/heic",
+            heic.len() as u64,
+            preview(),
+        ))
+        .await;
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    let output = body_of(&w.requests("POST", &route("output")).await[0]);
+    assert_eq!(
+        (output["width"].as_u64(), output["height"].as_u64()),
+        (Some(240), Some(320))
+    );
+    assert!(w.work_files().is_empty(), "{:?}", w.work_files());
+}
+
+#[tokio::test]
+async fn a_picture_job_that_does_not_apply_or_cannot_be_read_fails() {
+    let not_applicable = engine::picture::NOT_APPLICABLE;
+    for (name, content_type, settings) in [
+        ("a.jpg", "image/jpeg", scrub()),
+        ("a.pdf", "application/pdf", thumb()),
+    ] {
+        let w = world().await;
+        w.answer("fail", 204, json!({})).await;
+        let outcome = w.run(&picture_job(name, content_type, 10, settings)).await;
+        assert_eq!(outcome, unsupported(not_applicable), "{name}");
+        assert!(w.requests("POST", &route("source")).await.is_empty());
+    }
+
+    let w = world().await;
+    w.answer("fail", 204, json!({})).await;
+    let mut settings = thumb();
+    settings["frames"] = json!(0);
+    let outcome = w
+        .run(&picture_job("a.jpg", "image/jpeg", 10, settings))
+        .await;
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            reason: "encoder_error".into(),
+            detail: "settings the app cannot read".into(),
+            reported: true,
+        }
+    );
+    assert!(w.requests("POST", &route("source")).await.is_empty());
+}
+
+/// A signed address in the clear, of a server elsewhere, is never read.
+#[tokio::test]
+async fn a_picture_job_never_reads_an_address_in_the_clear() {
+    let w = world().await;
+    w.answer(
+        "source",
+        200,
+        json!({
+            "url": "http://bucket.example/original?sig=SECRET_SIG",
+            "objectId": Uuid::from_u128(300),
+            "size": 10,
+        }),
+    )
+    .await;
+    w.answer("fail", 204, json!({})).await;
+    let outcome = w
+        .run(&picture_job("a.nef", "image/x-nikon-nef", 10, thumb()))
+        .await;
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            reason: "download_failed".into(),
+            detail: "the storage's address is not secure".into(),
+            reported: true,
+        }
     );
 }

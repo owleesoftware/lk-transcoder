@@ -4,6 +4,8 @@
 
 #[path = "support/clips.rs"]
 mod clips;
+#[path = "support/raws.rs"]
+mod raws;
 #[path = "support/server.rs"]
 mod server;
 mod support;
@@ -44,6 +46,33 @@ fn header(tools: &Tools, file: &Path, field: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+/// The system's picture recipes, attached to every root, whose variants go
+/// to the variants store.
+const THUMB: &str = "SYSTEM000006";
+const PREVIEW: &str = "SYSTEM000007";
+const SCRUB: &str = "SYSTEM000008";
+
+/// The variant of `recipe` made of `asset`, waited for up to 60 seconds.
+async fn picture_of(server: &Server, asset: &str, recipe: &str) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let found = server
+            .variants(asset)
+            .await
+            .into_iter()
+            .find(|v| v["recipeId"] == recipe);
+        if let Some(found) = found {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "no {recipe} within 60 seconds");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+fn sides(variant: &serde_json::Value) -> (Option<u64>, Option<u64>) {
+    (variant["width"].as_u64(), variant["height"].as_u64())
+}
+
 /// The variants made of an asset: its list holds the original too.
 async fn made_of(server: &Server, asset: &str) -> Vec<serde_json::Value> {
     let variants = server.variants(asset).await;
@@ -57,12 +86,14 @@ async fn made_of(server: &Server, asset: &str) -> Vec<serde_json::Value> {
 #[ignore = "needs the real server: run scripts/e2e.sh"]
 async fn pairs_and_makes_an_image_and_a_video_variant() {
     let pictures = support::Pictures::new();
-    let clips = clips::Clips::new();
     let tools = Tools::from_env();
     let server = Server::sign_in(Setup::from_env(), EMAIL).await;
     println!("signed in");
 
     let location = server.location("Transcoder e2e", PREFIX).await;
+    // Uploads are refused until both default stores are set; the pictures
+    // go to the same R2 store.
+    server.default_stores(&location, &location).await;
     let root = server.root("Transcoder e2e").await;
     let photo = pictures.photo(1600, 1200);
     let asset = server
@@ -100,7 +131,9 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     )
     .expect("the engine to start");
 
-    assert_eq!(server.press(&root, &transcoder).await, 1);
+    // WEB, and the pictures every image has: THUMB and PREVIEW (SCRUB is a
+    // video's).
+    assert_eq!(server.press(&root, &transcoder).await, 3);
     println!("pressed");
 
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -136,6 +169,25 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     assert_eq!(header(&tools, &file, "width"), "800");
     assert_eq!(header(&tools, &file, "height"), "600");
 
+    // Picture jobs are handed out first: they were made before WEB.
+    let thumb = picture_of(&server, &asset, THUMB).await;
+    assert_eq!(sides(&thumb), (Some(512), Some(384)));
+    assert!(thumb["size"].as_u64().expect("a size") <= 80_000);
+    // A noisy photo does not fit 600,000 bytes at 1600 by 1200: it is made
+    // smaller, its sides kept in proportion (1252 by 939 when first run),
+    // but not to a stamp: at least 800 wide.
+    let preview = picture_of(&server, &asset, PREVIEW).await;
+    let (width, height) = (
+        preview["width"].as_u64().expect("a width"),
+        preview["height"].as_u64().expect("a height"),
+    );
+    assert!(
+        (800..=1600).contains(&width) && (height * 4).abs_diff(width * 3) <= 4,
+        "{preview}"
+    );
+    assert!(preview["size"].as_u64().expect("a size") <= 600_000);
+    println!("pictures made");
+
     let mut seen = None;
     for _ in 0..40 {
         let list = server.transcoders().await;
@@ -162,6 +214,81 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         other => panic!("pairing again: {other:?}"),
     }
 
+    // The pictures of a RAW (its own JPEG, read by ranges), a HEIC (through
+    // FFmpeg) and a video in SDR (frames read by ranges), in a root of their
+    // own. Plain clips: nothing here tone-maps, so this part runs with an
+    // FFmpeg that has no `zscale`.
+    let plain = clips::Clips::plain();
+    let pictures_root = server.root("Transcoder e2e pictures").await;
+    let jpeg = std::fs::read(pictures.ramp(1600, 1067)).expect("a JPEG");
+    let raf = pictures.file("DSCF0001.RAF", &raws::raf(&jpeg, 2_000_000));
+    let raw = server
+        .upload(
+            &pictures_root,
+            &location,
+            "DSCF0001.RAF",
+            "image/x-raf",
+            &raf,
+        )
+        .await;
+    let heic_file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tiled.heic");
+    let heic = server
+        .upload(
+            &pictures_root,
+            &location,
+            "IMG_0001.HEIC",
+            "image/heic",
+            &heic_file,
+        )
+        .await;
+    let sdr = server
+        .upload(
+            &pictures_root,
+            &location,
+            "sdr.mp4",
+            "video/mp4",
+            &plain.base(),
+        )
+        .await;
+    // THUMB and PREVIEW of each, and the video's SCRUB.
+    assert_eq!(server.press(&pictures_root, &transcoder).await, 7);
+    let (raw_thumb, raw_preview) = (
+        picture_of(&server, &raw, THUMB).await,
+        picture_of(&server, &raw, PREVIEW).await,
+    );
+    assert_eq!(raw_thumb["width"].as_u64(), Some(512), "{raw_thumb}");
+    assert!(
+        (341..=342).contains(&raw_thumb["height"].as_u64().expect("a height")),
+        "{raw_thumb}"
+    );
+    assert_eq!(sides(&raw_preview), (Some(1600), Some(1067)));
+    println!("RAW pictures made");
+    // Turned and mirrored, joined from its tiles; never enlarged.
+    assert_eq!(
+        sides(&picture_of(&server, &heic, THUMB).await),
+        (Some(240), Some(320))
+    );
+    assert_eq!(
+        sides(&picture_of(&server, &heic, PREVIEW).await),
+        (Some(240), Some(320))
+    );
+    println!("HEIC pictures made");
+    assert_eq!(
+        sides(&picture_of(&server, &sdr, THUMB).await),
+        (Some(512), Some(288))
+    );
+    assert_eq!(
+        sides(&picture_of(&server, &sdr, PREVIEW).await),
+        (Some(640), Some(360))
+    );
+    let strip = picture_of(&server, &sdr, SCRUB).await;
+    assert_eq!(sides(&strip), (Some(10240), Some(288)));
+    assert!(strip["size"].as_u64().expect("a size") <= 800_000);
+    assert!(server.jobs(&transcoder, "FAILED").await.is_empty());
+    println!("SDR video pictures made");
+
+    // The rest tone-maps an HDR clip: FFmpeg with `zscale`.
+    let clips = clips::Clips::new();
     let clip = server
         .upload(&root, &location, "clip.mp4", "video/mp4", &clips.base())
         .await;
@@ -187,7 +314,8 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         }))
         .await;
     server.attach(&root, &hd, &location).await;
-    assert_eq!(server.press(&root, &transcoder).await, 3);
+    // Of each video: HD, THUMB, PREVIEW and SCRUB.
+    assert_eq!(server.press(&root, &transcoder).await, 12);
     println!("pressed for the videos");
     let deadline = Instant::now() + Duration::from_secs(120);
     let (video, tone_mapped, refused) = loop {
@@ -249,7 +377,19 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     assert_eq!(streams[0]["pix_fmt"], "yuv420p");
     assert_eq!(streams[0]["color_transfer"], "bt709");
     println!("HDR video tone-mapped");
+    for video in [&clip, &hdr, &mkv] {
+        assert_eq!(
+            sides(&picture_of(&server, video, THUMB).await),
+            (Some(512), Some(288))
+        );
+        // 20 frames of 512 by 288 side by side.
+        let strip = picture_of(&server, video, SCRUB).await;
+        assert_eq!(sides(&strip), (Some(10240), Some(288)));
+        assert!(strip["size"].as_u64().expect("a size") <= 800_000);
+    }
+    println!("video pictures made");
     let failed = server.jobs(&transcoder, "FAILED").await;
+    // Only HD refuses a Matroska file: its pictures take any video.
     assert_eq!(failed.len(), 1, "one failed job: {failed:?}");
     assert_eq!(refused["reason"], "unsupported_input");
     assert_eq!(refused["detail"], "not an MP4 or MOV file (matroska,webm)");
@@ -262,7 +402,8 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     let notes = server
         .upload(&root, &location, "notes.jpg", "image/jpeg", &words)
         .await;
-    assert_eq!(server.press(&root, &transcoder).await, 1);
+    // WEB, THUMB and PREVIEW: each fails alike.
+    assert_eq!(server.press(&root, &transcoder).await, 3);
     let deadline = Instant::now() + Duration::from_secs(30);
     let failed = loop {
         let found = server
@@ -298,14 +439,19 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
         }))
         .await;
     server.attach(&slow_root, &slow, &location).await;
-    assert_eq!(server.press(&slow_root, &transcoder).await, 1);
+    // SLOW, THUMB and PREVIEW; the pictures are made first.
+    assert_eq!(server.press(&slow_root, &transcoder).await, 3);
     let mut status = engine.status();
     let in_hand = tokio::time::timeout(
-        Duration::from_secs(60),
-        status.wait_for(|s| s.job.as_ref().is_some_and(|j| j.stage == Stage::Encoding)),
+        Duration::from_secs(120),
+        status.wait_for(|s| {
+            s.job
+                .as_ref()
+                .is_some_and(|j| j.recipe == "SLOW" && j.stage == Stage::Encoding)
+        }),
     )
     .await
-    .expect("the slow job encoding within 60 seconds")
+    .expect("the slow job encoding within 120 seconds")
     .expect("the engine's status")
     .job
     .clone()
@@ -323,9 +469,14 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     println!("cancelled");
     assert_eq!(ended.recent[0].file, "big.jpg");
     assert_eq!(ended.recent[0].result, "cancelled");
-    // Two check-ins later, still nothing was made of it.
+    // Two check-ins later, still nothing was made of it but its pictures.
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(made_of(&server, &big_asset).await.is_empty());
+    assert!(
+        !made_of(&server, &big_asset)
+            .await
+            .iter()
+            .any(|v| v["recipeId"] == slow.as_str())
+    );
     assert!(
         !server
             .jobs(&transcoder, "RUNNING")

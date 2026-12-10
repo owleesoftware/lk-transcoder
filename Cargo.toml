@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/engine", "src-tauri"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 authors = ["Owlee Software Ltd"]
 edition = "2024"
 # With the additional permission of LICENSE-EXCEPTION.md (linking Microsoft's

@@ -94,7 +94,20 @@ pub async fn run(
     cancel: &CancellationToken,
     limit: Option<Duration>,
 ) -> Result<Ran, JobError> {
-    run_with(program, args, cancel, limit, Stdout::Keep).await
+    run_with(program, args, None, cancel, limit, Stdout::Keep).await
+}
+
+/// `run`, with the child's working directory set to `dir`: libvips splits a
+/// list of images at spaces, so the list names them from there, never by a
+/// path that may hold a space.
+pub async fn run_in(
+    program: &Path,
+    args: &[OsString],
+    dir: &Path,
+    cancel: &CancellationToken,
+    limit: Option<Duration>,
+) -> Result<Ran, JobError> {
+    run_with(program, args, Some(dir), cancel, limit, Stdout::Keep).await
 }
 
 /// `run`, with each line of the standard output handed to `line` as the
@@ -113,7 +126,15 @@ pub async fn run_lines(
     quiet: Option<Duration>,
     line: &(dyn Fn(&str) -> bool + Sync),
 ) -> Result<Ran, JobError> {
-    run_with(program, args, cancel, limit, Stdout::Lines(line, quiet)).await
+    run_with(
+        program,
+        args,
+        None,
+        cancel,
+        limit,
+        Stdout::Lines(line, quiet),
+    )
+    .await
 }
 
 /// The longest line of the standard output `run_lines` hands on, in bytes.
@@ -135,6 +156,7 @@ const QUIET: &str = "the tool stopped answering";
 async fn run_with(
     program: &Path,
     args: &[OsString],
+    dir: Option<&Path>,
     cancel: &CancellationToken,
     limit: Option<Duration>,
     out: Stdout<'_>,
@@ -146,6 +168,9 @@ async fn run_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;

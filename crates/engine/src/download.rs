@@ -1,10 +1,12 @@
-//! The download of an original from its signed address into the cache.
+//! The download of an original from its signed address into the cache, or,
+//! for a picture job, into its work directory; and where a picture job finds
+//! its original (`locate_original`) before it reads a byte of it.
 //!
 //! The address is a secret and belongs to a bucket, not to the server: the
 //! `GET` goes through a plain client that never holds the API key, and no
 //! error, detail or log line ever holds the address or its host.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use reqwest::redirect::Policy;
@@ -63,8 +65,9 @@ pub(crate) enum Hash {
     NotWanted,
     /// Made from the bytes as they were downloaded.
     Made(String),
-    /// Wanted of an original on a drive, which the job reads for it.
-    ToRead,
+    /// Wanted of an original on a drive, at this path, which the job reads
+    /// for it.
+    ToRead(PathBuf),
 }
 
 pub async fn fetch_original(
@@ -250,9 +253,9 @@ async fn try_once(
     // An original on a drive is read where it is: nothing is copied,
     // so nothing goes into the cache, and no space is needed for it.
     if let Some(drive) = &source.drive {
-        let path = in_place(&drive.path, size, progress)?;
+        let path = in_place(&drive.path, size, progress).await?;
         let hash = if source.hash_wanted {
-            Hash::ToRead
+            Hash::ToRead(path.clone())
         } else {
             Hash::NotWanted
         };
@@ -281,7 +284,46 @@ async fn try_once(
         return Err(failed("the storage's address is not secure"));
     };
 
-    let idle = pacing.idle_limit;
+    let part = cache.part_path(object);
+    let hash = receive(
+        http,
+        address,
+        &part,
+        size,
+        source.hash_wanted,
+        progress,
+        cancel,
+        pacing.idle_limit,
+    )
+    .await?;
+    let path = cache
+        .keep(object, size, SystemTime::now())
+        .map_err(|_| failed("the file cannot be kept"))?;
+    progress(1.0);
+    let hash = match hash {
+        Some(hash) => Hash::Made(hash),
+        None => Hash::NotWanted,
+    };
+    Ok(Fetched { path, hash })
+}
+
+/// One try of a whole download: the `GET` of `address`, its body written
+/// into `dest` from its first byte and made to last on the disk, `size`
+/// bytes exactly, given up when no byte comes for `idle`. With `hashing`,
+/// the content hash of the bytes as they came. `dest` may be left behind:
+/// the caller removes it.
+#[allow(clippy::too_many_arguments)]
+async fn receive(
+    http: &reqwest::Client,
+    address: url::Url,
+    dest: &Path,
+    size: u64,
+    hashing: bool,
+    progress: &(dyn Fn(f32) + Sync),
+    cancel: &CancellationToken,
+    idle: Duration,
+) -> Result<Option<String>, Failed> {
+    let cancelled = || Failed::End(JobError::Cancelled);
     let response = tokio::select! {
         () = cancel.cancelled() => return Err(cancelled()),
         r = tokio::time::timeout(idle, http.get(address).send()) => r,
@@ -298,13 +340,12 @@ async fn try_once(
         )));
     }
 
-    let part = cache.part_path(object);
-    let mut file = tokio::fs::File::create(&part)
+    let mut file = tokio::fs::File::create(dest)
         .await
         .map_err(|_| failed("the file cannot be written"))?;
     let mut received: u64 = 0;
-    // Each try writes the part from its first byte, so each starts a hash.
-    let mut hash = source.hash_wanted.then(ContentHash::new);
+    // Each try writes the file from its first byte, so each starts a hash.
+    let mut hash = hashing.then(ContentHash::new);
     loop {
         let chunk = tokio::select! {
             () = cancel.cancelled() => return Err(cancelled()),
@@ -336,7 +377,7 @@ async fn try_once(
     file.flush()
         .await
         .map_err(|_| failed("the file cannot be written"))?;
-    // All of it on the disk before the rename gives the part its name.
+    // All of it on the disk before the file is used.
     file.sync_all()
         .await
         .map_err(|_| failed("the file cannot be written"))?;
@@ -346,48 +387,238 @@ async fn try_once(
             "the download stopped after {received} of {size} bytes"
         )));
     }
-    let path = cache
-        .keep(object, size, SystemTime::now())
-        .map_err(|_| failed("the file cannot be kept"))?;
-    progress(1.0);
-    let hash = match hash {
-        Some(hash) => Hash::Made(hash.finish()),
-        None => Hash::NotWanted,
-    };
-    Ok(Fetched { path, hash })
+    Ok(hash.map(ContentHash::finish))
+}
+
+/// Where a picture job finds its original.
+pub(crate) enum Located {
+    /// In the download cache, put there by an earlier job.
+    Cached(PathBuf),
+    /// On a drive, read where it is.
+    Drive(PathBuf),
+    /// At its signed address, which `signed_address_allowed` took;
+    /// `hash_wanted`: the server wants its content hash.
+    Address { url: url::Url, hash_wanted: bool },
+}
+
+/// The address is a secret of its own, so it never prints.
+impl std::fmt::Debug for Located {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Located::Cached(path) => f.debug_tuple("Cached").field(path).finish(),
+            Located::Drive(path) => f.debug_tuple("Drive").field(path).finish(),
+            Located::Address { hash_wanted, .. } => f
+                .debug_struct("Address")
+                .field("url", &"<redacted>")
+                .field("hash_wanted", hash_wanted)
+                .finish(),
+        }
+    }
+}
+
+/// Where the job's original is, without fetching a byte of it: the cache
+/// when it holds it (`source` is then not asked), else what `source`
+/// answers, asked patiently (see `job::patiently`). The answer must name the
+/// job's object and size; an original on a drive must be there with that
+/// size (`in_place`, tried three times as a download is), and an address must be one the app may use
+/// (`signed_address_allowed`). Each refusal is a `Download` failure.
+pub(crate) async fn locate_original(
+    client: &Client,
+    cache: &Cache,
+    job: &Job,
+    cancel: &CancellationToken,
+    server_unit: Duration,
+    pacing: &Pacing,
+) -> Result<Located, JobError> {
+    if cancel.is_cancelled() {
+        return Err(JobError::Cancelled);
+    }
+    let object = job.asset.object_id;
+    let size = job.asset.size;
+    if let Some(path) = cache.get(object, size, SystemTime::now()) {
+        return Ok(Located::Cached(path));
+    }
+    ask_source(client, job, cancel, server_unit, pacing).await
+}
+
+/// What `source` answers of the job's original, checked as
+/// `locate_original` says, the cache not looked at: for a whole download's
+/// later tries, which each ask afresh rather than use an address that may
+/// have expired.
+pub(crate) async fn ask_source(
+    client: &Client,
+    job: &Job,
+    cancel: &CancellationToken,
+    server_unit: Duration,
+    pacing: &Pacing,
+) -> Result<Located, JobError> {
+    if cancel.is_cancelled() {
+        return Err(JobError::Cancelled);
+    }
+    let object = job.asset.object_id;
+    let size = job.asset.size;
+    let source = patiently(cancel, server_unit, || client.source(job.id))
+        .await
+        .map_err(|stopped| stopped.into_error(JobError::Download))?;
+    if source.size != size || source.object_id != object {
+        return Err(JobError::Download(
+            "the server's answers about the original disagree".into(),
+        ));
+    }
+    if let Some(drive) = &source.drive {
+        // The same three tries and waits as an ordinary job's check of a
+        // drive, so a share that drops for a second does not fail the job.
+        let mut last = String::new();
+        for attempt in 0..TRIES {
+            if attempt > 0 {
+                let wait = pacing.retry_unit * attempt;
+                tokio::select! {
+                    () = cancel.cancelled() => return Err(JobError::Cancelled),
+                    () = tokio::time::sleep(wait) => {}
+                }
+            }
+            match in_place(&drive.path, size, &|_| {}).await {
+                Ok(path) => return Ok(Located::Drive(path)),
+                Err(Failed::End(error)) => return Err(error),
+                Err(Failed::Try(detail)) => last = detail,
+            }
+        }
+        return Err(JobError::Download(last));
+    }
+    let address = source
+        .url
+        .as_deref()
+        .and_then(|u| url::Url::parse(u).ok())
+        .filter(|a| crate::code::signed_address_allowed(a, client.server()));
+    match address {
+        Some(url) => Ok(Located::Address {
+            url,
+            hash_wanted: source.hash_wanted,
+        }),
+        None => Err(JobError::Download(
+            "the storage's address is not secure".into(),
+        )),
+    }
+}
+
+/// The whole original downloaded into `dest`, `size` bytes, with the
+/// tries, waits and sentences of a download into the cache; with `hashing`,
+/// its content hash made as it came. The first try reads `first`; each later
+/// try reads the address `again` answers, asked afresh as a download into
+/// the cache asks `source` on each try, so an address that expired is not
+/// used twice. Nothing goes into the cache, and `dest` is removed when it
+/// fails.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn download_into<Again, Asked>(
+    first: url::Url,
+    again: Again,
+    dest: &Path,
+    size: u64,
+    hashing: bool,
+    progress: &(dyn Fn(f32) + Sync),
+    cancel: &CancellationToken,
+    pacing: &Pacing,
+) -> Result<Option<String>, JobError>
+where
+    Again: Fn() -> Asked,
+    Asked: Future<Output = Result<url::Url, JobError>>,
+{
+    let http =
+        storage_client().ok_or_else(|| JobError::Download("the download cannot start".into()))?;
+    let mut last = String::new();
+    let mut first = Some(first);
+    for attempt in 0..TRIES {
+        if attempt > 0 {
+            let wait = pacing.retry_unit * attempt;
+            tokio::select! {
+                () = cancel.cancelled() => return Err(JobError::Cancelled),
+                () = tokio::time::sleep(wait) => {}
+            }
+        }
+        let url = match first.take() {
+            Some(url) => url,
+            None => again().await?,
+        };
+        let tried = receive(
+            &http,
+            url,
+            dest,
+            size,
+            hashing,
+            progress,
+            cancel,
+            pacing.idle_limit,
+        )
+        .await;
+        match tried {
+            Ok(hash) => {
+                progress(1.0);
+                return Ok(hash);
+            }
+            Err(Failed::End(error)) => {
+                let _ = std::fs::remove_file(dest);
+                return Err(error);
+            }
+            Err(Failed::Try(detail)) => {
+                let _ = std::fs::remove_file(dest);
+                last = detail;
+            }
+        }
+    }
+    Err(JobError::Download(last))
 }
 
 /// The original at `path` on a drive, when it is there with the size
 /// the server knows. What Windows said goes into the detail: an unreadable
 /// share is most often a login the session does not have. The path is the
 /// store's, which the server gave.
-fn in_place(path: &str, size: u64, progress: &(dyn Fn(f32) + Sync)) -> Result<PathBuf, Failed> {
+async fn in_place(
+    path: &str,
+    size: u64,
+    progress: &(dyn Fn(f32) + Sync),
+) -> Result<PathBuf, Failed> {
     let path = PathBuf::from(path);
-    let meta = std::fs::metadata(&path)
-        .map_err(|error| failed(format!("the original cannot be read on the drive: {error}")))?;
-    if !meta.is_file() {
-        return Err(failed("the original on the drive is not a file"));
-    }
-    if meta.len() != size {
-        return Err(failed(format!(
-            "the original on the drive has {} bytes, not {size}",
-            meta.len()
-        )));
-    }
-    // Opened once, so that a share that lists the file but refuses to read
-    // it fails here, not in the encoder.
-    std::fs::File::open(&path)
-        .map_err(|error| failed(format!("the original cannot be read on the drive: {error}")))?;
+    still_in_place(&path, size).await.map_err(failed)?;
     progress(1.0);
     Ok(path)
 }
 
-fn idle_detail() -> String {
+/// Whether the original at `path` on a drive is there with `size` bytes and
+/// can be opened, else what is wrong, in `in_place`'s words. The look runs
+/// on a blocking thread: a share that just dropped can keep it waiting on
+/// the system for tens of seconds, and no runtime worker waits with it.
+pub(crate) async fn still_in_place(path: &Path, size: u64) -> Result<(), String> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || still_in_place_now(&path, size))
+        .await
+        .unwrap_or_else(|_| Err("the original cannot be read on the drive".into()))
+}
+
+fn still_in_place_now(path: &Path, size: u64) -> Result<(), String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|error| format!("the original cannot be read on the drive: {error}"))?;
+    if !meta.is_file() {
+        return Err("the original on the drive is not a file".into());
+    }
+    if meta.len() != size {
+        return Err(format!(
+            "the original on the drive has {} bytes, not {size}",
+            meta.len()
+        ));
+    }
+    // Opened once, so that a share that lists the file but refuses to read
+    // it fails here, not in the encoder.
+    std::fs::File::open(path)
+        .map_err(|error| format!("the original cannot be read on the drive: {error}"))?;
+    Ok(())
+}
+
+pub(crate) fn idle_detail() -> String {
     "the storage sent no byte for too long".into()
 }
 
 /// What a failure to send says, with no address, no host and no cause's text.
-fn transport(error: reqwest::Error) -> String {
+pub(crate) fn transport(error: reqwest::Error) -> String {
     let error = error.without_url();
     if error.is_connect() {
         "the storage could not be reached"
@@ -397,4 +628,21 @@ fn transport(error: reqwest::Error) -> String {
         "the request to the storage failed"
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Located;
+
+    #[test]
+    fn a_located_address_prints_without_its_signature() {
+        let located = Located::Address {
+            url: url::Url::parse("https://bucket.example/o?sig=SECRET_SIG").unwrap(),
+            hash_wanted: true,
+        };
+        let printed = format!("{located:?}");
+        assert!(!printed.contains("SECRET_SIG"), "{printed}");
+        assert!(!printed.contains("bucket.example"), "{printed}");
+        assert!(printed.contains("hash_wanted: true"), "{printed}");
+    }
 }

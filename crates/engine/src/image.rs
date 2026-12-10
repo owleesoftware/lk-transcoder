@@ -9,13 +9,17 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::{ImageFormat, ImageSettings, Metadata};
 use crate::error::JobError;
+use crate::picture::{decode_heic, decoded_heic, file_is_hevc_heif, heic_sides};
 use crate::settings::JobLimits;
 use crate::size::fit;
 use crate::tools::{Tools, last_line, run};
 
 const UNREADABLE: &str = "not an image the app can read";
-/// `uhdrload` reads a JPEG with an Ultra HDR gain map: it is a JPEG.
-const ACCEPTED: [&str; 5] = ["jpegload", "uhdrload", "pngload", "webpload", "tiffload"];
+/// `uhdrload` reads a JPEG with an Ultra HDR gain map: it is a JPEG. A GIF
+/// is its first frame: `vips thumbnail` reads page 0.
+const ACCEPTED: [&str; 6] = [
+    "jpegload", "uhdrload", "pngload", "webpload", "tiffload", "gifload",
+];
 const TOP_QUALITY: u8 = 90;
 const FLOOR_QUALITY: u8 = 60;
 
@@ -112,7 +116,7 @@ pub async fn read_facts(
         || (loader == "heifload" && field("heif-compression").await?.as_deref() == Some("av1"));
     if !accepted {
         return Err(JobError::Unsupported(format!(
-            "not a JPEG, PNG, WebP, TIFF or AVIF image ({})",
+            "not a JPEG, PNG, WebP, TIFF, GIF or AVIF image ({})",
             loader.chars().take(64).collect::<String>()
         )));
     }
@@ -171,6 +175,59 @@ pub async fn make_image(
     cancel: &CancellationToken,
     limits: &JobLimits,
 ) -> Result<Made, JobError> {
+    let made = encode_within(
+        tools,
+        source,
+        settings,
+        work,
+        progress,
+        cancel,
+        limits,
+        Shrink::ToFit,
+    );
+    match made.await? {
+        Encoded::Made(made) => Ok(made),
+        // Never with `Shrink::ToFit`.
+        Encoded::OverAtFloor(size) => Err(over_at_floor(settings.max_bytes, size)),
+    }
+}
+
+fn over_at_floor(max: u64, size: u64) -> JobError {
+    JobError::Encoder(format!(
+        "cannot fit {max} bytes, {size} at the lowest quality"
+    ))
+}
+
+/// Whether `encode_within` may make the picture smaller than its limits
+/// give it, to fit its bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shrink {
+    /// Each try at most 0.95 of the last on each side, until it fits.
+    ToFit,
+    /// Never: over the bytes at the lowest quality, the size found is
+    /// answered, and the caller makes a smaller source.
+    Never,
+}
+
+pub(crate) enum Encoded {
+    Made(Made),
+    /// The bytes of the encode at the lowest quality, over the limit; no
+    /// file is left.
+    OverAtFloor(u64),
+}
+
+/// `make_image`, shrinking the picture only as `shrink` allows.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn encode_within(
+    tools: &Tools,
+    source: &Path,
+    settings: &ImageSettings,
+    work: &Path,
+    progress: &(dyn Fn(f32) + Sync),
+    cancel: &CancellationToken,
+    limits: &JobLimits,
+    shrink: Shrink,
+) -> Result<Encoded, JobError> {
     let (ext, content_type) = match settings.format {
         ImageFormat::Jpeg => ("jpg", "image/jpeg"),
         ImageFormat::Webp => ("webp", "image/webp"),
@@ -193,15 +250,30 @@ pub async fn make_image(
         source.to_owned()
     };
 
+    // A phone's HEIC (a HEIF of HEVC pictures, told by its brands) is
+    // decoded by FFmpeg first, whole and upright: every image job, a
+    // picture's or a recipe's, comes this way. libvips reads only its PNG.
+    let input = if file_is_hevc_heif(&input) {
+        // A small file may hold a grid of 65535 by 65535: with a limit set,
+        // its sides are probed before FFmpeg decodes a pixel of it.
+        if let Some(most) = limits.max_pixels {
+            let (width, height) = heic_sides(tools, &input, cancel, limits.image_tool).await?;
+            if u64::from(width) * u64::from(height) > most {
+                return Err(too_large(width, height));
+            }
+        }
+        leftovers.0.push(decoded_heic(work));
+        decode_heic(tools, &input, work, cancel, limits).await?
+    } else {
+        input
+    };
+
     let facts = read_facts(tools, &input, cancel, limits.image_tool).await?;
     // A small file may claim 65535 by 65535, and every encode decodes it
     // again: the device's limit, when one is set, refuses it here.
     let pixels = u64::from(facts.width) * u64::from(facts.height);
     if limits.max_pixels.is_some_and(|most| pixels > most) {
-        return Err(JobError::Unsupported(format!(
-            "the picture is too large ({} by {})",
-            facts.width, facts.height
-        )));
+        return Err(too_large(facts.width, facts.height));
     }
     let source_sides = facts.displayed();
     // As displayed. To keep the metadata, `encode` is given the sides as
@@ -255,6 +327,8 @@ pub async fn make_image(
                     high = quality - 1;
                 }
             }
+        } else if shrink == Shrink::Never {
+            return Ok(Encoded::OverAtFloor(size));
         } else {
             // Until it fits, or is 1 by 1: each try is at most 0.95 of the
             // last on each side, so the search ends.
@@ -264,8 +338,7 @@ pub async fn make_image(
                         "cannot fit {max} bytes, even at 1 pixel a side"
                     )));
                 }
-                let factor = ((max as f64 / size as f64).sqrt() * 0.95).clamp(0.5, 0.95);
-                sides = smaller(source_sides, sides, factor);
+                sides = smaller(source_sides, sides, shrink_factor(max, size));
                 size = encoder.encode(FLOOR_QUALITY, stored(sides)).await?;
                 if size <= max {
                     keep()?;
@@ -297,14 +370,24 @@ pub async fn make_image(
     }
     progress(1.0);
     leftovers.0.retain(|p| p != &out);
-    Ok(Made {
+    Ok(Encoded::Made(Made {
         path: out,
         size,
         content_type,
         width,
         height,
         encoder: None,
-    })
+    }))
+}
+
+/// How much smaller each side of the next try is, from the bytes of the
+/// last and the limit: 0.5 to 0.95.
+pub(crate) fn shrink_factor(max: u64, size: u64) -> f64 {
+    ((max as f64 / size as f64).sqrt() * 0.95).clamp(0.5, 0.95)
+}
+
+fn too_large(width: u32, height: u32) -> JobError {
+    JobError::Unsupported(format!("the picture is too large ({width} by {height})"))
 }
 
 /// The work files of one `make_image`, removed when it ends however it ends:
@@ -386,7 +469,7 @@ impl Encoder<'_> {
 
 /// The next smaller size of the shrink, as displayed: each side of `current`
 /// times `factor`, then the source's proportions inside that.
-fn smaller(source: (u32, u32), current: (u32, u32), factor: f64) -> (u32, u32) {
+pub(crate) fn smaller(source: (u32, u32), current: (u32, u32), factor: f64) -> (u32, u32) {
     let side = |n: u32| ((f64::from(n) * factor).floor() as u32).max(1);
     fit(source.0, source.1, side(current.0), side(current.1))
 }
