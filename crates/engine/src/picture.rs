@@ -378,7 +378,10 @@ pub(crate) async fn make_picture(
         }
     }
     .await;
-    made.map_err(|error| lost_on_the_drive(error, drive.as_deref(), size))
+    match made {
+        Ok(made) => Ok(made),
+        Err(error) => Err(lost_on_the_drive(error, drive.as_deref(), size).await),
+    }
 }
 
 /// An `Unsupported` failure of an original read in place on a drive is a
@@ -387,9 +390,9 @@ pub(crate) async fn make_picture(
 /// makes it fail as bytes that are no HEIC or no video would, and
 /// `unsupported_input` is never put back (contract settlement 6). Anything
 /// else is as it was.
-fn lost_on_the_drive(error: JobError, drive: Option<&Path>, size: u64) -> JobError {
+async fn lost_on_the_drive(error: JobError, drive: Option<&Path>, size: u64) -> JobError {
     match (error, drive) {
-        (JobError::Unsupported(detail), Some(path)) => match still_in_place(path, size) {
+        (JobError::Unsupported(detail), Some(path)) => match still_in_place(path, size).await {
             Ok(()) => JobError::Unsupported(detail),
             Err(lost) => JobError::Download(lost),
         },
@@ -418,20 +421,20 @@ mod tests {
         format!("{error:?}")
     }
 
-    #[test]
-    fn an_unsupported_original_gone_from_its_drive_is_a_download_failure() {
+    #[tokio::test]
+    async fn an_unsupported_original_gone_from_its_drive_is_a_download_failure() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("IMG_1.HEIC");
         std::fs::write(&file, b"twelve bytes").unwrap();
         let not_heic = || JobError::Unsupported(NOT_HEIC.to_owned());
         // There with its size: the file itself is at fault.
         assert_eq!(
-            said(lost_on_the_drive(not_heic(), Some(&file), 12)),
+            said(lost_on_the_drive(not_heic(), Some(&file), 12).await),
             said(not_heic())
         );
         // Another size, or gone: the drive dropped while it was read.
         assert!(matches!(
-            lost_on_the_drive(not_heic(), Some(&file), 13),
+            lost_on_the_drive(not_heic(), Some(&file), 13).await,
             JobError::Download(_)
         ));
         let gone = dir.path().join("gone.mov");
@@ -440,16 +443,17 @@ mod tests {
                 JobError::Unsupported(crate::frames::NOT_VIDEO.to_owned()),
                 Some(&gone),
                 12
-            ),
+            )
+            .await,
             JobError::Download(_)
         ));
         // Not on a drive, or not unsupported: as it was.
         assert_eq!(
-            said(lost_on_the_drive(not_heic(), None, 13)),
+            said(lost_on_the_drive(not_heic(), None, 13).await),
             said(not_heic())
         );
         assert_eq!(
-            said(lost_on_the_drive(JobError::Cancelled, Some(&gone), 12)),
+            said(lost_on_the_drive(JobError::Cancelled, Some(&gone), 12).await),
             said(JobError::Cancelled)
         );
     }

@@ -253,7 +253,7 @@ async fn try_once(
     // An original on a drive is read where it is: nothing is copied,
     // so nothing goes into the cache, and no space is needed for it.
     if let Some(drive) = &source.drive {
-        let path = in_place(&drive.path, size, progress)?;
+        let path = in_place(&drive.path, size, progress).await?;
         let hash = if source.hash_wanted {
             Hash::ToRead(path.clone())
         } else {
@@ -477,7 +477,7 @@ pub(crate) async fn ask_source(
                     () = tokio::time::sleep(wait) => {}
                 }
             }
-            match in_place(&drive.path, size, &|_| {}) {
+            match in_place(&drive.path, size, &|_| {}).await {
                 Ok(path) => return Ok(Located::Drive(path)),
                 Err(Failed::End(error)) => return Err(error),
                 Err(Failed::Try(detail)) => last = detail,
@@ -572,16 +572,29 @@ where
 /// the server knows. What Windows said goes into the detail: an unreadable
 /// share is most often a login the session does not have. The path is the
 /// store's, which the server gave.
-fn in_place(path: &str, size: u64, progress: &(dyn Fn(f32) + Sync)) -> Result<PathBuf, Failed> {
+async fn in_place(
+    path: &str,
+    size: u64,
+    progress: &(dyn Fn(f32) + Sync),
+) -> Result<PathBuf, Failed> {
     let path = PathBuf::from(path);
-    still_in_place(&path, size).map_err(failed)?;
+    still_in_place(&path, size).await.map_err(failed)?;
     progress(1.0);
     Ok(path)
 }
 
 /// Whether the original at `path` on a drive is there with `size` bytes and
-/// can be opened, else what is wrong, in `in_place`'s words.
-pub(crate) fn still_in_place(path: &Path, size: u64) -> Result<(), String> {
+/// can be opened, else what is wrong, in `in_place`'s words. The look runs
+/// on a blocking thread: a share that just dropped can keep it waiting on
+/// the system for tens of seconds, and no runtime worker waits with it.
+pub(crate) async fn still_in_place(path: &Path, size: u64) -> Result<(), String> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || still_in_place_now(&path, size))
+        .await
+        .unwrap_or_else(|_| Err("the original cannot be read on the drive".into()))
+}
+
+fn still_in_place_now(path: &Path, size: u64) -> Result<(), String> {
     let meta = std::fs::metadata(path)
         .map_err(|error| format!("the original cannot be read on the drive: {error}"))?;
     if !meta.is_file() {

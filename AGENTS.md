@@ -1016,7 +1016,9 @@ any. In a picture job, any `unsupported_input` of an original read in place
 on a drive (a HEIC, a video, a RAW) is `download_failed` instead when the
 file is no longer there with its size or cannot be opened
 (`lost_on_the_drive`, `still_in_place`): a share that drops mid-read fails
-FFmpeg as a bad file would, and settlement 6 never puts that back. A GIF is accepted by every image job (`gifload`), as its first frame:
+FFmpeg as a bad file would, and settlement 6 never puts that back. That
+look, as `in_place`'s, runs under `spawn_blocking`: a dropped share can
+hold it for tens of seconds, and no runtime worker waits with it. A GIF is accepted by every image job (`gifload`), as its first frame:
 `vips thumbnail` reads page 0. Any other loader is refused as "not a JPEG,
 PNG, WebP, TIFF, GIF or AVIF image (<loader>)". Real photos are checked by the
 ignored test `real_iphone_photos_are_decoded_whole` in `tests/picture.rs`:
