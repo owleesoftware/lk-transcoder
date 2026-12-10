@@ -1,4 +1,4 @@
-# Third-party software of Lightkeeper Transcoder
+# Third-party software of lkpr transcoder
 
 The Windows installer carries, besides the app itself:
 
@@ -88,7 +88,7 @@ License, version 1.1; its licence text, with its copyright line, is
 
 ## This app
 
-Lightkeeper Transcoder is Copyright (C) 2026 Owlee Software Ltd. It is free
+lkpr transcoder is Copyright (C) 2026 Owlee Software Ltd. It is free
 software under the GNU General Public License, version 3 or later; the text
 is `LICENSE`. It links Microsoft's Edge WebView2 Loader (through the crate
 `webview2-com-sys`), whose source code Microsoft does not publish and which

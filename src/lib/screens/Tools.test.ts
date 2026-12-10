@@ -53,7 +53,7 @@ describe('tools_screen', () => {
 		expect(body).toContain('<h1');
 		expect(body).toContain('two tools to download');
 		expect(body).toContain(
-			'lightkeeper transcoder converts pictures with libvips and videos with FFmpeg. they are free software made by others. this app downloads them from their makers, once: 131 MB.'
+			'lkpr transcoder converts pictures with libvips and videos with FFmpeg. they are free software made by others. this app downloads them from their makers, once: 131 MB.'
 		);
 		expect(body).toContain(
 			'FFmpeg 9.1 · GNU GPL, version 3 or later · github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip'
@@ -125,7 +125,7 @@ describe('tools_screen', () => {
 			{ ffmpegDir: 'C:\\Tools\\ffmpeg', vipsDir: 'C:\\Tools\\vips' }
 		);
 		expect(body).toContain(
-			'lightkeeper transcoder converts pictures with libvips and videos with FFmpeg. they are free software made by others.'
+			'lkpr transcoder converts pictures with libvips and videos with FFmpeg. they are free software made by others.'
 		);
 		expect(body).not.toContain('once:');
 		expect(body).not.toMatch(/<button[^>]*>\s*(download|try again)\s*<\/button>/);

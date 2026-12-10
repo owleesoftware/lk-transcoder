@@ -58,11 +58,11 @@ const TARGET = 'x86_64-pc-windows-msvc';
 
 const RULE = '='.repeat(78);
 
-const HEADER = `Third-party notices of Lightkeeper Transcoder
+const HEADER = `Third-party notices of lkpr transcoder
 
 Copyright (C) 2026 Owlee Software Ltd
 
-Lightkeeper Transcoder is free software: you can redistribute it and/or modify
+lkpr transcoder is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by the Free
 Software Foundation, either version 3 of the License, or (at your option) any
 later version. It comes with ABSOLUTELY NO WARRANTY. The licence is LICENSE in

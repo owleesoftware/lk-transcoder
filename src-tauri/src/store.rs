@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 /// The name under which the key is kept in the system's store.
+// Stays the old name on purpose: an installed app would lose its key.
 pub const SERVICE: &str = "Lightkeeper Transcoder";
 pub const ACCOUNT: &str = "transcoder";
 

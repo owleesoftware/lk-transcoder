@@ -1,4 +1,4 @@
-//! The Tauri shell of Lightkeeper Transcoder: the window and what only the
+//! The Tauri shell of lkpr transcoder: the window and what only the
 //! desktop has. The work itself is in the `engine` crate; what the commands
 //! do is in `app`, which has no Tauri type in it.
 
@@ -551,11 +551,13 @@ mod tests {
     fn builder_builds_its_context() {
         let context = super::context();
         let config = context.config();
-        assert_eq!(
-            config.product_name.as_deref(),
-            Some("lightkeeper transcoder")
-        );
+        assert_eq!(config.product_name.as_deref(), Some("lkpr transcoder"));
+        // The identifier stays the old one: the app's data folder and its
+        // app ID in Windows follow it.
         assert_eq!(config.identifier, "software.owlee.lightkeeper.transcoder");
+        // The program keeps its file name whatever the product's name is: the
+        // installer replaces `lk-transcoder.exe` in place.
+        assert_eq!(config.main_binary_name.as_deref(), Some("lk-transcoder"));
         assert_eq!(config.version.as_deref(), Some(engine::VERSION));
         let updater = &config.plugins.0["updater"];
         assert_eq!(

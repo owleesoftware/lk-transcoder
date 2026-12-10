@@ -251,8 +251,8 @@ the folder `LK_RAW_SAMPLES` names (see "Picture jobs").
 - Every word and sentence is in `src/lib/text.ts`; sizes are in decimal
   units.
 - Everything the app shows is in lowercase, sentence starts and the product's
-  own name included ("lightkeeper transcoder", the window's title and the
-  program's name in Windows too): a capital is rare and deliberate (Seb,
+  own name included ("lkpr transcoder", the window's title and the
+  program's name in Windows too; "lightkeeper transcoder" up to 0.6.0): a capital is rare and deliberate (Seb,
   2026-11-29). The few kept are units and abbreviations (MB, GPU, PC), other
   makers' names as they write them (FFmpeg, NVENC, Dolby Vision) and the
   names in the legal line. `text.test.ts` fails on any other capital in
@@ -419,6 +419,26 @@ the folder `LK_RAW_SAMPLES` names (see "Picture jobs").
   install and update: `src-tauri/windows/hooks.nsh`, the post-install hook
   that `bundle.windows.nsis.installerHooks` names (`SHChangeNotify` with
   `SHCNE_ASSOCCHANGED`).
+- The product's name was "lightkeeper transcoder" up to 0.6.0 and is "lkpr
+  transcoder" from 0.6.1. The identifier (`software.owlee.lightkeeper.transcoder`,
+  the data folder and the app's ID in Windows) and the program's file name
+  (`mainBinaryName` `lk-transcoder`, checked by `builder_builds_its_context`)
+  did not change. Tauri's installer finds an earlier install by the product's
+  name, so `src-tauri/windows/hooks.nsh` carries the move: before any file is
+  copied, while the old name has an uninstall entry and the new name none, the
+  install goes into the old entry's folder (`InstallLocation`), over the old
+  program, and the empty folder the installer had made for the new name goes;
+  after the install the old uninstall entry and the old key under the
+  publisher are removed (unless another copy of the old name is still in
+  another folder), the old Start menu and desktop shortcuts that start this
+  program are renamed to the new name (removed when one of the new name is
+  there: an update makes no shortcut), and Windows Search's cached picture of
+  the app (`AppIconCache\<scale>\software_owlee_lightkeeper_transcoder` under
+  `Microsoft.Windows.Search_cw5n1h2txyewy\LocalState`, a 96 by 96 picture
+  kept from the very first build's blue square) is deleted from every scale,
+  before the `SHChangeNotify`. Names that are data keep the old name on
+  purpose: the credential store's `SERVICE`, the scratch folder
+  `lightkeeper-transcoder` and the scratch proof's bytes.
 
 ## The scratch disk
 
@@ -1423,7 +1443,7 @@ to the real FFmpeg.
   two levels and fails when `LICENSE`, `LICENSE-EXCEPTION.md`,
   `THIRD-PARTY.md` or `THIRD-PARTY-NOTICES.txt` is missing there or a
   `tools` folder (or any of the four programs) is installed; starts the app
-  and waits up to 60 seconds for a window titled "lightkeeper transcoder",
+  and waits up to 60 seconds for a window titled "lkpr transcoder",
   12 more for the page, and saves a picture of the app's window (its
   rectangle on the screen, frame and title bar included) as
   `screens/first-start.png` (a first start shows the Tools screen, "two
@@ -1489,7 +1509,7 @@ to the real FFmpeg.
   ("Run anyway").
 - The installer's metadata (`bundle` in `tauri.conf.json`): `publisher` "Owlee
   Software Ltd" (NSIS's manufacturer: the uninstall entry's publisher and the
-  registry key `Software\Owlee Software Ltd\lightkeeper transcoder`, which
+  registry key `Software\Owlee Software Ltd\lkpr transcoder`, which
   keeps the install folder for the next installer), `copyright` (the
   installer's branding text and its file's `LegalCopyright`) and `license`.
   There is no `licenseFile`, so the installer shows no licence page: that

@@ -61,6 +61,7 @@ const QUIT_LIMIT: Duration = Duration::from_secs(10);
 const UNAUTHORIZED: &str = "unauthorized";
 /// The folder of the app's own inside a scratch folder chosen: the app never
 /// works directly in the chosen one, whose `work` may be the person's.
+// Stays the old name on purpose: chosen folders already hold it.
 const SCRATCH_FOLDER: &str = "lightkeeper-transcoder";
 
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
