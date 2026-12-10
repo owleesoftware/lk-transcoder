@@ -174,14 +174,15 @@ async fn pairs_and_makes_an_image_and_a_video_variant() {
     assert_eq!(sides(&thumb), (Some(512), Some(384)));
     assert!(thumb["size"].as_u64().expect("a size") <= 80_000);
     // A noisy photo does not fit 600,000 bytes at 1600 by 1200: it is made
-    // smaller, its sides kept in proportion (1252 by 939 when first run).
+    // smaller, its sides kept in proportion (1252 by 939 when first run),
+    // but not to a stamp: at least 800 wide.
     let preview = picture_of(&server, &asset, PREVIEW).await;
     let (width, height) = (
         preview["width"].as_u64().expect("a width"),
         preview["height"].as_u64().expect("a height"),
     );
     assert!(
-        width <= 1600 && (height * 4).abs_diff(width * 3) <= 4,
+        (800..=1600).contains(&width) && (height * 4).abs_diff(width * 3) <= 4,
         "{preview}"
     );
     assert!(preview["size"].as_u64().expect("a size") <= 600_000);
