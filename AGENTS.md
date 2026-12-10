@@ -1059,10 +1059,13 @@ Matroska whose audio outlasts its picture) is run once more with
 `-noaccurate_seek`, which writes the key frame at or before the time. A run of
 a file that fails, or a second run that still writes nothing, is
 `unsupported_input` "no frame at <t, 2 decimals> s", but at an address a
-second run that writes nothing and said an error line (FFmpeg turns a
+second run that writes nothing and said an error line itself (FFmpeg turns a
 demuxer's I/O error into the end of the file and exits 0; a seek past the
-end says nothing at `-v error`) is `download_failed`, as `failed_run`
-words it (`no_frame`). One frame goes to
+end says nothing at `-v error`; the first run's lines are not read, since a
+decoder's complaint there is the file's) is `download_failed`, as `failed_run`
+words it (`no_frame`). A storage's 416 ("Server returned 416", a truncated
+file's index pointing past its end) is the file's fault either way, never
+`download_failed`. One frame goes to
 `make_image` with the recipe's image settings. A strip is joined by libvips,
 `vips arrayjoin "frame-00.png … frame-19.png" strip.png --across 20`, run in
 the work directory (`tools::run_in`: libvips splits the list at spaces, so it

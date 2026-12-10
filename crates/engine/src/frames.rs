@@ -107,10 +107,12 @@ const INVALID_DATA: &str = "Invalid data found when processing input";
 /// refusal in the middle of a frame's read too (FFmpeg then says only
 /// "partial file"). The error output is only read to tell them apart: the
 /// detail is a fixed sentence and never quotes it, since it holds the
-/// address.
+/// address. A 416 is the file's fault, `bad`: its index points past its
+/// end (a truncated file), and asking again asks for the same bytes.
 fn failed_run(input: &Input, stderr: &str, bad: JobError) -> JobError {
     match input {
         Input::File(_) => bad,
+        Input::Address(_) if past_the_end(stderr) => bad,
         Input::Address(_) => store_failure(stderr).unwrap_or_else(|| {
             if last_line(stderr).ends_with(INVALID_DATA) {
                 bad
@@ -119,6 +121,12 @@ fn failed_run(input: &Input, stderr: &str, bad: JobError) -> JobError {
             }
         }),
     }
+}
+
+/// Whether the storage refused a range past the file's end (FFmpeg's
+/// "Server returned 416"): the file's fault, not the storage's.
+fn past_the_end(stderr: &str) -> bool {
+    stderr.contains("Server returned 416")
 }
 
 /// The `Download` failure of a storage that answered an error, from
@@ -138,10 +146,15 @@ fn store_failure(stderr: &str) -> Option<JobError> {
 /// error (at `-v error`, any line): FFmpeg turns a demuxer's I/O error into
 /// the end of the file and exits 0, so a connection lost late takes the
 /// shape of a seek past the end, which says nothing. That is a `Download`
-/// failure, as `failed_run` words it.
-fn no_frame(input: &Input, stderr: &str, t: f64) -> JobError {
+/// failure, as `failed_run` words it, but for a 416, the file's. `runs` are
+/// the runs' error output in order, and only the last, the
+/// `-noaccurate_seek` run's, is read: the accurate run decodes from the key
+/// frame before `t`, and a decoder's complaint there (an HEVC open GOP's
+/// missing references) is the file's.
+fn no_frame(input: &Input, runs: &[String], t: f64) -> JobError {
+    let stderr = runs.last().map_or("", String::as_str);
     match input {
-        Input::Address(_) if !stderr.trim().is_empty() => {
+        Input::Address(_) if !stderr.trim().is_empty() && !past_the_end(stderr) => {
             store_failure(stderr).unwrap_or_else(|| JobError::Download(STORE_UNREADABLE.to_owned()))
         }
         _ => JobError::Unsupported(format!("no frame at {t:.2} s")),
@@ -310,7 +323,7 @@ async fn take_frame(
     limits: &JobLimits,
     idle: Duration,
 ) -> Result<(), JobError> {
-    let mut said = String::new();
+    let mut said = Vec::new();
     for accurate in [true, false] {
         let args = frame_args(input, facts, t, accurate, filter, out, idle);
         // `-y` writes over it, but a run that writes nothing must not find one.
@@ -323,7 +336,7 @@ async fn take_frame(
         if std::fs::metadata(out).is_ok_and(|m| m.is_file() && m.len() > 0) {
             return Ok(());
         }
-        said.push_str(&ran.stderr);
+        said.push(ran.stderr);
     }
     Err(no_frame(input, &said, t))
 }
@@ -594,13 +607,35 @@ mod tests {
     }
 
     #[test]
+    fn a_range_past_the_end_is_the_files_fault() {
+        // An index that points past the end of a truncated file asks for
+        // bytes that are not there: the storage answers 416, every time.
+        let stderr = "[https @ 0x1] HTTP error 416 Requested Range Not Satisfiable\n\
+            [mov,mp4 @ 0x2] Server returned 416 Requested Range Not Satisfiable\n\
+            https://bucket.example/o?sig=SECRET: Invalid data found when processing input";
+        assert_eq!(said(failed_run(&address(), stderr, bad())), said(bad()));
+        let stderr = "Server returned 416 Requested Range Not Satisfiable\n\
+            Error while seeking";
+        assert_eq!(said(failed_run(&address(), stderr, bad())), said(bad()));
+        assert_eq!(
+            said(no_frame(
+                &address(),
+                &[String::new(), stderr.to_owned()],
+                1.0
+            )),
+            said(JobError::Unsupported("no frame at 1.00 s".to_owned()))
+        );
+    }
+
+    #[test]
     fn no_frame_at_an_address_that_said_an_error_is_a_download_failure() {
         let none = || JobError::Unsupported("no frame at 1.00 s".to_owned());
+        let quick = |stderr: &str| [String::new(), stderr.to_owned()];
         // FFmpeg turns an I/O error into the end of the file and exits 0.
         assert_eq!(
             said(no_frame(
                 &address(),
-                "[https @ 0x1] Connection reset by peer\n",
+                &quick("[https @ 0x1] Connection reset by peer\n"),
                 1.0
             )),
             said(JobError::Download(STORE_UNREADABLE.to_owned()))
@@ -608,17 +643,45 @@ mod tests {
         assert_eq!(
             said(no_frame(
                 &address(),
-                "Server returned 403 Forbidden (access denied)",
+                &quick("Server returned 403 Forbidden (access denied)"),
                 1.0
             )),
             said(JobError::Download(STORE_REFUSED.to_owned()))
         );
         // A seek past the end says nothing at `-v error`.
-        assert_eq!(said(no_frame(&address(), "", 1.0)), said(none()));
-        assert_eq!(said(no_frame(&address(), " \n", 1.0)), said(none()));
+        assert_eq!(said(no_frame(&address(), &quick(""), 1.0)), said(none()));
+        assert_eq!(said(no_frame(&address(), &quick(" \n"), 1.0)), said(none()));
         assert_eq!(
-            said(no_frame(&Input::File("v.mp4".into()), "an error", 1.0)),
+            said(no_frame(
+                &Input::File("v.mp4".into()),
+                &quick("an error"),
+                1.0
+            )),
             said(none())
+        );
+    }
+
+    #[test]
+    fn no_frame_reads_only_the_quick_runs_errors() {
+        // The accurate run decodes from the key frame before `t`: a
+        // decoder's complaint there (an HEVC open GOP's missing references)
+        // is the file's, and says nothing of the storage.
+        let accurate = "[hevc @ 0x1] Could not find ref with POC 12\n".to_owned();
+        assert_eq!(
+            said(no_frame(
+                &address(),
+                &[accurate.clone(), String::new()],
+                1.0
+            )),
+            said(JobError::Unsupported("no frame at 1.00 s".to_owned()))
+        );
+        assert_eq!(
+            said(no_frame(
+                &address(),
+                &[accurate, "Connection reset by peer".to_owned()],
+                1.0
+            )),
+            said(JobError::Download(STORE_UNREADABLE.to_owned()))
         );
     }
 }
