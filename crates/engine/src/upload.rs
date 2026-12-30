@@ -24,7 +24,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::api::{Client, Output, SentPart, UploadPlan};
-use crate::download::storage_client;
+use crate::code::store_out_of_reach;
+use crate::download::{OUT_OF_REACH, storage_client};
 use crate::error::JobError;
 use crate::image::Made;
 use crate::job::{Stopped, Waits, patiently};
@@ -389,6 +390,9 @@ async fn stalled(moved: &Mutex<Instant>, idle: Duration) {
 
 /// What a failure to send says, with no address, no host and no cause's text.
 fn transport(error: reqwest::Error) -> String {
+    if store_out_of_reach(error.is_connect(), error.url()) {
+        return OUT_OF_REACH.into();
+    }
     let error = error.without_url();
     if error.is_connect() {
         "the storage could not be reached"
@@ -404,4 +408,21 @@ fn transport(error: reqwest::Error) -> String {
 /// not fail the job with, is an upload that failed: its code says why.
 fn upload_error(stopped: Stopped) -> JobError {
     stopped.into_error(JobError::Upload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transport;
+    use crate::download::refused;
+
+    #[tokio::test]
+    async fn a_store_on_a_tailnet_that_cannot_be_connected_to_is_said_so() {
+        let host = "owlee-nas.osiris-pantone.ts.net";
+        let said = transport(refused("https", host).await);
+        assert_eq!(said, "the store is not reachable from this network.");
+        let said = transport(refused("http", host).await);
+        assert_eq!(said, "the storage could not be reached");
+        let said = transport(refused("https", "x.r2.cloudflarestorage.com").await);
+        assert_eq!(said, "the storage could not be reached");
+    }
 }
