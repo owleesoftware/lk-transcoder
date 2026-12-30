@@ -1634,6 +1634,12 @@ root: this repository is public and its build must never read a workspace's
   `localhost` or `127.0.0.1` is taken only when the paired server's own
   address is one of those two (`signed_address_allowed` in
   `crates/engine/src/code.rs`).
+- A store on a tailnet is known by its signed address alone: `https` and a
+  host ending in `.ts.net` (`on_tailnet` in `crates/engine/src/code.rs`). A
+  failure to connect to one is worded "the store is not reachable from this
+  network." (`OUT_OF_REACH` in `download.rs`) in the job's detail, so on the
+  server and in the window, for a download, a range and an upload. Any other
+  failure there, and any other address, keeps the storage's sentences.
 - `make_image` is bounded by the device's limits only (see "Limits"
   under Video jobs). The shrink has no cap of its own: each try is at most
   0.95 of the last on each side, with the source's proportions (`fit`),
@@ -1677,4 +1683,4 @@ root: this repository is public and its build must never read a workspace's
 - Secrets live outside the repo. Reading `.env*` is denied.
 - A pull request is merged only with its checks green.
 
-Last updated: 2026-12-10
+Last updated: 2026-12-30
