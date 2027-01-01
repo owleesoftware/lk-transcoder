@@ -15,12 +15,15 @@ use tokio_util::sync::CancellationToken;
 
 use crate::api::{ApiError, Client, Job};
 use crate::cache::Cache;
+use crate::code::store_out_of_reach;
 use crate::error::JobError;
 use crate::hash::ContentHash;
 use crate::host::Host;
 use crate::job::{Stopped, patiently};
 
 const TRIES: u32 = 3;
+/// Said of a store on a tailnet that cannot be connected to.
+pub(crate) const OUT_OF_REACH: &str = "the store is not reachable from this network.";
 
 /// The two waits of a download, which tests shorten.
 #[derive(Debug, Clone, Copy)]
@@ -619,6 +622,9 @@ pub(crate) fn idle_detail() -> String {
 
 /// What a failure to send says, with no address, no host and no cause's text.
 pub(crate) fn transport(error: reqwest::Error) -> String {
+    if store_out_of_reach(error.is_connect(), error.url()) {
+        return OUT_OF_REACH.into();
+    }
     let error = error.without_url();
     if error.is_connect() {
         "the storage could not be reached"
@@ -630,9 +636,30 @@ pub(crate) fn transport(error: reqwest::Error) -> String {
     .into()
 }
 
+/// The error of a `GET` to `host` on a port of this machine where nothing
+/// listens: a real refused connection, with no DNS and no network.
+#[cfg(test)]
+pub(crate) async fn refused(scheme: &str, host: &str) -> reqwest::Error {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    reqwest::Client::builder()
+        .no_proxy()
+        .resolve(host, address)
+        .build()
+        .unwrap()
+        .get(format!(
+            "{scheme}://{host}:{}/o?sig=SECRET_SIG",
+            address.port()
+        ))
+        .send()
+        .await
+        .unwrap_err()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Located;
+    use super::{Located, refused, transport};
 
     #[test]
     fn a_located_address_prints_without_its_signature() {
@@ -644,5 +671,16 @@ mod tests {
         assert!(!printed.contains("SECRET_SIG"), "{printed}");
         assert!(!printed.contains("bucket.example"), "{printed}");
         assert!(printed.contains("hash_wanted: true"), "{printed}");
+    }
+
+    #[tokio::test]
+    async fn a_store_on_a_tailnet_that_cannot_be_connected_to_is_said_so() {
+        let host = "owlee-nas.osiris-pantone.ts.net";
+        let said = transport(refused("https", host).await);
+        assert_eq!(said, "the store is not reachable from this network.");
+        let said = transport(refused("http", host).await);
+        assert_eq!(said, "the storage could not be reached");
+        let said = transport(refused("https", "x.r2.cloudflarestorage.com").await);
+        assert_eq!(said, "the storage could not be reached");
     }
 }
